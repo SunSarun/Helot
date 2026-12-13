@@ -331,7 +331,7 @@ export default function App() {
                 <Layers className="w-5 h-5 text-white" />
               </div>
               <span className="text-xl font-bold tracking-tight text-white">
-                Vespera<span className="text-purple-300 font-normal">.io</span>
+                ShalomSolution<span className="text-purple-300 font-normal">.com.kh</span>
               </span>
             </div>
           </div>
@@ -385,7 +385,7 @@ export default function App() {
           {/* Bottom Testimonial / Social Proof Card */}
           <div className="relative z-10 pt-6 border-t border-white/15">
             <p className="text-xs sm:text-sm text-purple-100/90 italic leading-relaxed">
-              “Vespera transformed how our product and engineering teams ship releases. The interface is effortless.”
+              “Shalom Solution transformed how our product and engineering teams ship releases. The interface is effortless.”
             </p>
             <div className="mt-3 flex items-center gap-3">
               <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-purple-300 to-white text-[#401457] font-bold text-xs flex items-center justify-center">
@@ -586,7 +586,7 @@ export default function App() {
 
                 <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
                   {authMode === 'signin'
-                    ? 'Sign in to Vespera'
+                    ? 'Sign in to Shalom Solution'
                     : authMode === 'reservation'
                     ? 'Book a Consultation'
                     : 'Reset your password'}
