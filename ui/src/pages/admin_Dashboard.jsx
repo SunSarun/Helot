@@ -6,6 +6,7 @@ import CalendarView from './../components/admin_Calender.jsx'
 import React, { useState, useEffect } from 'react';
 import {
   LayoutDashboard,
+  NotebookTabs,
   Calendar as CalendarIcon,
   Settings,
   ChevronLeft,
@@ -24,7 +25,8 @@ import {
   Globe,
   Sparkles,
   ArrowUpRight,
-  MoreHorizontal
+  MoreHorizontal,
+  TicketCheck
 } from 'lucide-react';
 export default function Admin_Dashboard(){
 	 // Active tab state: 'overview' | 'calendar' | 'setting'
@@ -44,6 +46,21 @@ export default function Admin_Dashboard(){
       description: 'Metrics, activity & summary'
     },
     {
+      id: 'reservation',
+      label: 'Reservation',
+      icon: NotebookTabs,
+      badge: null,
+      description: 'Customer reservation list'
+    },
+    {
+      id: 'tracker',
+      label: 'Service Tracker',
+      icon: TicketCheck,
+      badge: null,
+      description: 'Customer reservation list'
+    },
+
+    {
       id: 'calendar',
       label: 'Calendar',
       icon: CalendarIcon,
@@ -55,7 +72,7 @@ export default function Admin_Dashboard(){
       label: 'Setting',
       icon: Settings,
       badge: null,
-      description: 'Account & workspace preferences'
+      description: 'Account & Admistration preferences'
     }
   ];
 
@@ -84,7 +101,7 @@ export default function Admin_Dashboard(){
           <div className="w-8 h-8 rounded-lg bg-white/15 border border-white/20 flex items-center justify-center">
             <Sparkles className="w-4 h-4 text-white" />
           </div>
-          <span className="font-semibold tracking-tight text-lg">Helot</span>
+          <span className="font-semibold tracking-tight text-lg">Shalom Solution</span>
         </div>
         <button
           onClick={() => setIsMobileOpen(!isMobileOpen)}
@@ -125,10 +142,10 @@ export default function Admin_Dashboard(){
                 </div>
                 <div className="truncate">
                   <h1 className="font-bold text-lg tracking-tight leading-none text-white">
-                    Helot
+                    Shalom Solution
                   </h1>
                   <span className="text-[11px] text-purple-200/75 font-medium tracking-wider uppercase">
-                    Workspace
+                    Admistration
                   </span>
                 </div>
               </div>
@@ -230,7 +247,7 @@ export default function Admin_Dashboard(){
             </div>
             {!isCollapsed && (
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-white truncate">Jordan Davis</p>
+                <p className="text-sm font-semibold text-white truncate">Davis</p>
                 <p className="text-xs text-purple-200/75 truncate">Product Lead</p>
               </div>
             )}
@@ -244,7 +261,7 @@ export default function Admin_Dashboard(){
         <header className="bg-white border-b border-slate-200/80 px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 sticky top-0 z-20">
           <div>
             <div className="flex items-center gap-2 text-xs font-medium text-slate-400 mb-0.5">
-              <span>Workspace</span>
+              <span>Admistration</span>
               <span>/</span>
               <span className="text-[#401457] capitalize">{activeTab}</span>
             </div>

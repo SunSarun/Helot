@@ -4,391 +4,1115 @@ import {
   Lock,
   Eye,
   EyeOff,
-  Sparkles,
+  User,
   ArrowRight,
   CheckCircle2,
   AlertCircle,
+  Sparkles,
+  ShieldCheck,
   Loader2,
-  ShieldCheck
+  KeyRound,
+  ArrowLeft,
+  Layers,
+  Phone,
+  Building2,
+  Briefcase,
+  MessageSquare,
+  CalendarCheck,
+  ChevronDown
 } from 'lucide-react';
 
 /**
- * Standalone Login Page Component
- * Styled in Deep Purple (#401457) and Crisp White (#FFFFFF).
- * Features a split-screen layout with a deep purple brand panel on the left
- * and a clean white authentication form container on the right.
+ * Main Portal Component
+ * Features:
+ * - Split-screen responsive layout (Plum #401457 brand panel + crisp White form panel)
+ * - Toggle between 'signin', 'reservation', and 'forgot' (Password Reset) views
+ * - Real-time inline validation & feedback banners
+ * - Complete Reservation form with 2-column paired fields & confirmation summary view
  */
-export default function Registration() {
-  // Form input states
+export default function App() {
+  // Navigation state: 'signin' | 'reservation' | 'forgot'
+  const [authMode, setAuthMode] = useState('signin');
+
+  // Sign In / Forgot Password field states
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(false);
-
-  // UI interaction states
+  const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+
+  // Reservation form field states
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [resEmail, setResEmail] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [companyName, setCompanyName] = useState('');
+  const [profession, setProfession] = useState('');
+  const [serviceInterest, setServiceInterest] = useState('');
+  const [message, setMessage] = useState('');
+
+  // Validation & UI status states
   const [errors, setErrors] = useState({});
-  const [statusMessage, setStatusMessage] = useState(null);
+  const [touched, setTouched] = useState({});
+  const [isLoading, setIsLoading] = useState(false);
+  const [statusMessage, setStatusMessage] = useState(null); // { type: 'success' | 'error', text: string }
+  const [authenticatedUser, setAuthenticatedUser] = useState(null);
+  const [reservationSummary, setReservationSummary] = useState(null);
 
-  /**
-   * Validates email format and password presence/length
-   */
-  const validateForm = () => {
-    const nextErrors = {};
-    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const serviceOptions = [
+    'Strategy & Consulting',
+    'Product Design & UI/UX',
+    'Custom Web Development',
+    'Enterprise Integration',
+    'Brand Identity',
+    'Other'
+  ];
 
-    if (!email.trim()) {
-      nextErrors.email = 'Email address is required.';
-    } else if (!emailPattern.test(email.trim())) {
-      nextErrors.email = 'Please enter a valid email address.';
-    }
-
-    if (!password) {
-      nextErrors.password = 'Password is required.';
-    } else if (password.length < 6) {
-      nextErrors.password = 'Password must be at least 6 characters.';
-    }
-
-    setErrors(nextErrors);
-    return Object.keys(nextErrors).length === 0;
+  // Clear errors and status messages when switching modes
+  const switchMode = (newMode) => {
+    setAuthMode(newMode);
+    setErrors({});
+    setTouched({});
+    setStatusMessage(null);
+    setShowPassword(false);
   };
 
-  /**
-   * Handles standard email/password form submission
-   */
-  const handleSubmit = (e) => {
+  // Validate individual fields across both Sign In and Reservation modes
+  const validateField = (name, value) => {
+    switch (name) {
+      case 'email':
+        if (!value.trim()) return 'Email address is required';
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+          return 'Please enter a valid email address';
+        }
+        return '';
+      case 'password':
+        if (authMode !== 'signin') return '';
+        if (!value) return 'Password is required';
+        if (value.length < 8) return 'Password must be at least 8 characters';
+        return '';
+      case 'firstName':
+        if (!value.trim()) return 'First name is required';
+        return '';
+      case 'lastName':
+        if (!value.trim()) return 'Last name is required';
+        return '';
+      case 'resEmail':
+        if (!value.trim()) return 'Email address is required';
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+          return 'Please enter a valid email address';
+        }
+        return '';
+      case 'phoneNumber':
+        if (!value.trim()) return 'Phone number is required';
+        if (!/^[+\d\s().-]{7,20}$/.test(value.trim())) {
+          return 'Please enter a valid phone number';
+        }
+        return '';
+      case 'serviceInterest':
+        if (!value) return 'Please select a service';
+        return '';
+      default:
+        return '';
+    }
+  };
+
+  // Handle input blur for instant field feedback
+  const handleBlur = (field) => {
+    setTouched((prev) => ({ ...prev, [field]: true }));
+    const fieldValues = {
+      email,
+      password,
+      firstName,
+      lastName,
+      resEmail,
+      phoneNumber,
+      companyName,
+      profession,
+      serviceInterest,
+      message
+    };
+    const errorMsg = validateField(field, fieldValues[field] ?? '');
+    setErrors((prev) => ({ ...prev, [field]: errorMsg }));
+  };
+
+  // Handle live input changes and clear error if resolved
+  const handleChange = (field, value) => {
+    switch (field) {
+      case 'email':
+        setEmail(value);
+        break;
+      case 'password':
+        setPassword(value);
+        break;
+      case 'firstName':
+        setFirstName(value);
+        break;
+      case 'lastName':
+        setLastName(value);
+        break;
+      case 'resEmail':
+        setResEmail(value);
+        break;
+      case 'phoneNumber':
+        setPhoneNumber(value);
+        break;
+      case 'companyName':
+        setCompanyName(value);
+        break;
+      case 'profession':
+        setProfession(value);
+        break;
+      case 'serviceInterest':
+        setServiceInterest(value);
+        break;
+      case 'message':
+        setMessage(value);
+        break;
+      default:
+        break;
+    }
+
+    if (touched[field]) {
+      const errorMsg = validateField(field, value);
+      setErrors((prev) => ({ ...prev, [field]: errorMsg }));
+    }
+    if (statusMessage) setStatusMessage(null);
+  };
+
+  // Primary Form Submission Handler
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setStatusMessage(null);
 
-    if (!validateForm()) return;
+    if (authMode === 'reservation') {
+      const resErrors = {
+        firstName: validateField('firstName', firstName),
+        lastName: validateField('lastName', lastName),
+        resEmail: validateField('resEmail', resEmail),
+        phoneNumber: validateField('phoneNumber', phoneNumber),
+        serviceInterest: validateField('serviceInterest', serviceInterest)
+      };
+
+      setErrors(resErrors);
+      setTouched({
+        firstName: true,
+        lastName: true,
+        resEmail: true,
+        phoneNumber: true,
+        serviceInterest: true
+      });
+
+      if (
+        resErrors.firstName ||
+        resErrors.lastName ||
+        resErrors.resEmail ||
+        resErrors.phoneNumber ||
+        resErrors.serviceInterest
+      ) {
+        return;
+      }
+
+      setIsLoading(true);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        setReservationSummary({
+          fullName: `${firstName.trim()} ${lastName.trim()}`,
+          email: resEmail.trim(),
+          phoneNumber: phoneNumber.trim(),
+          companyName: companyName.trim() || 'Not specified',
+          profession: profession.trim() || 'Not specified',
+          serviceInterest,
+          message: message.trim()
+        });
+      } catch (err) {
+        setStatusMessage({
+          type: 'error',
+          text: 'Could not submit your reservation. Please try again.'
+        });
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    // Validate Sign In or Forgot Password fields
+    const emailError = validateField('email', email);
+    const passwordError = authMode === 'signin' ? validateField('password', password) : '';
+
+    setErrors({ email: emailError, password: passwordError });
+    setTouched({ email: true, password: true });
+
+    if (emailError || passwordError) {
+      return;
+    }
 
     setIsLoading(true);
 
-    // Simulate authentication network request
-    setTimeout(() => {
-      setIsLoading(false);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+
+      if (authMode === 'forgot') {
+        setStatusMessage({
+          type: 'success',
+          text: `Password reset instructions have been sent to ${email}.`
+        });
+      } else {
+        const displayName = email.split('@')[0].replace(/[._-]/g, ' ');
+        setAuthenticatedUser({
+          name: displayName,
+          email: email,
+          method: 'Email & Password'
+        });
+      }
+    } catch (err) {
       setStatusMessage({
-        type: 'success',
-        text: `Welcome back! Signed in as ${email.trim()}.`
+        type: 'error',
+        text: 'An unexpected error occurred. Please try again.'
       });
-    }, 1200);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  /**
-   * Handles simulated OAuth social login click
-   */
-  const handleSocialLogin = (provider) => {
+  // Sign out handler for authenticated preview state
+  const handleSignOut = () => {
+    setAuthenticatedUser(null);
+    setPassword('');
+    setStatusMessage(null);
+    setAuthMode('signin');
+  };
+
+  // Reset reservation form for submitting another or returning
+  const handleResetReservation = (targetMode = 'reservation') => {
+    setReservationSummary(null);
+    setFirstName('');
+    setLastName('');
+    setResEmail('');
+    setPhoneNumber('');
+    setCompanyName('');
+    setProfession('');
+    setServiceInterest('');
+    setMessage('');
     setErrors({});
-    setStatusMessage({
-      type: 'info',
-      text: `Redirecting to ${provider} authentication...`
-    });
+    setTouched({});
+    setStatusMessage(null);
+    setAuthMode(targetMode);
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#F8F7FA] flex items-center justify-center p-4 sm:p-6 lg:p-8 font-sans selection:bg-[#401457] selection:text-white">
+    <div className="min-h-screen w-full bg-[#F8F6FA] flex items-center justify-center p-4 sm:p-6 lg:p-8 font-sans text-slate-900 selection:bg-[#401457] selection:text-white">
       {/* Main Split-Screen Card Container */}
-      <div className="w-full max-w-5xl bg-white rounded-3xl shadow-2xl shadow-[#401457]/10 border border-slate-200/80 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+      <div className="w-full max-w-6xl bg-white rounded-3xl shadow-[0_24px_60px_-15px_rgba(64,20,87,0.16)] border border-[#401457]/10 overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[660px]">
         
-        {/* Left Brand Panel (#401457 Deep Purple) */}
+        {/* LEFT PANEL: Deep Plum (#401457) Brand Identity & Value Proposition */}
         <div className="lg:col-span-5 bg-[#401457] text-white p-8 sm:p-10 lg:p-12 flex flex-col justify-between relative overflow-hidden">
-          {/* Decorative Ambient Circles */}
-          <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full bg-white/5 pointer-events-none" />
-          <div className="absolute -bottom-24 -left-16 w-72 h-72 rounded-full bg-white/5 pointer-events-none" />
+          {/* Subtle Decorative Ambient Glows & Geometric Rings */}
+          <div
+            className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-purple-400/15 blur-3xl pointer-events-none"
+            aria-hidden="true"
+          />
+          <div
+            className="absolute -bottom-32 -left-20 w-80 h-80 rounded-full bg-fuchsia-400/15 blur-3xl pointer-events-none"
+            aria-hidden="true"
+          />
+          <div
+            className="absolute top-1/2 right-0 translate-x-1/2 -translate-y-1/2 w-96 h-96 rounded-full border border-white/10 pointer-events-none"
+            aria-hidden="true"
+          />
+          <div
+            className="absolute top-1/2 right-0 translate-x-1/3 -translate-y-1/2 w-64 h-64 rounded-full border border-white/10 pointer-events-none"
+            aria-hidden="true"
+          />
 
-          {/* Top Brand Mark */}
-          <div className="relative z-10 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white text-[#401457] flex items-center justify-center shadow-md">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="font-bold text-xl tracking-tight block leading-none">
-                Aetheris
-              </span>
-              <span className="text-[11px] uppercase tracking-widest text-purple-200/75 font-medium">
-                Enterprise Portal
+          {/* Top Brand Logo */}
+          <div className="relative z-10">
+            <div className="inline-flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white/15 backdrop-blur-md border border-white/20 flex items-center justify-center shadow-inner">
+                <Layers className="w-5 h-5 text-white" />
+              </div>
+              <span className="text-xl font-bold tracking-tight text-white">
+                Vespera<span className="text-purple-300 font-normal">.io</span>
               </span>
             </div>
           </div>
 
-          {/* Center Value Proposition */}
-          <div className="relative z-10 my-10 lg:my-0">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-medium text-purple-100 mb-5">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>SSO & End-to-End Encrypted</span>
+          {/* Center Editorial Copy */}
+          <div className="relative z-10 my-10 lg:my-0 space-y-6">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-medium text-purple-100">
+              <Sparkles className="w-3.5 h-3.5 text-purple-300" />
+              <span>
+                {authMode === 'reservation'
+                  ? 'Tailored Advisory & Solutions'
+                  : 'Enterprise-Grade Workspace'}
+              </span>
             </div>
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight leading-tight mb-4">
-              Welcome back to your workspace.
+
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight leading-[1.15] text-white">
+              {authMode === 'reservation'
+                ? 'Reserve your dedicated consultation.'
+                : authMode === 'forgot'
+                ? 'Recover access to your workspace.'
+                : 'Welcome back to your command center.'}
             </h1>
+
             <p className="text-purple-100/80 text-sm sm:text-base leading-relaxed">
-              Sign in to manage your schedules, review analytics, and collaborate seamlessly with your team in one unified hub.
+              {authMode === 'reservation'
+                ? 'Tell us about your organization and goals. Our specialists will prepare a customized roadmap ahead of your session.'
+                : 'Streamline your team’s workflows, monitor real-time analytics, and collaborate securely in one unified platform.'}
             </p>
+
+            {/* Feature Highlights */}
+            <div className="pt-2 space-y-3">
+              <div className="flex items-center gap-3 text-sm text-purple-100/90">
+                <div className="w-6 h-6 rounded-full bg-white/10 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-3.5 h-3.5 text-purple-200" />
+                </div>
+                <span>SOC2 Type II certified & end-to-end encrypted</span>
+              </div>
+              <div className="flex items-center gap-3 text-sm text-purple-100/90">
+                <div className="w-6 h-6 rounded-full bg-white/10 flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-purple-200" />
+                </div>
+                <span>
+                  {authMode === 'reservation'
+                    ? 'Response guaranteed within 1 business day'
+                    : 'Single sign-on & instant workspace provisioning'}
+                </span>
+              </div>
+            </div>
           </div>
 
-          {/* Bottom Testimonial / Trust Footer */}
+          {/* Bottom Testimonial / Social Proof Card */}
           <div className="relative z-10 pt-6 border-t border-white/15">
-            <p className="text-xs text-purple-100/90 italic leading-relaxed">
-              “A streamlined, distraction-free experience that keeps our entire organization aligned every single day.”
+            <p className="text-xs sm:text-sm text-purple-100/90 italic leading-relaxed">
+              “Vespera transformed how our product and engineering teams ship releases. The interface is effortless.”
             </p>
-            <div className="mt-3 flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-full bg-white/20 text-white text-xs font-bold flex items-center justify-center">
+            <div className="mt-3 flex items-center gap-3">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-purple-300 to-white text-[#401457] font-bold text-xs flex items-center justify-center">
                 EL
               </div>
               <div>
-                <p className="text-xs font-semibold text-white">Elena Lin</p>
-                <p className="text-[11px] text-purple-200/70">VP of Operations</p>
+                <p className="text-xs font-semibold text-white">Elena Rostova</p>
+                <p className="text-[11px] text-purple-200/75">VP of Product, Lumina Labs</p>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Right Form Container (#FFFFFF Pure White) */}
-        <div className="lg:col-span-7 bg-white p-8 sm:p-10 lg:p-12 flex flex-col justify-center">
-          <div className="max-w-md w-full mx-auto">
-            {/* Form Header */}
-            <div className="mb-8">
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-                Sign in
-              </h2>
-              <p className="text-sm text-slate-500 mt-1.5">
-                Enter your credentials below to access your account.
-              </p>
-            </div>
-
-            {/* Feedback Banner (Success / Info) */}
-            {statusMessage && (
-              <div
-                className={`mb-6 p-3.5 rounded-xl border flex items-start gap-2.5 text-sm ${
-                  statusMessage.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-purple-50 border-[#401457]/20 text-[#401457]'
-                }`}
-              >
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                <span className="font-medium">{statusMessage.text}</span>
-              </div>
-            )}
-
-            {/* Login Form */}
-            <form onSubmit={handleSubmit} noValidate className="space-y-5">
-              {/* Email Address Field */}
-              <div>
-                <label
-                  htmlFor="email"
-                  className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-2"
-                >
-                  Email Address
-                </label>
-                <div className="relative">
-                  <Mail
-                    className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 transition-colors ${
-                      errors.email ? 'text-rose-500' : 'text-slate-400'
-                    }`}
-                  />
-                  <input
-                    id="email"
-                    type="email"
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      if (errors.email) setErrors({ ...errors, email: '' });
-                    }}
-                    placeholder="name@company.com"
-                    className={`w-full pl-10 pr-4 py-3 text-sm rounded-xl border bg-white text-slate-900 placeholder:text-slate-400 outline-none transition-all ${
-                      errors.email
-                        ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
-                        : 'border-slate-200 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10'
-                    }`}
-                  />
-                </div>
-                {errors.email && (
-                  <p className="mt-1.5 text-xs font-medium text-rose-600 flex items-center gap-1">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{errors.email}</span>
-                  </p>
-                )}
+        {/* RIGHT PANEL: Crisp White (#FFFFFF) Sign In & Reservation Form */}
+        <div className="lg:col-span-7 bg-white p-6 sm:p-10 lg:p-12 flex flex-col justify-center">
+          {authenticatedUser ? (
+            /* Authenticated Sign-In Success View */
+            <div className="max-w-md mx-auto w-full text-center space-y-6 py-8">
+              <div className="w-16 h-16 rounded-2xl bg-[#401457]/10 text-[#401457] flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-9 h-9" />
               </div>
 
-              {/* Password Field with Show/Hide Toggle */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <label
-                    htmlFor="password"
-                    className="block text-xs font-semibold uppercase tracking-wider text-slate-700"
-                  >
-                    Password
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setStatusMessage({
-                        type: 'info',
-                        text: 'Password reset instructions have been sent if an account exists.'
-                      })
-                    }
-                    className="text-xs font-semibold text-[#401457] hover:text-[#5c1d7d] hover:underline transition-colors"
-                  >
-                    Forgot password?
-                  </button>
-                </div>
-                <div className="relative">
-                  <Lock
-                    className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 transition-colors ${
-                      errors.password ? 'text-rose-500' : 'text-slate-400'
-                    }`}
-                  />
-                  <input
-                    id="password"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      if (errors.password) setErrors({ ...errors, password: '' });
-                    }}
-                    placeholder="••••••••"
-                    className={`w-full pl-10 pr-11 py-3 text-sm rounded-xl border bg-white text-slate-900 placeholder:text-slate-400 outline-none transition-all ${
-                      errors.password
-                        ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
-                        : 'border-slate-200 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-[#401457] transition-colors rounded-lg"
-                  >
-                    {showPassword ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-                {errors.password && (
-                  <p className="mt-1.5 text-xs font-medium text-rose-600 flex items-center gap-1">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{errors.password}</span>
-                  </p>
-                )}
+              <div className="space-y-2">
+                <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold bg-purple-100 text-[#401457]">
+                  Authenticated via {authenticatedUser.method}
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 capitalize">
+                  Welcome, {authenticatedUser.name}!
+                </h2>
+                <p className="text-sm text-slate-500">
+                  Signed in as <span className="font-medium text-slate-700">{authenticatedUser.email}</span>
+                </p>
               </div>
 
-              {/* Remember Me Checkbox */}
-              <div className="flex items-center justify-between pt-0.5">
-                <label className="inline-flex items-center gap-2.5 cursor-pointer select-none group">
-                  <input
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                    className="w-4 h-4 rounded border-slate-300 text-[#401457] accent-[#401457] cursor-pointer"
-                  />
-                  <span className="text-sm text-slate-600 group-hover:text-slate-900 transition-colors">
-                    Remember me for 30 days
+              <div className="p-4 rounded-2xl bg-[#FAF8FC] border border-[#401457]/10 text-left space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-500">Session Status</span>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    Active
                   </span>
-                </label>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-500">Persistence</span>
+                  <span className="font-medium text-slate-700">
+                    {rememberMe ? '30-Day Session Token' : 'Session Only'}
+                  </span>
+                </div>
               </div>
 
-              {/* Primary Sign In Button (#401457) */}
               <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full py-3 px-4 rounded-xl bg-[#401457] hover:bg-[#531b70] active:scale-[0.99] disabled:opacity-70 disabled:cursor-not-allowed text-white font-semibold text-sm shadow-md shadow-[#401457]/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                type="button"
+                onClick={handleSignOut}
+                className="w-full py-3 px-4 rounded-xl bg-[#401457] hover:bg-[#531b70] active:bg-[#310e43] text-white font-semibold text-sm shadow-lg shadow-[#401457]/20 transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer"
               >
-                {isLoading ? (
+                <ArrowLeft className="w-4 h-4" />
+                <span>Sign out & return to login</span>
+              </button>
+            </div>
+          ) : reservationSummary ? (
+            /* Reservation Confirmation Summary View */
+            <div className="max-w-lg mx-auto w-full space-y-6 py-4">
+              <div className="text-center space-y-2">
+                <div className="w-16 h-16 rounded-2xl bg-[#401457]/10 text-[#401457] flex items-center justify-center mx-auto mb-3">
+                  <CalendarCheck className="w-9 h-9" />
+                </div>
+                <span className="inline-block px-3 py-1 rounded-full text-xs font-semibold bg-purple-100 text-[#401457]">
+                  Reservation Confirmed
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-bold text-slate-900">
+                  Thank you, {reservationSummary.fullName}!
+                </h2>
+                <p className="text-sm text-slate-500">
+                  We have received your request and sent a confirmation to{' '}
+                  <span className="font-medium text-slate-700">{reservationSummary.email}</span>.
+                </p>
+              </div>
+
+              <div className="p-5 rounded-2xl bg-[#FAF8FC] border border-[#401457]/15 space-y-3 text-xs sm:text-sm">
+                <div className="flex items-center justify-between border-b border-[#401457]/10 pb-2.5">
+                  <span className="text-slate-500">Service Selected</span>
+                  <span className="font-semibold text-[#401457]">
+                    {reservationSummary.serviceInterest}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                      Phone Number
+                    </p>
+                    <p className="font-medium text-slate-800 mt-0.5">
+                      {reservationSummary.phoneNumber}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                      Company
+                    </p>
+                    <p className="font-medium text-slate-800 mt-0.5">
+                      {reservationSummary.companyName}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                      Profession
+                    </p>
+                    <p className="font-medium text-slate-800 mt-0.5">
+                      {reservationSummary.profession}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                      Reference ID
+                    </p>
+                    <p className="font-mono font-medium text-slate-800 mt-0.5">
+                      #VSP-{Math.floor(100000 + Math.random() * 900000)}
+                    </p>
+                  </div>
+                </div>
+                {reservationSummary.message && (
+                  <div className="pt-2 border-t border-[#401457]/10">
+                    <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                      Project Notes
+                    </p>
+                    <p className="text-slate-700 mt-1 leading-relaxed">
+                      {reservationSummary.message}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  //onClick={() => handleResetReservation('reservation')}
+                  onClick={() => navigate('/home')}
+                  className="py-3 px-4 rounded-xl border border-[#401457]/25 text-[#401457] hover:bg-[#FAF8FC] font-semibold text-sm transition-all duration-200 cursor-pointer"
+                >
+                  Submit Another
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleResetReservation('signin')}
+                  className="py-3 px-4 rounded-xl bg-[#401457] hover:bg-[#531b70] text-white font-semibold text-sm shadow-lg shadow-[#401457]/20 transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>Back to Sign In</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* Main Auth / Reservation Form Container */
+            <div
+              className={`mx-auto w-full transition-all duration-200 ${
+                authMode === 'reservation' ? 'max-w-xl' : 'max-w-md'
+              }`}
+            >
+              {/* Top Mode Switcher Pill (Sign In / Make a Reservation) */}
+              {authMode !== 'forgot' && (
+                <div className="flex p-1 rounded-xl bg-[#F4EFF8] border border-[#401457]/10 mb-7">
+                  <button
+                    type="button"
+                    onClick={() => switchMode('signin')}
+                    className={`flex-1 py-2 text-sm font-semibold rounded-lg transition-all duration-200 cursor-pointer ${
+                      authMode === 'signin'
+                        ? 'bg-white text-[#401457] shadow-sm'
+                        : 'text-slate-600 hover:text-[#401457]'
+                    }`}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('reservation')}
+                    className={`flex-1 py-2 text-sm font-semibold rounded-lg transition-all duration-200 cursor-pointer ${
+                      authMode === 'reservation'
+                        ? 'bg-white text-[#401457] shadow-sm'
+                        : 'text-slate-600 hover:text-[#401457]'
+                    }`}
+                  >
+                    Make a Reservation
+                  </button>
+                </div>
+              )}
+
+              {/* Header Title & Subtitle */}
+              <div className="mb-6">
+                {authMode === 'forgot' && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('signin')}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#401457] hover:text-[#5c1e7d] mb-4 cursor-pointer group"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5 transition-transform group-hover:-translate-x-0.5" />
+                    <span>Back to Sign In</span>
+                  </button>
+                )}
+
+                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                  {authMode === 'signin'
+                    ? 'Sign in to Vespera'
+                    : authMode === 'reservation'
+                    ? 'Book a Consultation'
+                    : 'Reset your password'}
+                </h2>
+                <p className="text-sm text-slate-500 mt-1.5">
+                  {authMode === 'signin'
+                    ? 'Enter your credentials to access your account.'
+                    : authMode === 'reservation'
+                    ? 'Complete the reservation details below and our team will reach out.'
+                    : 'Enter your email and we’ll send you a recovery link.'}
+                </p>
+              </div>
+
+              {/* Global Feedback Alert Banner */}
+              {statusMessage && (
+                <div
+                  role="alert"
+                  className={`mb-6 p-3.5 rounded-xl border flex items-start gap-3 text-sm ${
+                    statusMessage.type === 'success'
+                      ? 'bg-purple-50/80 border-[#401457]/20 text-[#401457]'
+                      : 'bg-rose-50 border-rose-200 text-rose-700'
+                  }`}
+                >
+                  {statusMessage.type === 'success' ? (
+                    <CheckCircle2 className="w-5 h-5 text-[#401457] shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                  )}
+                  <span className="leading-snug">{statusMessage.text}</span>
+                </div>
+              )}
+
+              {/* Form */}
+              <form onSubmit={handleSubmit} noValidate className="space-y-4">
+                {authMode === 'reservation' ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Signing in...</span>
+                    {/* Row 1: First Name & Last Name */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label
+                          htmlFor="firstName"
+                          className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5"
+                        >
+                          First Name <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                            <User
+                              className={`w-4 h-4 transition-colors ${
+                                errors.firstName && touched.firstName
+                                  ? 'text-rose-500'
+                                  : 'text-slate-400'
+                              }`}
+                            />
+                          </div>
+                          <input
+                            id="firstName"
+                            type="text"
+                            autoComplete="given-name"
+                            value={firstName}
+                            onChange={(e) => handleChange('firstName', e.target.value)}
+                            onBlur={() => handleBlur('firstName')}
+                            placeholder="Jane"
+                            className={`w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border rounded-xl transition-all duration-200 outline-none ${
+                              errors.firstName && touched.firstName
+                                ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
+                                : 'border-slate-200 hover:border-[#401457]/40 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10'
+                            }`}
+                          />
+                        </div>
+                        {errors.firstName && touched.firstName && (
+                          <p className="mt-1 text-xs text-rose-600 flex items-center gap-1">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{errors.firstName}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="lastName"
+                          className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5"
+                        >
+                          Last Name <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                            <User
+                              className={`w-4 h-4 transition-colors ${
+                                errors.lastName && touched.lastName
+                                  ? 'text-rose-500'
+                                  : 'text-slate-400'
+                              }`}
+                            />
+                          </div>
+                          <input
+                            id="lastName"
+                            type="text"
+                            autoComplete="family-name"
+                            value={lastName}
+                            onChange={(e) => handleChange('lastName', e.target.value)}
+                            onBlur={() => handleBlur('lastName')}
+                            placeholder="Doe"
+                            className={`w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border rounded-xl transition-all duration-200 outline-none ${
+                              errors.lastName && touched.lastName
+                                ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
+                                : 'border-slate-200 hover:border-[#401457]/40 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10'
+                            }`}
+                          />
+                        </div>
+                        {errors.lastName && touched.lastName && (
+                          <p className="mt-1 text-xs text-rose-600 flex items-center gap-1">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{errors.lastName}</span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Row 2: Email & Phone Number */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label
+                          htmlFor="resEmail"
+                          className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5"
+                        >
+                          Email <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                            <Mail
+                              className={`w-4 h-4 transition-colors ${
+                                errors.resEmail && touched.resEmail
+                                  ? 'text-rose-500'
+                                  : 'text-slate-400'
+                              }`}
+                            />
+                          </div>
+                          <input
+                            id="resEmail"
+                            type="email"
+                            autoComplete="email"
+                            value={resEmail}
+                            onChange={(e) => handleChange('resEmail', e.target.value)}
+                            onBlur={() => handleBlur('resEmail')}
+                            placeholder="jane@company.com"
+                            className={`w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border rounded-xl transition-all duration-200 outline-none ${
+                              errors.resEmail && touched.resEmail
+                                ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
+                                : 'border-slate-200 hover:border-[#401457]/40 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10'
+                            }`}
+                          />
+                        </div>
+                        {errors.resEmail && touched.resEmail && (
+                          <p className="mt-1 text-xs text-rose-600 flex items-center gap-1">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{errors.resEmail}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="phoneNumber"
+                          className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5"
+                        >
+                          Phone Number <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                            <Phone
+                              className={`w-4 h-4 transition-colors ${
+                                errors.phoneNumber && touched.phoneNumber
+                                  ? 'text-rose-500'
+                                  : 'text-slate-400'
+                              }`}
+                            />
+                          </div>
+                          <input
+                            id="phoneNumber"
+                            type="tel"
+                            autoComplete="tel"
+                            value={phoneNumber}
+                            onChange={(e) => handleChange('phoneNumber', e.target.value)}
+                            onBlur={() => handleBlur('phoneNumber')}
+                            placeholder="+1 (555) 234-5678"
+                            className={`w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border rounded-xl transition-all duration-200 outline-none ${
+                              errors.phoneNumber && touched.phoneNumber
+                                ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
+                                : 'border-slate-200 hover:border-[#401457]/40 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10'
+                            }`}
+                          />
+                        </div>
+                        {errors.phoneNumber && touched.phoneNumber && (
+                          <p className="mt-1 text-xs text-rose-600 flex items-center gap-1">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{errors.phoneNumber}</span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Row 3: Company Name & Profession */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label
+                          htmlFor="companyName"
+                          className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5"
+                        >
+                          Company Name
+                        </label>
+                        <div className="relative">
+                          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                            <Building2 className="w-4 h-4 text-slate-400" />
+                          </div>
+                          <input
+                            id="companyName"
+                            type="text"
+                            autoComplete="organization"
+                            value={companyName}
+                            onChange={(e) => handleChange('companyName', e.target.value)}
+                            placeholder="Acme Corp"
+                            className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-slate-200 hover:border-[#401457]/40 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10 rounded-xl transition-all duration-200 outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="profession"
+                          className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5"
+                        >
+                          Profession
+                        </label>
+                        <div className="relative">
+                          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                            <Briefcase className="w-4 h-4 text-slate-400" />
+                          </div>
+                          <input
+                            id="profession"
+                            type="text"
+                            autoComplete="organization-title"
+                            value={profession}
+                            onChange={(e) => handleChange('profession', e.target.value)}
+                            placeholder="Product Director"
+                            className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-slate-200 hover:border-[#401457]/40 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10 rounded-xl transition-all duration-200 outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Row 4: Which service are you interested in? */}
+                    <div>
+                      <label
+                        htmlFor="serviceInterest"
+                        className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5"
+                      >
+                        Which service are you interested in? <span className="text-rose-500">*</span>
+                      </label>
+                      <div className="relative">
+                        <select
+                          id="serviceInterest"
+                          value={serviceInterest}
+                          onChange={(e) => handleChange('serviceInterest', e.target.value)}
+                          onBlur={() => handleBlur('serviceInterest')}
+                          className={`w-full appearance-none pl-3.5 pr-10 py-2.5 text-sm bg-white border rounded-xl transition-all duration-200 outline-none cursor-pointer ${
+                            !serviceInterest ? 'text-slate-400' : 'text-slate-900'
+                          } ${
+                            errors.serviceInterest && touched.serviceInterest
+                              ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
+                              : 'border-slate-200 hover:border-[#401457]/40 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10'
+                          }`}
+                        >
+                          <option value="" disabled>
+                            Select a service...
+                          </option>
+                          {serviceOptions.map((service) => (
+                            <option key={service} value={service} className="text-slate-900">
+                              {service}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none">
+                          <ChevronDown className="w-4 h-4 text-slate-400" />
+                        </div>
+                      </div>
+                      {errors.serviceInterest && touched.serviceInterest && (
+                        <p className="mt-1 text-xs text-rose-600 flex items-center gap-1">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{errors.serviceInterest}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Row 5: Message */}
+                    <div>
+                      <label
+                        htmlFor="message"
+                        className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5"
+                      >
+                        Message
+                      </label>
+                      <div className="relative">
+                        <div className="absolute top-3 left-3.5 pointer-events-none">
+                          <MessageSquare className="w-4 h-4 text-slate-400" />
+                        </div>
+                        <textarea
+                          id="message"
+                          rows={3}
+                          value={message}
+                          onChange={(e) => handleChange('message', e.target.value)}
+                          placeholder="Tell us about your project timeline, team size, or specific requirements..."
+                          className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-slate-200 hover:border-[#401457]/40 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10 rounded-xl transition-all duration-200 outline-none resize-none"
+                        />
+                      </div>
+                    </div>
                   </>
                 ) : (
                   <>
-                    <span>Sign In</span>
-                    <ArrowRight className="w-4 h-4" />
+                    {/* Sign In / Forgot Password: Email Address Input */}
+                    <div>
+                      <label
+                        htmlFor="email"
+                        className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5"
+                      >
+                        Email Address
+                      </label>
+                      <div className="relative">
+                        <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                          <Mail
+                            className={`w-4 h-4 transition-colors ${
+                              errors.email && touched.email ? 'text-rose-500' : 'text-slate-400'
+                            }`}
+                          />
+                        </div>
+                        <input
+                          id="email"
+                          type="email"
+                          autoComplete="email"
+                          value={email}
+                          onChange={(e) => handleChange('email', e.target.value)}
+                          onBlur={() => handleBlur('email')}
+                          placeholder="name@company.com"
+                          className={`w-full pl-10 pr-4 py-2.5 text-sm bg-white border rounded-xl transition-all duration-200 outline-none ${
+                            errors.email && touched.email
+                              ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
+                              : 'border-slate-200 hover:border-[#401457]/40 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10'
+                          }`}
+                        />
+                      </div>
+                      {errors.email && touched.email && (
+                        <p className="mt-1.5 text-xs text-rose-600 flex items-center gap-1">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{errors.email}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Sign In: Password Input */}
+                    {authMode === 'signin' && (
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label
+                            htmlFor="password"
+                            className="block text-xs font-semibold uppercase tracking-wider text-slate-700"
+                          >
+                            Password
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => switchMode('forgot')}
+                            className="text-xs font-semibold text-[#401457] hover:text-[#632086] hover:underline transition-colors cursor-pointer"
+                          >
+                            Forgot password?
+                          </button>
+                        </div>
+
+                        <div className="relative">
+                          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                            <Lock
+                              className={`w-4 h-4 transition-colors ${
+                                errors.password && touched.password
+                                  ? 'text-rose-500'
+                                  : 'text-slate-400'
+                              }`}
+                            />
+                          </div>
+                          <input
+                            id="password"
+                            type={showPassword ? 'text' : 'password'}
+                            autoComplete="current-password"
+                            value={password}
+                            onChange={(e) => handleChange('password', e.target.value)}
+                            onBlur={() => handleBlur('password')}
+                            placeholder="••••••••"
+                            className={`w-full pl-10 pr-11 py-2.5 text-sm bg-white border rounded-xl transition-all duration-200 outline-none ${
+                              errors.password && touched.password
+                                ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
+                                : 'border-slate-200 hover:border-[#401457]/40 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10'
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((prev) => !prev)}
+                            aria-label={showPassword ? 'Hide password' : 'Show password'}
+                            className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-[#401457] transition-colors cursor-pointer"
+                          >
+                            {showPassword ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+
+                        {errors.password && touched.password && (
+                          <p className="mt-1.5 text-xs text-rose-600 flex items-center gap-1">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{errors.password}</span>
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Sign In: Remember Me Checkbox */}
+                    {authMode === 'signin' && (
+                      <div className="flex items-center justify-between pt-1">
+                        <label className="inline-flex items-center gap-2.5 cursor-pointer select-none group">
+                          <div className="relative flex items-center justify-center">
+                            <input
+                              type="checkbox"
+                              checked={rememberMe}
+                              onChange={(e) => setRememberMe(e.target.checked)}
+                              className="peer sr-only"
+                            />
+                            <div className="w-4 h-4 rounded border border-slate-300 bg-white peer-checked:bg-[#401457] peer-checked:border-[#401457] peer-focus-visible:ring-4 peer-focus-visible:ring-[#401457]/20 transition-all flex items-center justify-center">
+                              <svg
+                                className={`w-3 h-3 text-white transition-transform duration-150 ${
+                                  rememberMe ? 'scale-100' : 'scale-0'
+                                }`}
+                                fill="none"
+                                viewBox="0 0 24 24"
+                                stroke="currentColor"
+                                strokeWidth={3}
+                              >
+                                <path
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  d="M5 13l4 4L19 7"
+                                />
+                              </svg>
+                            </div>
+                          </div>
+                          <span className="text-xs font-medium text-slate-600 group-hover:text-slate-900 transition-colors">
+                            Remember me for 30 days
+                          </span>
+                        </label>
+                      </div>
+                    )}
                   </>
                 )}
-              </button>
-            </form>
 
-            {/* Divider */}
-            <div className="relative my-7">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-slate-200" />
-              </div>
-              <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-white px-3 text-slate-400 font-medium tracking-wider">
-                  Or continue with
-                </span>
-              </div>
-            </div>
-
-            {/* Social Login Buttons (Google & GitHub) */}
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => handleSocialLogin('Google')}
-                className="flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 hover:border-[#401457]/30 text-slate-700 font-semibold text-sm transition-all cursor-pointer"
-              >
-                {/* Inline Google SVG */}
-                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                  />
-                </svg>
-                <span>Google</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSocialLogin('GitHub')}
-                className="flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 hover:border-[#401457]/30 text-slate-700 font-semibold text-sm transition-all cursor-pointer"
-              >
-                {/* Inline GitHub SVG */}
-                <svg
-                  className="w-4 h-4 fill-slate-900"
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
+                {/* Primary Submit CTA Button */}
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full mt-2 py-3 px-4 rounded-xl bg-[#401457] hover:bg-[#531b70] active:bg-[#310e43] disabled:opacity-70 disabled:cursor-not-allowed text-white font-semibold text-sm shadow-lg shadow-[#401457]/25 hover:shadow-[#401457]/35 transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer group"
                 >
-                  <path
-                    fillRule="evenodd"
-                    clipRule="evenodd"
-                    d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
-                  />
-                </svg>
-                <span>GitHub</span>
-              </button>
-            </div>
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>
+                        {authMode === 'signin'
+                          ? 'Signing in...'
+                          : authMode === 'reservation'
+                          ? 'Submitting Reservation...'
+                          : 'Sending link...'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      {authMode === 'forgot' && <KeyRound className="w-4 h-4" />}
+                      {authMode === 'reservation' && <CalendarCheck className="w-4 h-4" />}
+                      <span>
+                        {authMode === 'signin'
+                          ? 'Sign In'
+                          : authMode === 'reservation'
+                          ? 'Submit Reservation'
+                          : 'Send Reset Link'}
+                      </span>
+                      {authMode === 'signin' && (
+                        <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+                      )}
+                    </>
+                  )}
+                </button>
+              </form>
 
-            {/* Footer Sign Up Link */}
-            <p className="mt-8 text-center text-xs text-slate-500">
-              Don&apos;t have an account yet?{' '}
-              <button
-                type="button"
-                onClick={() =>
-                  setStatusMessage({
-                    type: 'info',
-                    text: 'Workspace registration is currently invite-only. Contact your administrator.'
-                  })
-                }
-                className="font-semibold text-[#401457] hover:underline"
-              >
-                Request access
-              </button>
-            </p>
-          </div>
+              {/* Bottom Toggle Link */}
+              <p className="mt-6 text-center text-xs sm:text-sm text-slate-500">
+                {authMode === 'signin' ? (
+                  <>
+                    Need a tailored consultation?{' '}
+                    <button
+                      type="button"
+                      onClick={() => switchMode('reservation')}
+                      className="font-semibold text-[#401457] hover:text-[#632086] hover:underline transition-colors cursor-pointer"
+                    >
+                      Make a reservation
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    Already have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => switchMode('signin')}
+                      className="font-semibold text-[#401457] hover:text-[#632086] hover:underline transition-colors cursor-pointer"
+                    >
+                      Sign in
+                    </button>
+                  </>
+                )}
+              </p>
+            </div>
+          )}
         </div>
       </div>
     </div>
