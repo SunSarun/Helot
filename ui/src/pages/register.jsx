@@ -59,12 +59,16 @@ export default function App() {
   const [reservationSummary, setReservationSummary] = useState(null);
 
   const serviceOptions = [
-    'Strategy & Consulting',
-    'Product Design & UI/UX',
-    'Custom Web Development',
-    'Enterprise Integration',
-    'Brand Identity',
-    'Other'
+    'Monthly Tax Compliance',
+    'Annual Tax on Income Declaration (TOI)',
+    'Annual ACAR Filing',
+    'Monthly Bookkeeping',
+    'Tax Dispute',
+    'Apply License to Ministry of Health',
+    'Apply for Visa Extension',
+    'Company Registration',
+    'Apply for QIP',
+    'Other Services: Please leave in Message Box Blow.',
   ];
 
   // Clear errors and status messages when switching modes
@@ -649,7 +653,7 @@ export default function App() {
                             value={firstName}
                             onChange={(e) => handleChange('firstName', e.target.value)}
                             onBlur={() => handleBlur('firstName')}
-                            placeholder="Jane"
+                            placeholder="Ros"
                             className={`w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border rounded-xl transition-all duration-200 outline-none ${
                               errors.firstName && touched.firstName
                                 ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
@@ -689,7 +693,7 @@ export default function App() {
                             value={lastName}
                             onChange={(e) => handleChange('lastName', e.target.value)}
                             onBlur={() => handleBlur('lastName')}
-                            placeholder="Doe"
+                            placeholder="Someta"
                             className={`w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border rounded-xl transition-all duration-200 outline-none ${
                               errors.lastName && touched.lastName
                                 ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
@@ -732,7 +736,7 @@ export default function App() {
                             value={resEmail}
                             onChange={(e) => handleChange('resEmail', e.target.value)}
                             onBlur={() => handleBlur('resEmail')}
-                            placeholder="jane@company.com"
+                            placeholder="someta@example.com"
                             className={`w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border rounded-xl transition-all duration-200 outline-none ${
                               errors.resEmail && touched.resEmail
                                 ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
@@ -772,7 +776,7 @@ export default function App() {
                             value={phoneNumber}
                             onChange={(e) => handleChange('phoneNumber', e.target.value)}
                             onBlur={() => handleBlur('phoneNumber')}
-                            placeholder="+1 (555) 234-5678"
+                            placeholder="+855 123-456-789"
                             className={`w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border rounded-xl transition-all duration-200 outline-none ${
                               errors.phoneNumber && touched.phoneNumber
                                 ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
@@ -808,7 +812,7 @@ export default function App() {
                             autoComplete="organization"
                             value={companyName}
                             onChange={(e) => handleChange('companyName', e.target.value)}
-                            placeholder="Acme Corp"
+                            placeholder="Shalom Solution"
                             className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-slate-200 hover:border-[#401457]/40 focus:border-[#401457] focus:ring-4 focus:ring-[#401457]/10 rounded-xl transition-all duration-200 outline-none"
                           />
                         </div>
@@ -929,7 +933,7 @@ export default function App() {
                           value={email}
                           onChange={(e) => handleChange('email', e.target.value)}
                           onBlur={() => handleBlur('email')}
-                          placeholder="name@company.com"
+                          placeholder="someta@example.com"
                           className={`w-full pl-10 pr-4 py-2.5 text-sm bg-white border rounded-xl transition-all duration-200 outline-none ${
                             errors.email && touched.email
                               ? 'border-rose-400 focus:ring-4 focus:ring-rose-500/10'
