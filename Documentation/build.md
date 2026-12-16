@@ -1,5 +1,6 @@
 # Build
-You need have docker and docker compose installed.\
+### 1. Docker
+You need have [docker](https://www.docker.com/products/docker-desktop/) and [docker-compose](https://docs.docker.com/compose/) installed.\
 **Build using docker compose**
 ```
 docker compose build
@@ -8,6 +9,25 @@ docker compose build
 ```
 docker compose up --build
 ```
+#### Docker Individual Build
+**Database**
+```
+docker build -t posgres_db:latest .
+```
+run command.
+```
+docker run -d \
+  --name postgres_db \
+  --env-file ./.env \
+  -p 5432:5432 \
+  -v pgdata:/var/lib/postgresql \
+  --restart unless-stopped \
+  helot_db
+```
+**Server**
+
+**UI**
+###
 #### 2. Server
 You need [python3](https://www.python.org/downloads/) to create python env and install dependencies by follow the command below.
 **move to core-system directory**
