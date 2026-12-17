@@ -1,23 +1,24 @@
 FROM python:3.12-slim
 
-# Prevent .pyc files and buffer stdout/stderr for real-time container logs
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    SHALOM_DB_PATH=/app/storage/shalom_crm.db
 
-WORKDIR /app
+WORKDIR /app/core-system
 
-# Install Python dependencies first so Docker caches this layer
-COPY requirements.txt .
+COPY core-system/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy application code
-COPY . .
+COPY core-system/ ./
+COPY database/schema/ /app/database/schema/
+COPY database/seeds/ /app/database/seeds/
 
-# Run as a non-root user for better container security
-RUN adduser --disabled-password --gecos "" appuser && chown -R appuser:appuser /app
+RUN adduser --disabled-password --gecos "" appuser \
+    && install -d -o appuser -g appuser /app/storage
 USER appuser
 
 EXPOSE 5000
+HEALTHCHECK --interval=20s --timeout=4s --start-period=20s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health', timeout=3).close()"]
 
-# Use Gunicorn instead of Flask's dev server for container runs
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "app:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "api.server:app"]

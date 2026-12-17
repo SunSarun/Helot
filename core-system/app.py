@@ -1,14 +1,9 @@
-from flask import Flask
+"""Compatibility entry point. The HTTP API lives in the api package."""
 
-# Initialize the Flask application
-app = Flask(__name__)
+from api.server import app, run
 
-# Define a route for the default URL (homepage)
-@app.route("/")
-def hello_world():
-    return "<h1>Hello, World!</h1><p>Welcome to my Flask app.</p>"
+__all__ = ["app", "run"]
 
-# Run the app locally if this file is executed directly
+
 if __name__ == "__main__":
-    app.run(debug=True)
-
+    run()

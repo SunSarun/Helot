@@ -1,0 +1,256 @@
+import { useLanguage } from '../locales/language';
+import { useState, useMemo, useEffect } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
+import { useCrm } from '../context/CrmContext';
+import { SERVICE_CATALOG } from '../data/serviceCatalog';
+import {
+  PageHeader,
+  PrimaryButton,
+  KpiCard,
+  SearchInput,
+  StatusBadge,
+  AvatarMonogram,
+} from '../components/ui/Primitives';
+
+export default function ServicesPage() {
+  const { t, formatDate } = useLanguage();
+  const navigate = useNavigate();
+  const { engagements, openModal } = useCrm();
+
+  const [params, setParams] = useSearchParams();
+  const linkedEngagement = engagements.find(({ id }) => id === params.get('record'));
+  useEffect(() => {
+    if (linkedEngagement) {
+      openModal('editService', { engagement: linkedEngagement });
+      setParams({}, { replace: true });
+    }
+  }, [linkedEngagement, openModal, setParams]);
+
+  const [search, setSearch] = useState('');
+  const [selectedServiceId, setSelectedServiceId] = useState('ALL');
+
+  const kpis = useMemo(() => {
+    const active = engagements.filter((e) => e.status === 'Active').length;
+    const recurring = engagements.filter(
+      (e) => e.cycleLabel.includes('Recurring') || e.cycleLabel.includes('Annual') || e.cycleLabel.includes('Ongoing')
+    ).length;
+    const pending = engagements.filter((e) => e.status === 'Pending').length;
+    const expiring = engagements.filter((e) => e.expiringSoon && e.status !== 'Completed').length;
+    return { active, recurring, pending, expiring };
+  }, [engagements]);
+
+  const filteredEngagements = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return engagements.filter((e) => {
+      const matchesCatalog =
+        selectedServiceId === 'ALL' || e.serviceId === selectedServiceId;
+      const matchesSearch =
+        !q ||
+        e.clientName.toLowerCase().includes(q) ||
+        e.serviceName.toLowerCase().includes(q) ||
+        e.serviceShort.toLowerCase().includes(q) ||
+        t(e.serviceName).toLowerCase().includes(q) ||
+        t(e.serviceShort).toLowerCase().includes(q) ||
+        e.owner.toLowerCase().includes(q);
+      return matchesCatalog && matchesSearch;
+    });
+  }, [engagements, search, selectedServiceId, t]);
+
+  const selectedCatalogItem = SERVICE_CATALOG.find((s) => s.id === selectedServiceId);
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t("Services")}
+        subtitle={t("Manage the service catalog, client engagements, and contract dates.")}
+        actions={
+          <PrimaryButton onClick={() => openModal('addService')}>{t("Add Service")}</PrimaryButton>
+        }
+      />
+
+      {/* KPI Row */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <KpiCard
+          code="SV"
+          iconBg="bg-[#F3ECF8]"
+          iconText="text-[#4F2170]"
+          label={t("Active engagements")}
+          value={kpis.active}
+          subtext={t("Across all clients")}
+        />
+        <KpiCard
+          code="RC"
+          iconBg="bg-[#E6F4F2]"
+          iconText="text-[#0F6B66]"
+          label={t("Recurring services")}
+          value={kpis.recurring}
+          subtext={t("Monthly / annual cycles")}
+        />
+        <KpiCard
+          code="PA"
+          iconBg="bg-[#FDF4E3]"
+          iconText="text-[#9A6314]"
+          label={t("Pending activation")}
+          value={kpis.pending}
+          subtext={t("Awaiting setup")}
+          subtextColor="text-[#9A6314]"
+        />
+        <KpiCard
+          code="EX"
+          iconBg="bg-[#FCE9ED]"
+          iconText="text-[#A42843]"
+          label={t("Contracts expiring")}
+          value={kpis.expiring}
+          subtext={t("Within next 30 days")}
+          subtextColor="text-[#A42843]"
+        />
+      </div>
+
+      {/* Main Split Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Service Catalog */}
+        <div className="lg:col-span-4 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Service catalog")}</h2>
+              <p className="text-xs text-[#766E84] mt-0.5">
+                {t`${SERVICE_CATALOG.length} service types configured`}
+              </p>
+            </div>
+            {selectedServiceId !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSelectedServiceId('ALL')}
+                className="text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
+              >
+                {t("Show all")}
+              </button>
+            )}
+          </div>
+
+          <div className="divide-y divide-[#F1EFF5]">
+            {SERVICE_CATALOG.map((srv) => {
+              const isSelected = selectedServiceId === srv.id;
+              return (
+                <button
+                  key={srv.id}
+                  type="button"
+                  onClick={() =>
+                    setSelectedServiceId(isSelected ? 'ALL' : srv.id)
+                  }
+                  className={`w-full py-3 px-2 -mx-2 rounded-xl flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                    isSelected ? 'bg-[#F8F5FB]' : 'hover:bg-[#FAF9FC]'
+                  }`}
+                >
+                  <AvatarMonogram
+                    initials={srv.code}
+                    bg={srv.badgeBg}
+                    text={srv.badgeText}
+                    size="md"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13.5px] font-semibold text-[#1E1926] truncate">
+                      {t(srv.name)}
+                    </p>
+                    <p className="text-xs text-[#766E84]">{t(srv.cycle)}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Client Service Engagements */}
+        <div className="lg:col-span-8 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+            <div>
+              <h2 className="text-[17px] font-bold text-[#1E1926]">
+                {selectedCatalogItem
+                  ? t`${t(selectedCatalogItem.name)} engagements`
+                  : t("Client service engagements")}
+              </h2>
+              <p className="text-xs text-[#766E84] mt-0.5">
+                {t("Track status, ownership, and contract lifecycle")}
+              </p>
+            </div>
+            <SearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t("Search engagements")}
+              className="sm:w-56"
+            />
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold tracking-wider text-[#8E869C] uppercase">
+                  <th className="py-3 pr-4">{t("Client")}</th>
+                  <th className="py-3 px-4">{t("Service")}</th>
+                  <th className="py-3 px-4">{t("Owner")}</th>
+                  <th className="py-3 px-4">{t("Contract End")}</th>
+                  <th className="py-3 pl-4">{t("Status")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F1EFF5]">
+                {filteredEngagements.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-xs text-[#766E84]">
+                      {t("No engagements found for this filter.")}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredEngagements.map((eng) => (
+                    <tr
+                      key={eng.id}
+                      className="hover:bg-[#FAF9FC] transition-colors"
+                    >
+                      <td className="py-3.5 pr-4">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/clients/${eng.clientId}`)}
+                          className="text-[13.5px] font-semibold text-[#1E1926] hover:text-[#401457] cursor-pointer text-left"
+                        >
+                          {eng.clientName}
+                        </button>
+                      </td>
+                      <td className="py-3.5 px-4 text-[13px] text-[#5A5268]">
+                        {t(eng.serviceShort)}
+                      </td>
+                      <td className="py-3.5 px-4 text-[13px] text-[#3E374B]">
+                        {eng.owner}
+                      </td>
+                      <td className="py-3.5 px-4 text-[13px] text-[#5A5268] whitespace-nowrap">
+                        <span>{formatDate(eng.contractEnd)}</span>
+                        {eng.expiringSoon && eng.status !== 'Completed' && (
+                          <span className="ml-2 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#FCE9ED] text-[#A42843]">
+                            {t("Expiring")}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3.5 pl-4">
+                        <button
+                          type="button"
+                          aria-label={t`Edit ${t(eng.serviceName)} for ${eng.clientName}`}
+                          onClick={() => openModal('editService', { engagement: eng })}
+                          className="rounded-full hover:ring-2 hover:ring-[#E5D9F2]"
+                        >
+                          <StatusBadge label={eng.status} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="pt-4 mt-2 border-t border-[#F1EFF5] flex items-center justify-between text-xs text-[#8E869C]">
+            <span>{t`Showing ${filteredEngagements.length} service engagements`}</span>
+            
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

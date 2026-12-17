@@ -1,17 +1,18 @@
-# Stage 1: Build
-FROM node:22-alpine AS builder
-WORKDIR /app
+FROM node:22-alpine AS build
 
-COPY package*.json ./
-RUN npm ci
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 
 COPY . .
 RUN npm run build
 
-# Stage 2: Deploy with Nginx on Alpine
-FROM nginx:alpine AS runner
-COPY --from=builder /app/dist /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+FROM nginx:stable-alpine
+
+ENV CRM_API_UPSTREAM=core-system:5000
+COPY --from=build /app/dist/ /usr/share/nginx/html/
+COPY docker/nginx.conf.template /etc/nginx/templates/default.conf.template
 
 EXPOSE 80
-CMD ["nginx", "-g", "daemon off;"]
+HEALTHCHECK --interval=20s --timeout=4s --start-period=5s --retries=3 \
+    CMD ["wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1/"]

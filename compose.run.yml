@@ -1,0 +1,39 @@
+services:
+  ui:
+    image: "${SHALOM_UI_IMAGE:-shalom-crm-ui:local}"
+    depends_on:
+      core-system:
+        condition: service_healthy
+        restart: true
+    environment:
+      CRM_API_UPSTREAM: "${CRM_API_UPSTREAM:-core-system:5000}"
+    ports:
+      - "${SHALOM_UI_BIND:-127.0.0.1}:${SHALOM_UI_PORT:-8080}:80"
+    restart: unless-stopped
+
+  core-system:
+    image: "${SHALOM_API_IMAGE:-shalom-crm-api:local}"
+    environment:
+      SHALOM_DB_MODE: "${SHALOM_DB_MODE:-}"
+      SHALOM_DATABASE_URL: "${SHALOM_DATABASE_URL:-}"
+      SHALOM_SECURE_COOKIE: "${SHALOM_SECURE_COOKIE:-}"
+    volumes:
+      - shalom_data:/app/storage
+    restart: unless-stopped
+
+  db:
+    profiles: [postgres]
+    image: "${SHALOM_DB_IMAGE:-shalom-crm-postgres:local}"
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-shalom_crm}"
+      POSTGRES_USER: "${POSTGRES_USER:-shalom}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
+    ports:
+      - "127.0.0.1:${SHALOM_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    restart: unless-stopped
+
+volumes:
+  shalom_data:
+  pgdata:
