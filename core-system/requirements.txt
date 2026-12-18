@@ -6,3 +6,4 @@ Click==8.1.7
 blinker==1.9.0
 gunicorn==23.0.0
 psycopg[binary]==3.2.13
+redis==7.3.0

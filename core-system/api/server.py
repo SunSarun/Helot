@@ -3,7 +3,6 @@
 import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
 
 from crm.database import init_db
 
@@ -31,8 +30,11 @@ if Flask:
     @app.route("/", defaults={"path": ""})
     @app.route("/api/<path:path>", methods=["GET", "POST", "PATCH", "PUT"])
     def api(path):
+        url = f"/api/{path}" if path else "/"
+        if request.query_string:
+            url += "?" + request.query_string.decode("latin-1")
         status, data, headers = dispatch(
-            request.method, f"/api/{path}" if path else "/", request.content_type or "",
+            request.method, url, request.content_type or "",
             request.get_data(), request.headers.get("Cookie", ""), request.is_secure,
         )
         return jsonify(data), status, headers
@@ -45,7 +47,7 @@ class _CrmHandler(BaseHTTPRequestHandler):
             status, data, headers = response(413, {"error": "The attachment exceeds the upload limit."})
         else:
             status, data, headers = dispatch(
-                self.command, urlparse(self.path).path, self.headers.get("Content-Type", ""),
+                self.command, self.path, self.headers.get("Content-Type", ""),
                 self.rfile.read(length), self.headers.get("Cookie", ""), False,
             )
         raw = json.dumps(data).encode()

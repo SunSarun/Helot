@@ -1,6 +1,6 @@
 import { useLanguage } from '../locales/language';
-import { useState, useMemo } from 'react';
-import { useSearchParams } from 'react-router';
+import { lazy, Suspense, useState, useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { dateKey, dueWithin, todayKey } from '../lib/dates';
 import { Check } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
@@ -15,9 +15,39 @@ import {
   Modal,
 } from '../components/ui/Primitives';
 
+const PortalMessagesPage = lazy(() => import('./portal/PortalMessagesPage'));
+
 export default function CommunicationsPage() {
+  const { t } = useLanguage();
+  const { openModal } = useCrm();
+  const [params] = useSearchParams();
+  const chat = params.get('view') === 'chat';
+  const tabClass = 'rounded-lg px-3.5 py-2 text-sm font-semibold';
+  const tabStyle = (active) => `${tabClass} ${active ? 'bg-[#F3ECF8] text-[#4F2170]' : 'text-[#665D74] hover:bg-[#F8F7FA]'}`;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t('Communications')}
+        subtitle={chat ? undefined : t('Record client interactions, meeting notes, and follow-up commitments.')}
+        actions={!chat && <PrimaryButton onClick={() => openModal('logInteraction')}>{t('Log Interaction')}</PrimaryButton>}
+      />
+      <nav aria-label={t('Communications')} className="flex flex-wrap gap-1 rounded-xl border border-[#ECE9F1] bg-white p-1.5">
+        <Link to="/communications" className={tabStyle(!chat)} aria-current={chat ? undefined : 'page'}>{t('Interaction log')}</Link>
+        <Link to="/communications?view=chat" className={tabStyle(chat)} aria-current={chat ? 'page' : undefined}>{t('Client messages')}</Link>
+      </nav>
+      {chat ? (
+        <Suspense fallback={<p className="workspace-message" role="status">{t('Loading messages…')}</p>}>
+          <PortalMessagesPage staff />
+        </Suspense>
+      ) : <InteractionLog />}
+    </div>
+  );
+}
+
+function InteractionLog() {
   const { t, formatDate } = useLanguage();
-  const { communications, openModal, completeFollowUp, setFollowUpReminder } = useCrm();
+  const { communications, completeFollowUp, setFollowUpReminder } = useCrm();
   const [search, setSearch] = useState('');
   const [params, setParams] = useSearchParams();
   const [selectedId, setSelectedId] = useState(params.get('record'));
@@ -63,16 +93,6 @@ export default function CommunicationsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={t("Communications")}
-        subtitle={t("Record client interactions, meeting notes, and follow-up commitments.")}
-        actions={
-          <PrimaryButton onClick={() => openModal('logInteraction')}>
-            {t("Log Interaction")}
-          </PrimaryButton>
-        }
-      />
-
       {/* KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <KpiCard

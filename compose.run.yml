@@ -1,5 +1,6 @@
 services:
   ui:
+    profiles: [docker-ui]
     image: "${SHALOM_UI_IMAGE:-shalom-crm-ui:local}"
     depends_on:
       core-system:
@@ -13,27 +14,70 @@ services:
 
   core-system:
     image: "${SHALOM_API_IMAGE:-shalom-crm-api:local}"
+    depends_on:
+      db:
+        condition: service_healthy
+        restart: true
+      redis:
+        condition: service_healthy
+        required: false
     environment:
-      SHALOM_DB_MODE: "${SHALOM_DB_MODE:-}"
+      SHALOM_DB_MODE: "${SHALOM_DB_MODE:-production}"
       SHALOM_DATABASE_URL: "${SHALOM_DATABASE_URL:-}"
+      PGHOST: db
+      PGDATABASE: "${POSTGRES_DB:-shalom_crm}"
+      PGUSER: "${POSTGRES_USER:-shalom}"
+      PGPASSWORD: "${POSTGRES_PASSWORD:-}"
+      SHALOM_REDIS_URL: "${SHALOM_REDIS_URL-redis://redis:6379/0}"
+      SHALOM_REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
       SHALOM_SECURE_COOKIE: "${SHALOM_SECURE_COOKIE:-}"
     volumes:
       - shalom_data:/app/storage
+    ports:
+      - "127.0.0.1:${SHALOM_API_PORT:-5001}:5000"
+    networks: [default, database, cache]
     restart: unless-stopped
 
   db:
-    profiles: [postgres]
     image: "${SHALOM_DB_IMAGE:-shalom-crm-postgres:local}"
     environment:
       POSTGRES_DB: "${POSTGRES_DB:-shalom_crm}"
       POSTGRES_USER: "${POSTGRES_USER:-shalom}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
-    ports:
-      - "127.0.0.1:${SHALOM_POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql
+    networks: [database]
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.4-alpine
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+    command:
+      - sh
+      - -ec
+      - |
+        if [ -z "$$REDIS_PASSWORD" ]; then
+          echo "Set REDIS_PASSWORD to start the CRM cache." >&2
+          exit 1
+        fi
+        exec docker-entrypoint.sh redis-server --requirepass "$$REDIS_PASSWORD" --save '' --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru
+    tmpfs:
+      - /data
+    networks: [cache]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli --raw ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 2s
+      retries: 4
     restart: unless-stopped
 
 volumes:
   shalom_data:
   pgdata:
+
+networks:
+  database:
+    internal: true
+  cache:
+    internal: true

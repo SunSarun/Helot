@@ -83,15 +83,15 @@ INSERT OR IGNORE INTO payments (id, invoice_id, date, amount, method, reference)
 
 INSERT OR IGNORE INTO users (id, initials, name, email, department, role, status, assigned_clients, last_login, password_hash) VALUES
     ('USR-001', 'DR', 'Dara R.', 'dara@shalom.example', 'Management', 'Administrator', 'Active', 'All Clients', '15 Dec 2026, 09:15', '765af56b01a87b1d83288f899bf45f5da48289ba62427c31780def0631b1f3a8'),
-    ('USR-002', 'LC', 'Lina Chan', 'lina@shalom.example', 'Tax & Compliance', 'Service Employee', 'Active', 'ABC Company, Lotus Retail', '15 Dec 2026, 08:40', '98db1980576c46cae9d7c11c55f4de61a5adf5576b852e6e4fd23f9cf536e048'),
-    ('USR-003', 'SK', 'Sareth Kim', 'sareth@shalom.example', 'Corporate Filing', 'Service Employee', 'Active', 'Bright Future Co., Bayon Solar Energy', '14 Dec 2026, 17:20', '98db1980576c46cae9d7c11c55f4de61a5adf5576b852e6e4fd23f9cf536e048'),
+    ('USR-002', 'LC', 'Lina Chan', 'lina@shalom.example', 'Tax & Compliance', 'Agent', 'Active', 'ABC Company, Lotus Retail', '15 Dec 2026, 08:40', '98db1980576c46cae9d7c11c55f4de61a5adf5576b852e6e4fd23f9cf536e048'),
+    ('USR-003', 'SK', 'Sareth Kim', 'sareth@shalom.example', 'Corporate Filing', 'Agent', 'Active', 'Bright Future Co., Bayon Solar Energy', '14 Dec 2026, 17:20', '98db1980576c46cae9d7c11c55f4de61a5adf5576b852e6e4fd23f9cf536e048'),
     ('USR-004', 'KL', 'Kanha Ly', 'kanha@shalom.example', 'Finance & Advisory', 'Finance Employee', 'Active', 'Sovann Group, Phnom Penh Agro Co.', '15 Dec 2026, 10:02', '98db1980576c46cae9d7c11c55f4de61a5adf5576b852e6e4fd23f9cf536e048'),
     ('USR-005', 'VH', 'Vuthy Heng', 'vuthy@shalom.example', 'Operations', 'Manager', 'Active', 'All Operations Teams', '15 Dec 2026, 09:05', '765af56b01a87b1d83288f899bf45f5da48289ba62427c31780def0631b1f3a8'),
-    ('USR-006', 'MC', 'Malis Chea', 'malis@shalom.example', 'Bookkeeping', 'Service Employee', 'Invited', 'Mekong Trading, Angkor Digital', 'Invitation sent 14 Dec 2026', '98db1980576c46cae9d7c11c55f4de61a5adf5576b852e6e4fd23f9cf536e048'),
+    ('USR-006', 'MC', 'Malis Chea', 'malis@shalom.example', 'Bookkeeping', 'Agent', 'Invited', 'Mekong Trading, Angkor Digital', 'Invitation sent 14 Dec 2026', '98db1980576c46cae9d7c11c55f4de61a5adf5576b852e6e4fd23f9cf536e048'),
     ('USR-ADMIN', 'AD', 'Admin Test', 'admin@shalom.example', 'Management', 'Administrator', 'Active', 'All Clients', 'Test Admin Account', '765af56b01a87b1d83288f899bf45f5da48289ba62427c31780def0631b1f3a8'),
-    ('USR-USER', 'US', 'User Test', 'user@shalom.example', 'Tax & Compliance', 'Service Employee', 'Active', 'ABC Company, Mekong Trading', 'Test User Account', '98db1980576c46cae9d7c11c55f4de61a5adf5576b852e6e4fd23f9cf536e048'),
+    ('USR-USER', 'US', 'User Test', 'user@shalom.example', 'Tax & Compliance', 'Agent', 'Active', 'ABC Company, Mekong Trading', 'Test User Account', '98db1980576c46cae9d7c11c55f4de61a5adf5576b852e6e4fd23f9cf536e048'),
     ('USR-LOCAL-ADMIN', 'AA', 'Local Admin', 'admin@email.com', 'Management', 'Administrator', 'Active', 'All Clients', '', '892585f92e575ae619321c0c415475aa:bd5d04403fadf599b5ef1c836aa6f34bfc34171e14abbd4a6258c53d081c65da'),
-    ('USR-LOCAL-USER', 'LU', 'Local User', 'user@email.com', 'Client Services', 'Service Employee', 'Active', 'CL-001, CL-002', '', 'a0d8e0dbe3d50c7b01e07bbd602c7951:07846af3549c8cb53604579928dd72d45a56db7cfe9d78d978c623c92d4ce749');
+    ('USR-LOCAL-USER', 'LU', 'Local User', 'user@email.com', 'Client Services', 'Agent', 'Active', 'CL-001, CL-002', '', 'a0d8e0dbe3d50c7b01e07bbd602c7951:07846af3549c8cb53604579928dd72d45a56db7cfe9d78d978c623c92d4ce749');
 
 INSERT OR IGNORE INTO activities (id, initials, avatar_bg, avatar_text, text, target, time, client_id) VALUES
     ('ACT-004', 'KT', 'bg-[#FDF2DC]', 'text-[#9A6314]', 'Kanha recorded a payment', 'Sovann Group', '2 hrs ago', 'CL-004'),

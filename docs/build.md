@@ -2,21 +2,21 @@
 
 ## Docker
 
-[compose.yml](../compose.yml) defines builds for the UI, API, and PostgreSQL images. Run the following command from the project root to build all three.
+[compose.yml](../compose.yml) builds the API and PostgreSQL images by default. Run the following command from the project root.
 
 ~~~sh
-docker compose --profile postgres build
+docker compose build
 ~~~
 
-Use `docker compose build` to build just the UI and API for local SQLite testing.
+For the SQLite review images, use `docker compose --env-file deploy/test.env -f compose.yml -f compose.test.yml build`.
 
-[compose.run.yml](../compose.run.yml) starts the prebuilt images using the same tags.
+[compose.run.yml](../compose.run.yml) starts the prebuilt images using the same tags and pulls Redis. Set the PostgreSQL and Redis passwords before starting the stack. [Deployment guide](deployment.md)
 
 ~~~sh
 docker compose -f compose.run.yml up -d --no-build
 ~~~
 
-Open `http://127.0.0.1:8080`. The default API uses the SQLite database in the `shalom_data` volume. PostgreSQL is optional and requires connection settings from the [deployment guide](deployment.md).
+The API listens on `http://127.0.0.1:5001`. PostgreSQL data is stored in the `pgdata` volume. Serve the UI with npm from `ui/`.
 
 Use these commands to create containers and start them later.
 
@@ -25,7 +25,7 @@ docker compose -f compose.run.yml create --no-build
 docker compose -f compose.run.yml start
 ~~~
 
-Both files use the same default image tags. You can override them with `SHALOM_UI_IMAGE`, `SHALOM_API_IMAGE`, and `SHALOM_DB_IMAGE`. Use the same values for the build and run commands.
+Both files use the same default image tags. You can override them with `SHALOM_API_IMAGE` and `SHALOM_DB_IMAGE`. The optional `docker-ui` profile uses `SHALOM_UI_IMAGE`. Use the same values for the build and run commands.
 
 ## Local build
 
@@ -35,7 +35,7 @@ Run the API from `core-system/` using Python 3.11 or newer. The default configur
 python3 -m api
 ```
 
-The API also supports Flask when the dependencies in `requirements.txt` are installed.
+The API also supports Flask when the dependencies in `requirements.txt` are installed. When serving the API directly on port 5000, set `VITE_API_TARGET=http://127.0.0.1:5000` for the UI command.
 
 In a separate terminal, run the UI from `ui/`:
 

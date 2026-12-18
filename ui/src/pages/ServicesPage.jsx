@@ -3,6 +3,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useCrm } from '../context/CrmContext';
 import { SERVICE_CATALOG } from '../data/serviceCatalog';
+import { ProgressSummary, ServiceProgressModal } from '../components/ui/ServiceProgress';
 import {
   PageHeader,
   PrimaryButton,
@@ -15,16 +16,19 @@ import {
 export default function ServicesPage() {
   const { t, formatDate } = useLanguage();
   const navigate = useNavigate();
-  const { engagements, openModal } = useCrm();
+  const { engagements, openModal, activeRole } = useCrm();
+  const canManageContracts = activeRole.permissions.contractsManage;
 
   const [params, setParams] = useSearchParams();
+  const [progressId, setProgressId] = useState(params.get('progress') || (!canManageContracts ? params.get('record') : null));
   const linkedEngagement = engagements.find(({ id }) => id === params.get('record'));
+  const progressEngagement = engagements.find(({ id }) => id === progressId);
   useEffect(() => {
-    if (linkedEngagement) {
+    if (canManageContracts && linkedEngagement) {
       openModal('editService', { engagement: linkedEngagement });
       setParams({}, { replace: true });
     }
-  }, [linkedEngagement, openModal, setParams]);
+  }, [canManageContracts, linkedEngagement, openModal, setParams]);
 
   const [search, setSearch] = useState('');
   const [selectedServiceId, setSelectedServiceId] = useState('ALL');
@@ -58,14 +62,24 @@ export default function ServicesPage() {
 
   const selectedCatalogItem = SERVICE_CATALOG.find((s) => s.id === selectedServiceId);
 
+  function closeProgress() {
+    setProgressId(null);
+    if (params.has('progress') || (!canManageContracts && params.has('record'))) {
+      const next = new URLSearchParams(params);
+      next.delete('progress');
+      if (!canManageContracts) next.delete('record');
+      setParams(next, { replace: true });
+    }
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
         title={t("Services")}
-        subtitle={t("Manage the service catalog, client engagements, and contract dates.")}
-        actions={
+        subtitle={t("Manage engagements, track service progress, and review contract dates.")}
+        actions={canManageContracts && (
           <PrimaryButton onClick={() => openModal('addService')}>{t("Add Service")}</PrimaryButton>
-        }
+        )}
       />
 
       {/* KPI Row */}
@@ -169,9 +183,6 @@ export default function ServicesPage() {
                   ? t`${t(selectedCatalogItem.name)} engagements`
                   : t("Client service engagements")}
               </h2>
-              <p className="text-xs text-[#766E84] mt-0.5">
-                {t("Track status, ownership, and contract lifecycle")}
-              </p>
             </div>
             <SearchInput
               value={search}
@@ -189,13 +200,14 @@ export default function ServicesPage() {
                   <th className="py-3 px-4">{t("Service")}</th>
                   <th className="py-3 px-4">{t("Owner")}</th>
                   <th className="py-3 px-4">{t("Contract End")}</th>
+                  <th className="py-3 px-4">{t("Progress")}</th>
                   <th className="py-3 pl-4">{t("Status")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F1EFF5]">
                 {filteredEngagements.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center text-xs text-[#766E84]">
+                    <td colSpan={6} className="py-8 text-center text-xs text-[#766E84]">
                       {t("No engagements found for this filter.")}
                     </td>
                   </tr>
@@ -228,15 +240,21 @@ export default function ServicesPage() {
                           </span>
                         )}
                       </td>
+                      <td className="py-3.5 px-4">
+                        <button type="button" className="w-full min-w-22 rounded-lg px-1 py-2 hover:bg-[#E6F4F2]"
+                          aria-label={t`Track progress for ${eng.clientName} · ${t(eng.serviceName)}`} onClick={() => setProgressId(eng.id)}>
+                          <ProgressSummary percent={eng.progress?.percent} />
+                        </button>
+                      </td>
                       <td className="py-3.5 pl-4">
-                        <button
+                        {canManageContracts ? <button
                           type="button"
                           aria-label={t`Edit ${t(eng.serviceName)} for ${eng.clientName}`}
                           onClick={() => openModal('editService', { engagement: eng })}
                           className="rounded-full hover:ring-2 hover:ring-[#E5D9F2]"
                         >
                           <StatusBadge label={eng.status} />
-                        </button>
+                        </button> : <StatusBadge label={eng.status} />}
                       </td>
                     </tr>
                   ))
@@ -251,6 +269,8 @@ export default function ServicesPage() {
           </div>
         </div>
       </div>
+      {progressId && !progressEngagement && <p className="rounded-lg bg-[#FDF4E3] p-3 text-sm text-[#76480D]" role="status">{t("Service record not found.")}</p>}
+      {progressEngagement && <ServiceProgressModal key={progressEngagement.id} engagement={progressEngagement} onClose={closeProgress} />}
     </div>
   );
 }

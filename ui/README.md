@@ -18,19 +18,18 @@ React + Vite + Tailwind CSS v4 frontend for **Shalom Solution CRM**.
 
 ```bash
 npm install      # Install dependencies
-npm run dev      # Start Vite and the local CRM API
+npm run dev      # Start Vite
 npm run build    # Build production bundle into dist/
 npm run preview  # Preview the production build through the same API proxy
 ```
 
-Open the URL printed by Vite. Both `dev` and `preview` reuse a running local CRM API or start it through Python. The [core-system configuration](../core-system/config.toml) selects the database. The default test profile uses SQLite and the sample accounts listed in the root README.
+Open the URL printed by Vite. Both `dev` and `preview` proxy requests to the independently running API at `127.0.0.1:5001` by default. The UI displays a service unavailable page if the API health check fails and restores the current route when it recovers. The [deployment guide](../docs/deployment.md) covers starting the Docker backend and the separate SQLite review backend.
 
-Choose **English**, **ខ្មែរ**, or **简体中文** in the header or on the sign-in page. The browser remembers your selection. The Khmer and Simplified Chinese dictionaries are in `src/locales/`. The production build includes both dictionaries and locally hosted [Noto Sans Khmer](https://github.com/notofonts/khmer) and [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) fonts.
+Choose **English**, **ខ្មែរ**, or **简体中文** in **Settings**. The Khmer and Simplified Chinese dictionaries are in `src/locales/`. The production build includes both dictionaries and locally hosted [Noto Sans Khmer](https://github.com/notofonts/khmer) and [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) fonts.
 
 ## Environment Variables
 
-- `VITE_API_TARGET` — Use an already-running API instead of starting the local SQLite API.
-- `SHALOM_PYTHON` — Python executable used for automatic startup (default: `python3`).
-- `VITE_API_BASE` — API base path used by `src/context/CrmContext.jsx` (default: `/api`).
+- `VITE_API_TARGET` — API origin for the Vite proxy (default: `http://127.0.0.1:5001`).
+- `VITE_API_BASE` — API base path used by the browser (default: `/api`).
 
 See the full [Developer Guide](../docs/developer-guide.md) and [User Guide](../docs/user-guide.md) in `../docs/`.

@@ -1,71 +1,57 @@
 # Deployment
 
-The API reads [core-system/config.toml](../core-system/config.toml) at startup. Select `production` or set `SHALOM_DB_MODE=production` for PostgreSQL. Test mode uses the local SQLite file and sample accounts.
+## Docker Compose with PostgreSQL and Redis
 
-## PostgreSQL configuration
+The default stack runs the production API, PostgreSQL, and Redis. PostgreSQL and Redis are reached by the API on private Docker networks. The API is available on `127.0.0.1:5001`. Set `SHALOM_API_PORT` to use a different local port.
 
-Create a PostgreSQL database for the CRM and give the API account permission to initialize its schema. Set `SHALOM_DATABASE_URL` to the connection string in the API environment. Keep credentials in your environment or secret store. To initialize the schema separately, follow the [database guide](../database/README.md).
+Set `POSTGRES_PASSWORD` and `REDIS_PASSWORD` in the project-root `.env` file or the shell that runs Compose. Use the existing PostgreSQL password if you are reusing an initialized volume. You can also set `POSTGRES_DB` and `POSTGRES_USER`. They default to `shalom_crm` and `shalom`.
 
-Install the Python dependencies and create the first administrator:
+Build and start the stack from the repository root:
 
-~~~sh
-cd core-system
-python3 -m venv .venv
-. .venv/bin/activate
-pip install -r requirements.txt
-export SHALOM_DB_MODE=production
-python3 -m scripts.create_admin --name "CRM Administrator" --email "crm-admin@example.com"
-gunicorn --bind 127.0.0.1:5000 --workers 2 api.server:app
-~~~
-
-The administrator command asks for a password. `/api/health` should report `databaseMode` as `production`. Serve the UI and `/api` on the same origin. Set `SHALOM_SECURE_COOKIE=1` when the public origin uses HTTPS.
-
-## Local test deployment
-
-From the repository root, use [deploy/test.env](../deploy/test.env) to build and start an isolated SQLite stack.
-
-~~~sh
-docker compose --env-file deploy/test.env build
-docker compose --env-file deploy/test.env -f compose.run.yml up -d --no-build --wait
-~~~
-
-Open `http://127.0.0.1:8081`. The test stack is bound to loopback, uses its own `shalom-test_shalom_data` volume, and loads the [SQLite seed](../database/seeds/sqlite.sql) on first start. Sign in with `admin@email.com` / `admin` or `user@email.com` / `user`. The employee account has a sample sales register review task and the register is available for download through the administrator account.
-
-Stop the test stack and retain its data volume:
-
-~~~sh
-docker compose --env-file deploy/test.env -f compose.run.yml down
-~~~
-
-## Docker Compose
-
-Build the images from the project root and start the SQLite review stack:
-
-~~~sh
+```sh
 docker compose build
-docker compose -f compose.run.yml up -d --no-build
-~~~
+docker compose -f compose.run.yml up -d --no-build --wait
+curl -fsS http://127.0.0.1:5001/api/health
+```
 
-Open `http://127.0.0.1:8080`. SQLite is stored in the `shalom_data` volume.
+A healthy production stack reports `databaseMode` as `production` and `cacheStatus` as `ready`. The API starts with an empty workspace on a new database. Create the first administrator with the interactive command below:
 
-For a local PostgreSQL stack, add these settings to the project-root `.env` file and replace `REPLACE_ME` with a strong password. In the connection URL, percent-encode any special characters in the password.
-
-~~~dotenv
-POSTGRES_DB=shalom_crm
-POSTGRES_USER=shalom
-POSTGRES_PASSWORD=REPLACE_ME
-SHALOM_DB_MODE=production
-SHALOM_DATABASE_URL=postgresql://shalom:REPLACE_ME@db:5432/shalom_crm
-~~~
-
-Build all three images. Start PostgreSQL before the API, then provision the administrator:
-
-~~~sh
-docker compose --profile postgres build
-docker compose -f compose.run.yml up -d --no-build --wait db
-docker compose -f compose.run.yml up -d --no-build ui core-system
+```sh
 docker compose -f compose.run.yml exec core-system python -m scripts.create_admin \
   --name "CRM Administrator" --email "crm-admin@example.com"
-~~~
+```
 
-The `db` service is in the `postgres` profile. Use the explicit `db` command above to start it, or supply a connection string for an existing PostgreSQL server. PostgreSQL data uses the `pgdata` volume. Select the test profile again to reopen the SQLite workspace.
+PostgreSQL stores CRM data in the `pgdata` volume. An existing SQLite volume remains available to the review stack. Moving SQLite records to PostgreSQL needs a separate data migration. Redis stores staff workspace reads in memory for up to 30 seconds per PostgreSQL snapshot. When Redis is unavailable, the API reads directly from PostgreSQL.
+
+Serve the UI and API on the same origin. Set `SHALOM_SECURE_COOKIE=1` when the public origin uses HTTPS.
+
+For local development, run the UI from `ui/` with `npm ci` and `npm run dev -- --host 127.0.0.1 --port 8081`. Vite proxies `/api` to port 5001. If you change the API port, point `VITE_API_TARGET` at the new address. Packaged UI deployments can explicitly opt into the `docker-ui` Compose profile.
+
+## Use an existing PostgreSQL server
+
+Set `SHALOM_DATABASE_URL` to the server's connection string. The API uses it in place of the bundled database connection settings. With Compose, start Redis and then start the API without the bundled database dependency:
+
+```sh
+docker compose build core-system
+docker compose -f compose.run.yml up -d --wait redis
+docker compose -f compose.run.yml up -d --no-deps --wait core-system
+```
+
+You can also run the API directly. Install the dependencies from [requirements.txt](../core-system/requirements.txt), set `SHALOM_DB_MODE=production`, and run `python -m api` or Gunicorn from `core-system/`. Set `SHALOM_REDIS_URL` if using Redis, with credentials in the URL or `SHALOM_REDIS_PASSWORD`. The API applies the schema at startup. [Database guide](../database/README.md)
+
+## Local SQLite review stack
+
+The review stack has its own Compose project and SQLite volume. From the repository root:
+
+```sh
+docker compose --env-file deploy/test.env -f compose.yml -f compose.test.yml build
+docker compose --env-file deploy/test.env -f compose.run.yml -f compose.test.yml up -d --no-build --wait
+```
+
+The review API listens on `127.0.0.1:5002`. From `ui/`, run `VITE_API_TARGET=http://127.0.0.1:5002 npm run dev -- --port 5174` and sign in with a sample review account. [Project README](../README.md)
+
+Stop the review stack and retain its data volume:
+
+```sh
+docker compose --env-file deploy/test.env -f compose.run.yml -f compose.test.yml down
+```

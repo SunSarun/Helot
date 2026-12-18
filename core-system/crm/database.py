@@ -3,20 +3,23 @@
 from contextlib import closing, contextmanager
 import sqlite3
 
+from .access import migrate_roles
 from .config import CORE_DIR, DATABASE
 
 SQL_DIR = CORE_DIR.parent / "database"
 SQLITE = DATABASE.mode == "test"
 ROW_ORDER = "rowid" if SQLITE else "created_seq"
 INTEGRITY_ERRORS: tuple[type[Exception], ...] = (sqlite3.IntegrityError,)
+CONNECTION_ERRORS: tuple[type[Exception], ...] = (sqlite3.Error,)
 
 if not SQLITE:
     try:
-        from psycopg import IntegrityError, connect
+        from psycopg import Error, IntegrityError, connect
         from psycopg.rows import dict_row
     except ModuleNotFoundError as exc:
         raise RuntimeError("Install the API requirements before using PostgreSQL.") from exc
     INTEGRITY_ERRORS = (IntegrityError,)
+    CONNECTION_ERRORS = (Error,)
 
 
 class PostgresConnection:
@@ -57,12 +60,22 @@ def lock_writes(connection, table: str) -> None:
         connection.execute(f"LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE")
 
 
+def healthy() -> bool:
+    try:
+        with get_connection() as connection:
+            connection.execute("SELECT 1").fetchone()
+    except CONNECTION_ERRORS:
+        return False
+    return True
+
+
 def init_db() -> None:
     if not SQLITE:
         with get_connection() as connection:
             # Serialize schema setup across Gunicorn workers on first startup.
             connection.execute("SELECT pg_advisory_xact_lock(410921507322)")
             connection.execute((SQL_DIR / "schema" / "postgresql.sql").read_text(encoding="utf-8"))
+            migrate_roles(connection)
         return
 
     assert DATABASE.sqlite_path is not None
@@ -74,6 +87,7 @@ def init_db() -> None:
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(users)")}
         if "password_hash" not in columns:
             connection.execute("ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''")
+        migrate_roles(connection)
         seed = connection.execute("SELECT value FROM crm_metadata WHERE key = 'test_fixture'").fetchone()
 
     if seed is None:

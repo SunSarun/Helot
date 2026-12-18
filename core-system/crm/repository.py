@@ -6,6 +6,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import re
 import secrets
 import time
 from contextlib import nullcontext
@@ -15,7 +16,8 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 from typing import Any, Mapping
 
-from .database import ROW_ORDER, get_connection, lock_writes
+from . import access, cache
+from .database import ROW_ORDER, SQLITE, get_connection, lock_writes
 
 SERVICE_CATALOG = [
     {
@@ -174,7 +176,14 @@ def _valid_password(password: str, stored: str) -> bool:
 TZ = ZoneInfo("Asia/Phnom_Penh")
 SESSION_AGE = 60 * 60 * 12
 MAX_FILE_BYTES = 10 * 1024 * 1024
-ROLES = {"Administrator", "Manager", "Service Employee", "Finance Employee"}
+STAGE_STATUSES = {"Not Started", "In Progress", "Completed"}
+DEFAULT_STAGES = (
+    ("collection", "Collect documents"),
+    ("preparation", "Prepare service work"),
+    ("review", "Review work"),
+    ("delivery", "Submit or deliver"),
+)
+RESERVATION_STATUSES = {"New", "Contacted", "Scheduled", "Converted", "Closed"}
 
 
 def today() -> date:
@@ -258,7 +267,19 @@ def _row_to_client(r: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _row_to_engagement(r: Mapping[str, Any]) -> dict[str, Any]:
+def _row_to_engagement(r: Mapping[str, Any], saved_stages=()) -> dict[str, Any]:
+    existing = {stage["stage_id"]: stage for stage in saved_stages}
+    stages = []
+    for stage_id, label in DEFAULT_STAGES:
+        stage = existing.get(stage_id)
+        stages.append({
+            "id": stage_id,
+            "label": label,
+            "status": stage["status"] if stage else "Completed" if r["status"] == "Completed" else "Not Started",
+            "dueDate": stage["due_date"] if stage else "",
+            "customerNote": stage["customer_note"] if stage else "",
+            "completedAt": stage["completed_at"] if stage else "",
+        })
     return {
         "id": r["id"],
         "clientId": r["client_id"],
@@ -273,7 +294,26 @@ def _row_to_engagement(r: Mapping[str, Any]) -> dict[str, Any]:
         "expiringSoon": bool(r["status"] != "Completed" and (end := parse_date(r["contract_end"])) and today() <= end <= today() + timedelta(days=30)),
         "status": r["status"],
         "fee": r["fee"],
+        "progress": {
+            "percent": round(100 * sum(stage["status"] == "Completed" for stage in stages) / len(stages)),
+            "stages": stages,
+        },
     }
+
+
+def _engagements(conn, client_id=None):
+    where = "WHERE client_id = ?" if client_id else ""
+    params = (client_id,) if client_id else ()
+    stage_rows = conn.execute(f"""
+        SELECT s.* FROM engagement_stages s JOIN engagements e ON e.id = s.engagement_id {where}
+    """, params)
+    stages = {}
+    for stage in stage_rows:
+        stages.setdefault(stage["engagement_id"], []).append(stage)
+    return [
+        _row_to_engagement(row, stages.get(row["id"], ()))
+        for row in conn.execute(f"SELECT * FROM engagements {where} ORDER BY {ROW_ORDER} DESC", params)
+    ]
 
 
 def _row_to_document(r: Mapping[str, Any]) -> dict[str, Any]:
@@ -343,7 +383,7 @@ def _row_to_user(r: Mapping[str, Any]) -> dict[str, Any]:
         "name": r["name"],
         "email": r["email"],
         "department": r["department"],
-        "role": r["role"],
+        "role": access.normalize_role(r["role"]),
         "status": r["status"],
         "assignedClients": r["assigned_clients"],
         "lastLogin": r["last_login"],
@@ -391,9 +431,13 @@ def _record_activity(
 
 
 def get_bootstrap() -> dict[str, Any]:
+    day = today()
     with get_connection(snapshot=True) as conn:
+        cache_key, cached = cache.read_workspace(conn, day.isoformat())
+        if cached is not None:
+            return cached
         clients = [_row_to_client(r) for r in conn.execute(f"SELECT * FROM clients ORDER BY {ROW_ORDER} DESC")]
-        engagements = [_row_to_engagement(r) for r in conn.execute(f"SELECT * FROM engagements ORDER BY {ROW_ORDER} DESC")]
+        engagements = _engagements(conn)
         documents = [
             {**_row_to_document(r), "hasAttachment": bool(r["has_attachment"])}
             for r in conn.execute(f"""
@@ -404,7 +448,13 @@ def get_bootstrap() -> dict[str, Any]:
         ]
         tasks = [_row_to_task(r) for r in conn.execute(f"SELECT * FROM tasks ORDER BY {ROW_ORDER} DESC")]
         communications = [_row_to_comm(r) for r in conn.execute(f"SELECT * FROM communications ORDER BY {ROW_ORDER} DESC")]
-        users = [_row_to_user(r) for r in conn.execute(f"SELECT * FROM users ORDER BY {ROW_ORDER} ASC")]
+        users = [
+            {**_row_to_user(r), "customerClientId": r["customer_client_id"] or ""}
+            for r in conn.execute(f"""
+                SELECT u.*, m.client_id AS customer_client_id FROM users u
+                LEFT JOIN portal_memberships m ON m.user_id = u.id ORDER BY u.{ROW_ORDER} ASC
+            """)
+        ]
         activities = [
             _row_to_activity(r)
             for r in conn.execute("SELECT * FROM activities ORDER BY created_seq DESC LIMIT 12")
@@ -443,7 +493,7 @@ def get_bootstrap() -> dict[str, Any]:
             for inv in inv_rows
         ]
 
-        return {
+        workspace = {
             "clients": clients,
             "services": SERVICE_CATALOG,
             "engagements": engagements,
@@ -454,11 +504,39 @@ def get_bootstrap() -> dict[str, Any]:
             "users": users,
             "activities": activities,
         }
+    if cache_key and today() == day:
+        cache.store_workspace(cache_key, workspace)
+    return workspace
+
+
+def list_activity_history(*, include_billing: bool, before: int | None) -> dict[str, Any]:
+    conditions = []
+    params = []
+    if before is not None:
+        conditions.append("created_seq < ?")
+        params.append(before)
+    if not include_billing:
+        conditions.append("lower(text) NOT LIKE '%payment%' AND lower(text) NOT LIKE '%invoice%'")
+    where = "WHERE " + " AND ".join(conditions) if conditions else ""
+    with get_connection() as conn:
+        rows = conn.execute(f"SELECT * FROM activities {where} ORDER BY created_seq DESC LIMIT 101", params).fetchall()
+    return {
+        "activities": [_row_to_activity(row) for row in rows[:100]],
+        "nextBefore": rows[99]["created_seq"] if len(rows) > 100 else None,
+    }
 
 
 def list_clients() -> list[dict[str, Any]]:
     with get_connection() as conn:
         return [_row_to_client(r) for r in conn.execute(f"SELECT * FROM clients ORDER BY {ROW_ORDER} DESC")]
+
+
+def has_unique_staff_name(name: str) -> bool:
+    with get_connection() as conn:
+        row = conn.execute("""
+            SELECT COUNT(*) AS total FROM users WHERE name = ? AND role NOT IN ('Customer', 'User')
+        """, (name,)).fetchone()
+        return row["total"] == 1
 
 
 def get_client(client_id: str) -> dict[str, Any] | None:
@@ -692,22 +770,109 @@ def create_engagement(payload: dict[str, Any]) -> dict[str, Any]:
 
 def update_engagement(eng_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
     with get_connection() as conn:
-        if not conn.execute("SELECT 1 FROM engagements WHERE id = ?", (eng_id,)).fetchone():
+        row = _lock_engagement(conn, eng_id)
+        if not row:
             return None
-        row = conn.execute("SELECT * FROM engagements WHERE id = ?", (eng_id,)).fetchone()
         start = dated(updates.get("contractStart"), parse_date(row["contract_start"]) or today())
         end = parse_date(row["contract_end"])
         if "contractEnd" in updates:
             end = dated(updates["contractEnd"], today()) if updates["contractEnd"] else None
         if end and end < start:
             raise ValueError("Contract end must be on or after the start date.")
+        status = updates.get("status", row["status"])
+        if status != row["status"]:
+            stages = _engagement_stages(conn, row)
+            if status == "Completed":
+                for stage in stages:
+                    _save_stage(conn, eng_id, stage, "Completed")
+            elif row["status"] == "Completed":
+                for stage in stages:
+                    _save_stage(conn, eng_id, stage, "Not Started" if stage["id"] == "delivery" else "Completed")
         conn.execute(
             "UPDATE engagements SET status = ?, owner = ?, contract_start = ?, contract_end = ?, fee = ? WHERE id = ?",
-            (updates.get("status", row["status"]), updates.get("owner", row["owner"]),
+            (status, updates.get("owner", row["owner"]),
              full_date(start), full_date(end) if end else "—", updates.get("fee", row["fee"]), eng_id),
         )
         row = conn.execute("SELECT * FROM engagements WHERE id = ?", (eng_id,)).fetchone()
-        return _row_to_engagement(row)
+        _record_activity(conn, updates["actor"], "updated a service engagement", row["service_name"], row["client_id"])
+        return _row_to_engagement(row, _saved_stages(conn, eng_id))
+
+
+def _lock_engagement(conn, engagement_id):
+    query = "SELECT * FROM engagements WHERE id = ?"
+    if SQLITE:
+        lock_writes(conn, "engagements")
+    else:
+        query += " FOR NO KEY UPDATE"
+    return conn.execute(query, (engagement_id,)).fetchone()
+
+
+def _saved_stages(conn, engagement_id):
+    return conn.execute("SELECT * FROM engagement_stages WHERE engagement_id = ?", (engagement_id,)).fetchall()
+
+
+def _engagement_stages(conn, row):
+    return _row_to_engagement(row, _saved_stages(conn, row["id"]))["progress"]["stages"]
+
+
+def _save_stage(conn, engagement_id, stage, status):
+    completed = ""
+    if status == "Completed":
+        completed = stage["completedAt"] if stage["status"] == "Completed" else today().isoformat()
+    conn.execute("""
+        INSERT INTO engagement_stages (engagement_id, stage_id, status, due_date, customer_note, completed_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (engagement_id, stage_id) DO UPDATE SET status = excluded.status,
+            due_date = excluded.due_date, customer_note = excluded.customer_note, completed_at = excluded.completed_at
+    """, (engagement_id, stage["id"], status, stage["dueDate"], stage["customerNote"], completed))
+
+
+def _optional_iso_date(value: str, label: str) -> str:
+    if value == "":
+        return value
+    try:
+        parsed = date.fromisoformat(value)
+        if parsed.isoformat() == value:
+            return value
+    except (ValueError, TypeError):
+        pass
+    raise ValueError(f"Enter a valid {label}.")
+
+
+def update_engagement_progress(eng_id: str, updates: dict[str, Any]) -> bool:
+    with get_connection() as conn:
+        row = _lock_engagement(conn, eng_id)
+        if not row:
+            return False
+        stages = _engagement_stages(conn, row)
+        stage = next((stage for stage in stages if stage["id"] == updates.get("stageId")), None)
+        if stage is None:
+            raise ValueError("Select a valid service milestone.")
+        status = updates.get("status", stage["status"])
+        if status not in STAGE_STATUSES:
+            raise ValueError("Select a valid milestone status.")
+        due_date = _optional_iso_date(updates.get("dueDate", stage["dueDate"]), "milestone due date")
+        note = updates.get("customerNote", stage["customerNote"]).strip()
+        if len(note) > 1000:
+            raise ValueError("Keep the customer update to 1,000 characters or fewer.")
+        if (status, due_date, note) == (stage["status"], stage["dueDate"], stage["customerNote"]):
+            return True
+        _save_stage(conn, eng_id, {**stage, "dueDate": due_date, "customerNote": note}, status)
+        stage["status"] = status
+        engagement_status = row["status"]
+        if all(item["status"] == "Completed" for item in stages):
+            engagement_status = "Completed"
+        elif status == "In Progress" or row["status"] == "Completed" or (status == "Completed" and row["status"] == "Pending"):
+            engagement_status = "Active"
+        if engagement_status != row["status"]:
+            if row["status"] == "Completed":
+                for other_stage in stages:
+                    if other_stage["id"] != stage["id"]:
+                        _save_stage(conn, eng_id, other_stage, other_stage["status"])
+            conn.execute("UPDATE engagements SET status = ? WHERE id = ?", (engagement_status, eng_id))
+        conn.execute("UPDATE clients SET last_activity = ? WHERE id = ?", (full_date(), row["client_id"]))
+        _record_activity(conn, updates["actor"], "updated a service milestone", f"{row['service_name']} · {stage['label']}", row["client_id"])
+        return True
 
 
 def _attachment(payload: dict[str, Any]) -> tuple[str, bytes] | None:
@@ -845,7 +1010,9 @@ def create_task(payload: dict[str, Any]) -> dict[str, Any]:
         if not title:
             raise ValueError("title is required")
         assignee = payload.get("assignee")
-        if not conn.execute("SELECT 1 FROM users WHERE name = ? AND status = 'Active'", (assignee,)).fetchone():
+        if not conn.execute("""
+            SELECT 1 FROM users WHERE name = ? AND status = 'Active' AND role NOT IN ('User', 'Customer')
+        """, (assignee,)).fetchone():
             raise ValueError("Select an active team member.")
         due = dated(payload.get("dueFullDate") or payload.get("dueDate"), today() + timedelta(days=7))
         task_id = f"TSK-{uuid4().hex}"
@@ -876,17 +1043,22 @@ def create_task(payload: dict[str, Any]) -> dict[str, Any]:
         return _row_to_task(row)
 
 
-def update_task(task_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+def update_task(task_id: str, updates: dict[str, Any], *, expected_assignee: str | None = None) -> dict[str, Any] | None:
     with get_connection() as conn:
-        existing = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        if not existing:
+        query = "SELECT * FROM tasks WHERE id = ?"
+        if SQLITE:
+            lock_writes(conn, "tasks")
+        else:
+            query += " FOR NO KEY UPDATE"
+        existing = conn.execute(query, (task_id,)).fetchone()
+        if not existing or (expected_assignee is not None and expected_assignee != existing["assignee"]):
             return None
 
         next_status = updates.get("status", existing["status"])
         next_overdue = 0 if next_status == "Completed" else (1 if updates.get("isOverdue", existing["is_overdue"]) else 0)
         next_assignee = updates.get("assignee", existing["assignee"])
         if next_assignee != existing["assignee"] and not conn.execute(
-            "SELECT 1 FROM users WHERE name = ? AND status = 'Active'", (next_assignee,)
+            "SELECT 1 FROM users WHERE name = ? AND status = 'Active' AND role NOT IN ('User', 'Customer')", (next_assignee,)
         ).fetchone():
             raise ValueError("Select an active team member.")
         due = dated(updates["dueDate"], today()) if updates.get("dueDate") else parse_date(existing["due_full_date"])
@@ -1139,15 +1311,24 @@ def create_invitation(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Enter a name and a work email address.")
         if conn.execute("SELECT 1 FROM users WHERE lower(email) = ?", (email,)).fetchone():
             raise ValueError("A workspace member already uses this email address.")
-        role = payload.get("role")
-        if role not in ROLES:
+        role = access.normalize_role(payload.get("role"))
+        if role not in access.ROLE_PERMISSIONS:
             raise ValueError("Select a valid access role.")
+        customer_client_id = payload.get("customerClientId", "")
+        if role == access.USER and not conn.execute("SELECT 1 FROM clients WHERE id = ?", (customer_client_id,)).fetchone():
+            raise ValueError("Select the client company for this customer account.")
+        if role != access.USER and conn.execute("""
+            SELECT 1 FROM users WHERE name = ? AND role NOT IN ('Customer', 'User')
+        """, (name,)).fetchone():
+            raise ValueError("A staff account already uses this name. Enter a distinct staff name.")
         uid = f"USR-{uuid4().hex}"
         conn.execute(
             "INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (uid, _initials(name), name, email, payload.get("department") or "Client Services",
-             role, "Invited", payload.get("assignedClients", ""), "Awaiting acceptance", ""),
+            (uid, _initials(name), name, email, "Client Portal" if role == access.USER else payload.get("department") or "Client Services",
+             role, "Invited", "" if role == access.USER else payload.get("assignedClients", ""), "Awaiting acceptance", ""),
         )
+        if role == access.USER:
+            conn.execute("INSERT INTO portal_memberships (user_id, client_id) VALUES (?, ?)", (uid, customer_client_id))
         _record_activity(conn, payload["actor"], "created a workspace invitation for", name)
         token = _make_invitation(conn, uid)
         return {"user": _row_to_user(conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()), "token": token}
@@ -1174,7 +1355,7 @@ def renew_invitation(user_id: str) -> str:
         return _make_invitation(conn, user_id)
 
 
-def accept_invitation(token: str, password: str) -> dict[str, Any]:
+def accept_invitation(token: str, password: str, previous_session: str) -> tuple:
     if not 12 <= len(password) <= 256:
         raise ValueError("Use a password with 12 to 256 characters.")
     password_hash = hash_password(password)
@@ -1189,10 +1370,10 @@ def accept_invitation(token: str, password: str) -> dict[str, Any]:
         conn.execute("UPDATE users SET password_hash = ?, status = 'Active', last_login = ? WHERE id = ?",
                      (password_hash, full_date(), user["id"]))
         conn.execute("DELETE FROM invitations WHERE user_id = ?", (user["id"],))
-        return _row_to_user(conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone())
+        return _signed_in(conn, user["id"], previous_session)
 
 
-def authenticate_user(email: str, password: str) -> dict[str, Any] | None:
+def authenticate_user(email: str, password: str, previous_session: str) -> tuple | None:
     if not email or not 1 <= len(password) <= 256:
         return None
     with get_connection() as conn:
@@ -1204,17 +1385,129 @@ def authenticate_user(email: str, password: str) -> dict[str, Any] | None:
         if ":" not in stored:
             stored = hash_password(password)
         now = datetime.now(TZ).strftime("%d %b %Y, %H:%M")
-        conn.execute("UPDATE users SET last_login = ?, password_hash = ? WHERE id = ?", (now, stored, row["id"]))
-        return _row_to_user(conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone())
+        updated = conn.execute("""
+            UPDATE users SET last_login = ?, password_hash = ?
+            WHERE id = ? AND password_hash = ? AND email = ? AND status = 'Active'
+        """, (now, stored, row["id"], row["password_hash"], row["email"]))
+        if not updated.rowcount:
+            return None
+        return _signed_in(conn, row["id"], previous_session)
 
 
-def create_session(user_id: str) -> str:
+def _signed_in(conn, user_id: str, previous_session: str) -> tuple:
     token = secrets.token_urlsafe(32)
     timestamp = int(time.time())
+    conn.execute("DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?", (timestamp, _token_hash(previous_session)))
+    conn.execute("INSERT INTO sessions VALUES (?, ?, ?)", (_token_hash(token), user_id, timestamp + SESSION_AGE))
+    user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    return _row_to_user(user), token
+
+
+PROFILE_FIELDS = {
+    "fullName": ("full_name", 160),
+    "jobTitle": ("job_title", 120),
+    "organization": ("organization", 160),
+    "contactEmail": ("contact_email", 254),
+    "streetAddress": ("street_address", 200),
+    "city": ("city", 100),
+    "province": ("province", 100),
+    "postalCode": ("postal_code", 24),
+    "country": ("country", 100),
+}
+
+
+def _settings(conn, user_id, name):
+    row = conn.execute("SELECT * FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+    profile = conn.execute("SELECT * FROM user_profile_details WHERE user_id = ?", (user_id,)).fetchone()
+    settings = {
+        "displayName": (row["display_name"] if row else "") or name,
+        "phone": row["phone"] if row else "",
+        "language": row["language"] if row else "",
+        "theme": row["theme"] if row else "system",
+    }
+    settings.update({key: (profile[column] if profile else "") for key, (column, _) in PROFILE_FIELDS.items()})
+    settings["fullName"] = settings["fullName"] or name
+    return settings
+
+
+def user_with_settings(user):
     with get_connection() as conn:
-        conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (timestamp,))
-        conn.execute("INSERT INTO sessions VALUES (?, ?, ?)", (_token_hash(token), user_id, timestamp + SESSION_AGE))
-    return token
+        settings = _settings(conn, user["id"], user["name"])
+    return {**user, "settings": settings, "initials": _initials(settings["displayName"])}
+
+
+def update_own_settings(token: str, changes: dict) -> dict | None:
+    fields = {"displayName", "phone", "language", "theme", "email", "currentPassword", "newPassword"} | PROFILE_FIELDS.keys()
+    with get_connection() as conn:
+        lock_writes(conn, "users")
+        session = _token_hash(token)
+        user = conn.execute("""
+            SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'Active'
+        """, (session, int(time.time()))).fetchone()
+        if not user:
+            return None
+        if not changes or changes.keys() - fields or not all(isinstance(value, str) for value in changes.values()):
+            raise ValueError("Invalid account settings.")
+        settings = _settings(conn, user["id"], user["name"])
+        settings.update({key: changes[key].strip() for key in settings if key in changes})
+        for key in changes.keys() & PROFILE_FIELDS.keys():
+            value = settings[key]
+            if len(value) > PROFILE_FIELDS[key][1] or any(ord(char) < 32 for char in value):
+                raise ValueError("Check the length and format of your profile details.")
+        if "fullName" in changes and not settings["fullName"]:
+            raise ValueError("Enter your full name.")
+        if "contactEmail" in changes and settings["contactEmail"] and not _valid_account_email(settings["contactEmail"]):
+            raise ValueError("Enter a valid contact email address.")
+        if "displayName" in changes and (
+            not 1 <= len(settings["displayName"]) <= 100 or any(ord(c) < 32 for c in settings["displayName"])
+        ):
+            raise ValueError("Enter a display name of up to 100 characters.")
+        if len(settings["phone"]) > 40 or any(ord(c) < 32 for c in settings["phone"]):
+            raise ValueError("Enter a phone number of up to 40 characters.")
+        if settings["language"] not in {"", "en", "km", "zh-CN"} or settings["theme"] not in {"system", "light", "dark"}:
+            raise ValueError("Choose a supported language and appearance.")
+        email = changes["email"].strip().lower() if "email" in changes else user["email"]
+        password_change = "newPassword" in changes
+        if email != user["email"] or password_change:
+            password = changes.get("currentPassword", "")
+            if not 1 <= len(password) <= 256 or not _valid_password(password, user["password_hash"]):
+                raise ValueError("Check your current password.")
+            if email != user["email"]:
+                if not _valid_account_email(email):
+                    raise ValueError("Enter a valid email address.")
+                if conn.execute("SELECT 1 FROM users WHERE lower(email) = ? AND id <> ?", (email, user["id"])).fetchone():
+                    raise ValueError("A workspace member already uses this email address.")
+            stored = user["password_hash"]
+            if password_change:
+                if not 12 <= len(changes["newPassword"]) <= 256:
+                    raise ValueError("Use a password with 12 to 256 characters.")
+                stored = hash_password(changes["newPassword"])
+            conn.execute("UPDATE users SET email = ?, password_hash = ? WHERE id = ?", (email, stored, user["id"]))
+            conn.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", (user["id"], session))
+        conn.execute("""
+            INSERT INTO user_settings (user_id, display_name, phone, language, theme) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (user_id) DO UPDATE SET display_name = excluded.display_name,
+                phone = excluded.phone, language = excluded.language, theme = excluded.theme
+        """, (user["id"], settings["displayName"], settings["phone"], settings["language"], settings["theme"]))
+        if changes.keys() & PROFILE_FIELDS.keys():
+            conn.execute("""
+                INSERT INTO user_profile_details (user_id, full_name, job_title, organization, contact_email,
+                    street_address, city, province, postal_code, country)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (user_id) DO UPDATE SET full_name = excluded.full_name,
+                    job_title = excluded.job_title, organization = excluded.organization,
+                    contact_email = excluded.contact_email, street_address = excluded.street_address,
+                    city = excluded.city, province = excluded.province,
+                    postal_code = excluded.postal_code, country = excluded.country
+            """, (user["id"], settings["fullName"], settings["jobTitle"], settings["organization"],
+                  settings["contactEmail"], settings["streetAddress"], settings["city"], settings["province"],
+                  settings["postalCode"], settings["country"]))
+        return {**_row_to_user(user), "email": email}
+
+
+def _valid_account_email(value: str) -> bool:
+    return len(value) <= 254 and bool(re.fullmatch(r"[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+", value))
 
 
 def session_user(token: str) -> dict[str, Any] | None:
@@ -1238,12 +1531,14 @@ def create_reservation(payload: dict[str, Any]) -> dict[str, Any]:
     email = (payload.get("email") or payload.get("resEmail") or "").strip()
     phone = (payload.get("phoneNumber") or "").strip()
     service_interest = (payload.get("serviceInterest") or "Monthly Tax Compliance").strip()
-    if not full_name or not email or not phone:
-        raise ValueError("fullName, email, and phoneNumber are required")
+    if not full_name or "@" not in email or not phone:
+        raise ValueError("Enter your name, email address, and phone number.")
 
     company_name = (payload.get("companyName") or "").strip() or f"{full_name} Business"
     profession = (payload.get("profession") or "Not specified").strip()
     message = (payload.get("message") or "").strip()
+    if any(len(value) > 255 for value in (full_name, email, phone, company_name, profession, service_interest)) or len(message) > 4000:
+        raise ValueError("Shorten the reservation details and submit again.")
     ref_num = uuid4().hex[:10].upper()
     res_id = f"VSP-{ref_num}"
 
@@ -1269,7 +1564,8 @@ def create_reservation(payload: dict[str, Any]) -> dict[str, Any]:
             conn,
         )
         conn.execute(
-            "INSERT INTO reservations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            """INSERT INTO reservations (id, full_name, email, phone_number, company_name, profession,
+               service_interest, message, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (res_id, full_name, email, phone, company_name, profession, service_interest,
              message, created_client["id"], full_date()),
         )
@@ -1288,39 +1584,132 @@ def create_reservation(payload: dict[str, Any]) -> dict[str, Any]:
             conn,
         )
 
+        return _reservation_row(_reservations(conn, "r.id = ?", (res_id,))[0])
+
+
+def _reservation_row(row):
     return {
-        "id": res_id,
-        "referenceId": f"#{res_id}",
-        "fullName": full_name,
-        "email": email,
-        "phoneNumber": phone,
-        "companyName": company_name,
-        "profession": profession,
-        "serviceInterest": service_interest,
-        "message": message,
-        "clientId": created_client["id"],
+        "id": row["id"],
+        "referenceId": f"#{row['id']}",
+        "fullName": row["full_name"],
+        "email": row["email"],
+        "phoneNumber": row["phone_number"],
+        "companyName": row["company_name"],
+        "profession": row["profession"],
+        "serviceInterest": row["service_interest"],
+        "message": row["message"],
+        "clientId": row["client_id"],
+        "createdAt": row["created_at"],
+        "status": row["status"] or "New",
+        "appointmentDate": row["appointment_date"] or "",
+        "notes": row["notes"] or "",
     }
+
+
+def _reservations(conn, condition="", params=()):
+    where = f"WHERE {condition}" if condition else ""
+    return conn.execute(f"""
+        SELECT r.*, u.status, u.appointment_date, u.notes FROM reservations r
+        LEFT JOIN reservation_updates u ON u.reservation_id = r.id
+        {where} ORDER BY r.{ROW_ORDER} DESC
+    """, params).fetchall()
 
 
 def list_reservations() -> list[dict[str, Any]]:
     with get_connection() as conn:
-        rows = conn.execute(f"SELECT * FROM reservations ORDER BY {ROW_ORDER} DESC").fetchall()
-        return [
-            {
-                "id": r["id"],
-                "referenceId": f"#{r['id']}",
-                "fullName": r["full_name"],
-                "email": r["email"],
-                "phoneNumber": r["phone_number"],
-                "companyName": r["company_name"],
-                "profession": r["profession"],
-                "serviceInterest": r["service_interest"],
-                "message": r["message"],
-                "clientId": r["client_id"],
-                "createdAt": r["created_at"],
-            }
-            for r in rows
+        return [_reservation_row(row) for row in _reservations(conn)]
+
+
+def customer_client_id(user_id: str) -> str:
+    with get_connection() as conn:
+        row = conn.execute("SELECT client_id FROM portal_memberships WHERE user_id = ?", (user_id,)).fetchone()
+        return row["client_id"] if row else ""
+
+
+def get_customer_workspace(user: dict[str, Any]) -> dict[str, Any]:
+    result = {key: [] for key in ("clients", "engagements", "documents", "tasks", "communications", "invoices", "users", "activities", "reservations")}
+    result["user"] = user
+    result["services"] = []
+    with get_connection(snapshot=True) as conn:
+        company = conn.execute("""
+            SELECT c.id, c.code, c.company_name FROM portal_memberships m
+            JOIN clients c ON c.id = m.client_id WHERE m.user_id = ?
+        """, (user["id"],)).fetchone()
+        if not company:
+            return result
+        client_id = company["id"]
+        result["clients"] = [{"id": client_id, "code": company["code"], "companyName": company["company_name"]}]
+        engagement_fields = ("id", "clientId", "clientName", "serviceId", "serviceName", "serviceShort", "cycleLabel", "contractStart", "contractEnd", "status", "progress")
+        engagements = _engagements(conn, client_id)
+        result["engagements"] = [{key: record[key] for key in engagement_fields} for record in engagements]
+        requirements = {}
+        generated = {}
+        for engagement in engagements:
+            service = next((item for item in SERVICE_CATALOG if item["id"] == engagement["serviceId"]), None)
+            if service:
+                for index, label in enumerate(service["requiredDocs"]):
+                    for service_name in {engagement["serviceName"], engagement["serviceShort"]}:
+                        requirements[(service_name, label)] = engagement["serviceName"]
+                    generated[f"DOC-{engagement['id'].removeprefix('ENG-')}-{index}"] = engagement["id"]
+        rows = conn.execute("""
+            SELECT id, service_name, document_name, due_date, received_date, status
+            FROM documents WHERE client_id = ?
+        """, (client_id,))
+        for row in rows:
+            service_name = requirements.get((row["service_name"], row["document_name"]))
+            if service_name:
+                result["documents"].append({
+                    "id": row["id"], "clientId": client_id, "clientName": company["company_name"],
+                    "engagementId": generated.get(row["id"], ""), "serviceName": service_name,
+                    "documentName": row["document_name"], "dueDate": row["due_date"],
+                    "receivedDate": row["received_date"], "status": row["status"],
+                    "hasAttachment": False,
+                })
+        result["reservations"] = [
+            {key: record[key] for key in ("id", "status", "appointmentDate", "serviceInterest")}
+            for row in _reservations(conn, "r.client_id = ?", (client_id,))
+            for record in [_reservation_row(row)]
         ]
+    return result
+
+
+def update_reservation(reservation_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+    with get_connection() as conn:
+        lock_writes(conn, "clients")
+        rows = _reservations(conn, "r.id = ?", (reservation_id,))
+        if not rows:
+            return None
+        reservation = _reservation_row(rows[0])
+        status = payload.get("status", reservation["status"])
+        if status not in RESERVATION_STATUSES:
+            raise ValueError("Select a valid reservation status.")
+        if reservation["status"] == "Converted" and status != "Converted":
+            raise ValueError("Converted reservations retain their conversion status.")
+        appointment = _optional_iso_date(payload.get("appointmentDate", reservation["appointmentDate"]), "appointment date")
+        if status == "Scheduled" and not appointment:
+            raise ValueError("Choose a date for the scheduled consultation.")
+        notes = payload.get("notes", reservation["notes"]).strip()
+        if len(notes) > 4000:
+            raise ValueError("Keep reservation notes to 4,000 characters or fewer.")
+        if (status, appointment, notes) == (reservation["status"], reservation["appointmentDate"], reservation["notes"]):
+            return reservation
+        client_id = reservation["clientId"]
+        if status == "Converted" and reservation["status"] != "Converted":
+            if not conn.execute("SELECT 1 FROM clients WHERE id = ?", (client_id,)).fetchone():
+                raise ValueError("The reservation requires a linked client before conversion.")
+            conn.execute("UPDATE clients SET status = 'Active', last_activity = ? WHERE id = ?", (full_date(), client_id))
+        if status in {"Scheduled", "Converted", "Closed"}:
+            conn.execute("""
+                UPDATE communications SET status = 'Completed', status_type = 'completed', reminder_enabled = 0
+                WHERE client_id = ? AND channel = 'Portal Reservation'
+            """, (client_id,))
+        conn.execute("""
+            INSERT INTO reservation_updates (reservation_id, status, appointment_date, notes) VALUES (?, ?, ?, ?)
+            ON CONFLICT (reservation_id) DO UPDATE SET status = excluded.status,
+                appointment_date = excluded.appointment_date, notes = excluded.notes
+        """, (reservation_id, status, appointment, notes))
+        _record_activity(conn, payload["actor"], f"updated consultation reservation ({status})", reservation["companyName"], client_id)
+        return {**reservation, "status": status, "appointmentDate": appointment, "notes": notes}
 
 
 def update_user(user_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
@@ -1329,10 +1718,24 @@ def update_user(user_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         existing = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         if not existing:
             return None
-        if updates.get("status", existing["status"]) != "Active":
+        existing_role = access.normalize_role(existing["role"])
+        role = access.normalize_role(updates.get("role", existing_role))
+        if role != existing_role and access.USER in (existing_role, role):
+            raise ValueError("Customer accounts require a separate invitation linked to a client company.")
+        if role == access.USER and "customerClientId" in updates:
+            membership = conn.execute("SELECT client_id FROM portal_memberships WHERE user_id = ?", (user_id,)).fetchone()
+            if updates["customerClientId"] != (membership["client_id"] if membership else ""):
+                raise ValueError("Customer accounts are linked to the company in their original invitation.")
+        status = updates.get("status", existing["status"])
+        if status == "Active" and existing["status"] == "Inactive" and not existing["password_hash"]:
+            raise ValueError("Restore the invitation so the member can set a password.")
+        if status != "Active":
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        if status == "Inactive":
+            conn.execute("DELETE FROM invitations WHERE user_id = ?", (user_id,))
         for key, col in (("role", "role"), ("department", "department"), ("status", "status"), ("assignedClients", "assigned_clients")):
-            if key in updates and updates[key] is not None:
-                conn.execute(f"UPDATE users SET {col} = ? WHERE id = ?", (updates[key], user_id))
+            if key in updates and updates[key] is not None and (role != access.USER or key == "status"):
+                value = role if key == "role" else updates[key]
+                conn.execute(f"UPDATE users SET {col} = ? WHERE id = ?", (value, user_id))
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         return _row_to_user(row)

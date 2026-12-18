@@ -14,7 +14,7 @@ const labelClass = 'block text-xs font-semibold text-[#4E465C] mb-1.5';
 
 function ClientFormModal({ isEdit }) {
   const { t } = useLanguage();
-  const { modalState, closeModal, addClient, updateClient, users, saving } = useCrm();
+  const { modalState, closeModal, addClient, updateClient, staffUsers: users, saving } = useCrm();
   const existing = isEdit ? modalState.payload : null;
 
   const [form, setForm] = useState({
@@ -214,7 +214,7 @@ function ClientFormModal({ isEdit }) {
 
 function AddServiceModal() {
   const { t } = useLanguage();
-  const { modalState, closeModal, clients, users, activeUser, addEngagement, updateEngagement, saving } = useCrm();
+  const { modalState, closeModal, clients, staffUsers: users, activeUser, addEngagement, updateEngagement, saving } = useCrm();
   const presetClientId = modalState.payload?.clientId || clients[0]?.id || '';
 
   const existing = modalState.payload?.engagement;
@@ -487,7 +487,7 @@ function UploadDocumentModal() {
 
 function CreateTaskModal() {
   const { t } = useLanguage();
-  const { modalState, closeModal, clients, users, addTask, updateTask, saving } = useCrm();
+  const { modalState, closeModal, clients, staffUsers: users, addTask, updateTask, saving } = useCrm();
   const presetClientId = modalState.payload?.clientId || clients[0]?.id || '';
 
   const existing = modalState.payload?.task;
@@ -629,7 +629,7 @@ function CreateTaskModal() {
 
 function LogInteractionModal() {
   const { t } = useLanguage();
-  const { modalState, closeModal, clients, users, activeUser, addCommunication, saving } = useCrm();
+  const { modalState, closeModal, clients, staffUsers: users, activeUser, addCommunication, saving } = useCrm();
   const presetClientId = modalState.payload?.clientId || clients[0]?.id || '';
 
   const [form, setForm] = useState({
@@ -1011,13 +1011,16 @@ function MemberModal() {
     name: member?.name || '',
     email: member?.email || '',
     department: member?.department || 'Tax & Compliance',
-    role: member?.role || 'Service Employee',
+    role: member?.role || 'Agent',
     status: member?.status || 'Invited',
+    customerClientId: member?.customerClientId || '',
     assignedClients: clients.filter((client) => [client.id, client.code, client.companyName].some(
       (value) => member?.assignedClients?.split(',').map((item) => item.trim()).includes(value)
     )).map((client) => client.id),
   });
   const ownAccount = member?.id === activeUser.id;
+  const customer = form.role === 'User';
+  const roleOptions = ACCESS_ROLES.filter((role) => (role.name === 'User') === (member?.role === 'User'));
   const setInvitation = (result) => {
     if (result?.token) setLink(`${window.location.origin}/registration?invite=${encodeURIComponent(result.token)}`);
   };
@@ -1058,18 +1061,28 @@ function MemberModal() {
             <label className="block"><span className={labelClass}>{t("Work email")}</span>
               <input className={inputClass} value={form.email} type="email" readOnly={Boolean(existing)} required onChange={(event) => setForm({ ...form, email: event.target.value })} />
             </label>
-            <label className="block"><span className={labelClass}>{t("Department")}</span>
+            {!customer && <label className="block"><span className={labelClass}>{t("Department")}</span>
               <select className={inputClass} value={form.department} onChange={(event) => setForm({ ...form, department: event.target.value })}>
                 {[...new Set([form.department, 'Management', 'Tax & Compliance', 'Bookkeeping', 'Corporate Filing', 'Finance & Advisory', 'Operations', 'Client Services'])].map((name) => <option key={name} value={name}>{t(name)}</option>)}
               </select>
-            </label>
+            </label>}
             <label className="block"><span className={labelClass}>{t("Access role")}</span>
-              <select className={inputClass} disabled={ownAccount} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
-                {ACCESS_ROLES.map((role) => <option key={role.id} value={role.name}>{t(role.name)}</option>)}
+              <select className={inputClass} disabled={ownAccount || Boolean(existing && customer)} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
+                {roleOptions.map((role) => <option key={role.id} value={role.name}>{t(role.name)}</option>)}
               </select>
             </label>
           </div>
-          {['Service Employee', 'Finance Employee'].includes(form.role) && (
+          {customer && (
+            <label className="block">
+              <span className={labelClass}>{t('Client company')}</span>
+              <select className={inputClass} required disabled={Boolean(existing)} value={form.customerClientId} onChange={(event) => setForm({ ...form, customerClientId: event.target.value })}>
+                <option value="">{t('Select a client company')}</option>
+                {clients.map((client) => <option key={client.id} value={client.id}>{client.companyName} · {client.code}</option>)}
+              </select>
+              <span className="mt-1.5 block text-xs text-[#766E84]">{t('This customer account can access the selected company’s portal.')}</span>
+            </label>
+          )}
+          {['Agent', 'Finance Employee'].includes(form.role) && (
             <fieldset className="max-h-44 overflow-auto rounded-lg border border-[#E5E1ED] p-3 text-sm">
               <legend className="px-1 font-semibold">{t("Assigned clients")}</legend>
               {clients.map((client) => (
@@ -1083,10 +1096,12 @@ function MemberModal() {
               ))}
             </fieldset>
           )}
-          {existing && !ownAccount && member.status !== 'Invited' && (
+          {existing && !ownAccount && (
             <label className="block"><span className={labelClass}>{t("Account status")}</span>
               <select className={inputClass} value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-                <option value="Active">{t("Active")}</option><option value="Inactive">{t("Inactive")}</option>
+                {member.status !== 'Invited' && <option value="Active">{t("Active")}</option>}
+                <option value="Inactive">{t("Inactive")}</option>
+                {member.status !== 'Active' && <option value="Invited">{t("Invited")}</option>}
               </select>
             </label>
           )}
@@ -1103,8 +1118,24 @@ function MemberModal() {
   );
 }
 
+const MODAL_PERMISSIONS = {
+  newClient: 'clientsEdit',
+  editClient: 'clientsEdit',
+  addService: 'contractsManage',
+  editService: 'contractsManage',
+  uploadDocument: 'confidentialDocs',
+  createTask: 'tasksAssign',
+  editTask: 'tasksAssign',
+  logInteraction: 'communicationsManage',
+  createInvoice: 'billingManage',
+  recordPayment: 'billingManage',
+  inviteUser: 'userAdmin',
+  editMember: 'userAdmin',
+};
+
 export function CrmModals() {
-  const { modalState } = useCrm();
+  const { modalState, activeRole } = useCrm();
+  if (!activeRole?.permissions[MODAL_PERMISSIONS[modalState.type]]) return null;
 
   switch (modalState.type) {
     case 'newClient':
@@ -1127,7 +1158,7 @@ export function CrmModals() {
       return <RecordPaymentModal key={modalState.payload?.invoiceId || 'record-pay'} />;
     case 'inviteUser':
     case 'editMember':
-      return <MemberModal key={modalState.payload?.id || 'invite-user'} />;
+      return <MemberModal key={modalState.payload?.id || modalState.payload?.role || 'invite-user'} />;
     default:
       return null;
   }

@@ -21,7 +21,7 @@ curl -sS -b /tmp/shalom-crm.cookies \
   http://127.0.0.1:5000/api/bootstrap
 ```
 
-The login and bootstrap responses include the current user and workspace collections visible to that account. Send JSON for writes, including an empty object for actions that take no fields.
+The login and bootstrap responses include the current user, their `permissions` map, and workspace collections visible to that account. Administrators also receive the `rolePermissions` matrix. The same policy applies to direct API requests, workspace navigation, and record actions. Send JSON for writes, including an empty object for actions that take no fields.
 
 ## Endpoints
 
@@ -30,17 +30,22 @@ All paths below are relative to `/api`.
 | Area | Method and path | Use |
 | --- | --- | --- |
 | Health | `GET /health` | Check API availability and the active database profile |
-| Session | `POST /auth/login`, `POST /auth/accept`, `POST /auth/logout` | Sign in, accept a staff invitation, or sign out |
+| Session | `POST /auth/login`, `POST /auth/accept`, `POST /auth/logout` | Sign in, accept an invitation, or sign out |
 | Workspace | `GET /bootstrap` | Load records available to the signed-in user |
 | Clients | `GET /clients`, `POST /clients`, `GET /clients/{id}`, `PATCH /clients/{id}` | List, register, view, or edit client profiles |
 | Services | `GET /services` | Get the service catalog |
 | Engagements | `GET /engagements`, `POST /engagements`, `GET /engagements/{id}`, `PATCH /engagements/{id}` | Assign services and track their status and contract dates |
+| Milestones | `PATCH /engagements/{id}/progress` | Update a milestone's status, date, and customer-facing note |
 | Documents | `GET /documents`, `POST /documents`, `GET /documents/{id}`, `PATCH /documents/{id}`, `GET /documents/{id}/attachment` | Manage checklists, update status, and retrieve attachments |
 | Tasks | `GET /tasks`, `POST /tasks`, `GET /tasks/{id}`, `PATCH /tasks/{id}`, `POST /tasks/{id}/remind` | Assign work, update deadlines and statuses, or remind assignees |
 | Communications | `GET /communications`, `POST /communications`, `GET /communications/{id}`, `PATCH /communications/{id}` | Record interactions, track follow-ups, or toggle reminders |
+| Chat | `GET /chat`, `POST /chat`, `GET /chat/{id}`, `PATCH /chat/{id}`, `POST /chat/{id}/messages`, `GET /chat/{id}/messages/{messageId}/attachment` | Open a company conversation, exchange files and messages, and manage archives |
 | Billing | `GET /invoices`, `POST /invoices`, `GET /invoices/{id}`, `POST /invoices/{id}/payments` | Create invoices and record payments |
 | Users | `GET /users`, `POST /users`, `GET /users/{id}`, `PATCH /users/{id}`, `POST /users/{id}/invitation` | Manage members and invitations with administrator access |
-| Reservations | `GET /reservations`, `POST /reservations` | View requests with management access or submit a public consultation request |
+| Reservations | `GET /reservations`, `POST /reservations`, `PATCH /reservations/{id}` | Receive consultation requests, schedule appointments, and convert leads |
+| History | `GET /history` | Browse staff activity with management access |
+| Contacts | `GET /contacts`, `POST /contacts`, `PATCH /contacts/{id}` | Maintain a client contact directory |
+| Campaigns | `GET /campaigns`, `POST /campaigns`, `GET /campaigns/{id}`, `PATCH /campaigns/{id}`, `PATCH /campaigns/{id}/recipients/{contactId}` | Plan outreach and record recipient outcomes with management access |
 
 ### Common write fields
 
@@ -50,6 +55,8 @@ All paths below are relative to `/api`.
 - **Task** — `title`, `assignee`, `dueDate`, `priority`, `status`, and optionally `clientId` and `notes`.
 - **Communication** — `clientId`, `channel`, `summary`, and optionally `meetingNotes`, `pendingRequest`, `followUpDate`, and `reminderEnabled`.
 - **Invoice and payment** — create with `clientId`, `serviceName`, `total`, and `dueDate`. Record a payment with `amount`, `method`, and `date`.
-- **Invitation and activation** — create with `name`, `email`, `department`, `role`, and `assignedClients`. Accept with `token` and `password`.
+- **Invitation and activation** — create with `name`, `email`, `department`, `role`, and `assignedClients`. For the `User` role, send `customerClientId` with the CRM client ID. Accept with `token` and `password`. The API accepts the former Customer and Service Employee role labels for existing integrations.
+- **Service milestone** — send `stageId` from the engagement's `progress.stages`, plus any changed `status`, `dueDate`, or `customerNote` fields.
+- **Chat** — start with `clientId`. Send a message with `body`, an optional attachment (`fileName` and `fileData`), and an optional `requestId` to reuse when retrying the same message. For chat transcripts and staff history, pass the response's `nextBefore` value as `?before=` to load earlier entries.
 
 Submit dates as `YYYY-MM-DD`. Validation errors return a JSON `error` field. A `401` requires sign-in, a `403` indicates a role restriction, and a `404` indicates a missing or inaccessible record.

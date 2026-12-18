@@ -1,8 +1,10 @@
 import { useLanguage } from '../locales/language';
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
+import { ArrowRight, ClipboardList, Inbox, ListChecks } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { activitySeries, dateKey, todayKey } from '../lib/dates';
+import { useWorkspaceData } from '../lib/useWorkspaceData';
 import {
   KpiCard,
   PageHeader,
@@ -12,6 +14,74 @@ import {
 } from '../components/ui/Primitives';
 
 export default function OverviewPage() {
+  const { activeRole } = useCrm();
+  return activeRole.permissions.clientsAll ? <ManagementOverview /> : <AssignedOverview />;
+}
+
+function AssignedOverview() {
+  const { t, formatDate } = useLanguage();
+  const { activeRole, clients, engagements, tasks, invoices } = useCrm();
+  const isFinance = activeRole.permissions.billingManage;
+  const openTasks = tasks.filter((task) => task.status !== 'Completed');
+  const openInvoices = invoices.filter((invoice) => invoice.balance > 0);
+  const records = isFinance ? openInvoices : openTasks;
+  const target = isFinance ? 'billing' : 'tasks';
+  const queue = [...records].sort((a, b) => dateKey(a.dueFullDate).localeCompare(dateKey(b.dueFullDate))).slice(0, 6);
+  const overdue = records.filter((record) => record.isOverdue).length;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t(isFinance ? 'Finance overview' : 'Agent overview')}
+        subtitle={t(isFinance ? 'Review invoices and collections for your assigned clients.' : 'Review your assigned clients, tasks, and service milestones.')}
+      />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <KpiCard code="CL" label={t('Assigned clients')} value={clients.length} />
+        <KpiCard code={isFinance ? '$' : 'TSK'} label={t(isFinance ? 'Open invoices' : 'Open tasks')} value={records.length} />
+        <KpiCard code="!" label={t('Overdue')} value={overdue} />
+      </div>
+      <section className="rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-bold">{t(isFinance ? 'Invoices due' : 'My task queue')}</h2>
+          <Link to={`/${target}`} className="text-sm font-semibold text-[#401457] hover:underline">
+            {t(isFinance ? 'Billing & Invoices' : 'View all tasks')}
+          </Link>
+        </div>
+        {queue.length ? (
+          <ul className="divide-y divide-[#F1EFF5]">
+            {queue.map((record) => (
+              <li key={record.id}>
+                <Link to={`/${target}?record=${encodeURIComponent(record.id)}`} className="flex flex-wrap items-center justify-between gap-3 py-3 hover:bg-[#FAF9FC]">
+                  <span>
+                    <span className="block text-sm font-semibold">{isFinance ? t(record.serviceName) : record.title}</span>
+                    <span className="block text-xs text-[#766E84]">{record.clientName} · {formatDate(record.dueFullDate)}</span>
+                  </span>
+                  <StatusBadge label={record.isOverdue ? 'Overdue' : record.status} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-sm text-[#766E84]">{t(isFinance ? 'No outstanding invoices.' : 'No assigned tasks are open.')}</p>}
+      </section>
+      {!isFinance && (
+        <section className="rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-bold">{t('Service progress tracker')}</h2>
+            <Link to="/services" className="text-sm font-semibold text-[#401457] hover:underline">{t('Services')}</Link>
+          </div>
+          {engagements.filter(({ status }) => status !== 'Completed').slice(0, 4).map((service) => (
+            <Link key={service.id} to={`/services?progress=${encodeURIComponent(service.id)}`} className="flex flex-wrap items-center justify-between gap-3 border-t border-[#F1EFF5] py-3 text-sm hover:bg-[#FAF9FC]">
+              <span>{service.clientName} · {t(service.serviceName)}</span>
+              <span className="font-semibold">{service.progress?.percent ?? 0}%</span>
+            </Link>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function ManagementOverview() {
   const { t, formatDate } = useLanguage();
   const navigate = useNavigate();
   const {
@@ -26,6 +96,7 @@ export default function OverviewPage() {
   } = useCrm();
 
   const [hoveredMonth, setHoveredMonth] = useState(null);
+  const { data: reservationData } = useWorkspaceData(activeRole.permissions.reservationsManage ? '/reservations' : null);
 
   const metrics = useMemo(() => {
     const activeClients = clients.filter((c) => c.status === 'Active').length;
@@ -74,6 +145,20 @@ export default function OverviewPage() {
 
   const series = activitySeries(clients, engagements);
   const maxChartVal = Math.max(1, ...series.flatMap((item) => [item.clients, item.services]));
+  const reservationsToReview = reservationData?.reservations.filter(({ status }) => !status || status === 'New').length;
+  const remainingServices = engagements.filter((item) => item.status !== 'Completed' && item.progress?.percent < 100).length;
+  const priorities = [
+    activeRole.permissions.reservationsManage && {
+      title: t("Reservations"), detail: reservationsToReview == null ? t("Review consultation requests") : t`${reservationsToReview} new requests`,
+      to: '/reservations', icon: Inbox,
+    },
+    activeRole.permissions.servicesManage && {
+      title: t("Service progress tracker"), detail: t`${remainingServices} engagements with work remaining`, to: '/services', icon: ListChecks,
+    },
+    activeRole.permissions.confidentialDocs && {
+      title: t("Document checklist"), detail: t`${metrics.pendingDocs} outstanding documents`, to: '/documents', icon: ClipboardList,
+    },
+  ].filter(Boolean);
 
   return (
     <div className="space-y-6">
@@ -136,6 +221,21 @@ export default function OverviewPage() {
           />
         )}
       </div>
+
+      {priorities.length > 0 && (
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label={t("Workflow shortcuts")}>
+          {priorities.map(({ title, detail, to, icon: Icon }) => (
+            <Link key={to} to={to} className="flex items-center gap-3 rounded-xl border border-[#ECE9F1] bg-white p-4 hover:border-[#CBB9D8]">
+              <Icon size={20} className="shrink-0 text-[#401457]" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-[#1E1926]">{title}</span>
+                <span className="block text-xs text-[#766E84]">{detail}</span>
+              </span>
+              <ArrowRight size={15} className="shrink-0 text-[#665D74]" aria-hidden="true" />
+            </Link>
+          ))}
+        </section>
+      )}
 
       {/* Middle Row: Activity Chart & Task Status */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -249,13 +349,12 @@ export default function OverviewPage() {
               <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Upcoming deadlines")}</h2>
               <p className="text-xs text-[#766E84] mt-0.5">{t("Priority work requiring attention")}</p>
             </div>
-            {activeRole.permissions.tasksManage && <button
-              type="button"
-              onClick={() => navigate('/tasks')}
-              className="text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
-            >
-              {t("View all tasks")}
-            </button>}
+            {activeRole.permissions.tasksManage && (
+              <div className="flex flex-wrap gap-3">
+                <Link to="/calendar" className="text-xs font-semibold text-[#401457] hover:underline">{t("Open calendar")}</Link>
+                <Link to="/tasks" className="text-xs font-semibold text-[#401457] hover:underline">{t("View all tasks")}</Link>
+              </div>
+            )}
           </div>
 
           <div className="divide-y divide-[#F1EFF5]">
@@ -286,9 +385,12 @@ export default function OverviewPage() {
 
         {/* Recent Activity */}
         <div className="lg:col-span-5 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-          <div className="mb-4">
-            <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Recent activity")}</h2>
-            <p className="text-xs text-[#766E84] mt-0.5">{t("Latest updates from your workspace")}</p>
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Recent activity")}</h2>
+              <p className="text-xs text-[#766E84] mt-0.5">{t("Latest updates from your workspace")}</p>
+            </div>
+            {activeRole.permissions.historyView && <Link to="/archive" className="text-xs font-semibold text-[#401457] hover:underline">{t("Activity history")}</Link>}
           </div>
 
           <div className="divide-y divide-[#F1EFF5]">

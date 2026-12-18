@@ -1,11 +1,10 @@
 import { useLanguage } from '../../locales/language';
-import { LanguageSelect } from '../../locales/LanguageSelect';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import {
-  Bell, BriefcaseBusiness, CalendarCheck, ChartColumnIncreasing, CheckCircle2,
+  Archive, Bell, BriefcaseBusiness, CalendarCheck, CalendarDays, ChartColumnIncreasing, CheckCircle2,
   ChevronDown, ChevronRight, CircleAlert, FileStack, Info, LayoutDashboard,
-  LogOut, Menu, MessagesSquare, ReceiptText, Search, ShieldCheck, UsersRound, X,
+  Contact, Inbox, LogOut, Megaphone, Menu, MessagesSquare, Settings, ReceiptText, Search, ShieldCheck, UsersRound, X,
 } from 'lucide-react';
 import { useCrm } from '../../context/CrmContext';
 import { dateKey, dateLabel, todayKey } from '../../lib/dates';
@@ -13,15 +12,21 @@ import { AvatarMonogram } from '../ui/Primitives';
 import { CrmModals } from '../modals/CrmModals';
 
 const navigation = [
-  { to: '/overview', label: 'Overview', icon: LayoutDashboard },
-  { to: '/clients', label: 'Clients', icon: UsersRound },
-  { to: '/services', label: 'Services', icon: BriefcaseBusiness, access: 'servicesManage' },
-  { to: '/documents', label: 'Documents', icon: FileStack, access: 'confidentialDocs' },
-  { to: '/tasks', label: 'Tasks & Deadlines', icon: CalendarCheck, access: 'tasksManage' },
-  { to: '/communications', label: 'Communications', icon: MessagesSquare, access: 'tasksManage' },
-  { to: '/billing', label: 'Billing & Invoices', icon: ReceiptText, access: 'billingManage' },
-  { to: '/reports', label: 'Reports', icon: ChartColumnIncreasing, access: 'reportsExport' },
-  { to: '/users', label: 'Users & Access', icon: ShieldCheck, access: 'userAdmin' },
+  { to: '/overview', label: 'Overview', icon: LayoutDashboard, section: 'Workspace' },
+  { to: '/calendar', label: 'Calendar', icon: CalendarDays, access: 'clientsView', section: 'Workspace' },
+  { to: '/tasks', label: 'Tasks & Deadlines', icon: CalendarCheck, access: 'tasksManage', section: 'Workspace' },
+  { to: '/reservations', label: 'Reservations', icon: Inbox, access: 'reservationsManage', section: 'Client work' },
+  { to: '/clients', label: 'Clients', icon: UsersRound, section: 'Client work' },
+  { to: '/contacts', label: 'Contacts', icon: Contact, access: 'clientsView', section: 'Client work' },
+  { to: '/services', label: 'Services', icon: BriefcaseBusiness, access: 'servicesManage', section: 'Client work' },
+  { to: '/documents', label: 'Documents', icon: FileStack, access: 'confidentialDocs', section: 'Client work' },
+  { to: '/communications', label: 'Communications', icon: MessagesSquare, access: 'communicationsManage', section: 'Client work' },
+  { to: '/billing', label: 'Billing & Invoices', icon: ReceiptText, access: 'billingManage', section: 'Administration' },
+  { to: '/campaigns', label: 'Campaigns', icon: Megaphone, access: 'campaignsManage', section: 'Administration' },
+  { to: '/reports', label: 'Reports', icon: ChartColumnIncreasing, access: 'reportsExport', section: 'Administration' },
+  { to: '/archive', label: 'Archive', icon: Archive, access: 'historyView', section: 'Administration' },
+  { to: '/settings', label: 'Settings', icon: Settings, section: 'Account' },
+  { to: '/users', label: 'Users & Access', icon: ShieldCheck, access: 'userAdmin', section: 'Administration' },
 ];
 
 function Sidebar({ items, close }) {
@@ -32,7 +37,7 @@ function Sidebar({ items, close }) {
       {t(label)}
     </NavLink>
   );
-  const administration = items.find(({ to }) => to === '/users');
+  const sections = [...new Set(items.map(({ section }) => section))];
 
   return (
     <>
@@ -44,9 +49,12 @@ function Sidebar({ items, close }) {
         <button type="button" className="lg:hidden rounded-md p-2 hover:bg-white/10" aria-label={t("Close navigation")} onClick={close}><X size={18} /></button>
       </div>
       <nav className="workspace-nav" aria-label={t("Workspace navigation")}>
-        <p>{t("Workspace")}</p>
-        {items.filter(({ to }) => to !== '/users').map(renderLink)}
-        {administration && <><p>{t("Administration")}</p>{renderLink(administration)}</>}
+        {sections.map((section) => (
+          <Fragment key={section}>
+            <p>{t(section)}</p>
+            {items.filter((item) => item.section === section).map(renderLink)}
+          </Fragment>
+        ))}
       </nav>
       <div className="workspace-footer">
         <div className="h-8 w-8 rounded-lg bg-white/10 grid place-items-center"><BriefcaseBusiness size={16} /></div>
@@ -62,7 +70,7 @@ const result = (type, title, detail, to, original = '') => ({ type, title, detai
 export function WorkspaceLayout({ children }) {
   const { t, formatDate } = useLanguage();
   const crm = useCrm();
-  const { activeUser, activeRole, connection, refresh, signOut, toasts, dismissToast } = crm;
+  const { activeUser, activeRole, signOut, toasts, dismissToast } = crm;
   const location = useLocation();
   const navigate = useNavigate();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -106,7 +114,7 @@ export function WorkspaceLayout({ children }) {
   const query = search.trim().toLowerCase();
   const results = query ? [
     ...crm.clients.map((item) => result('Client', item.companyName, `${item.code} · ${item.contactPerson}`, `/clients/${item.id}`)),
-    ...crm.engagements.map((item) => result('Service', t(item.serviceName), item.clientName, recordLink('/services', item.id), item.serviceName)),
+    ...crm.engagements.map((item) => result('Service', t(item.serviceName), item.clientName, `/services?progress=${encodeURIComponent(item.id)}`, item.serviceName)),
     ...crm.documents.map((item) => result('Document', item.documentName, item.clientName, recordLink('/documents', item.id))),
     ...crm.tasks.map((item) => result('Task', item.title, item.clientName, recordLink('/tasks', item.id))),
     ...crm.communications.map((item) => result('Interaction', item.summary, item.clientName, recordLink('/communications', item.id))),
@@ -181,7 +189,6 @@ export function WorkspaceLayout({ children }) {
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-4">
             <time className="hidden md:block text-sm text-[#665D74]" dateTime={todayKey()}>{formatDate(todayKey(), true, dateLabel())}</time>
-            <LanguageSelect />
             <div className="relative">
               <button type="button" className="toolbar-button relative" aria-label={t`Reminders (${reminders.length})`} aria-expanded={panel === 'reminders'} onClick={() => setPanel(panel === 'reminders' ? '' : 'reminders')}>
                 <Bell size={19} />
@@ -198,15 +205,16 @@ export function WorkspaceLayout({ children }) {
               <button type="button" className="flex items-center gap-2 rounded-lg p-1 hover:bg-[#F3EFF7]" aria-expanded={panel === 'account'} aria-label={t("Account menu")} onClick={() => setPanel(panel === 'account' ? '' : 'account')}>
                 <AvatarMonogram initials={activeUser.initials} size="circle" />
                 <span className="hidden sm:block text-left leading-tight">
-                  <span className="block text-sm font-semibold">{activeUser.name}</span>
+                  <span className="block text-sm font-semibold">{activeUser.settings.displayName}</span>
                   <span className="block text-xs text-[#665D74]">{t(activeUser.role)}</span>
                 </span>
                 <ChevronDown size={14} className="hidden sm:block text-[#665D74]" />
               </button>
               {panel === 'account' && (
                 <div className="workspace-popover right-0 w-56">
-                  <p className="truncate px-3 pt-2 font-semibold text-sm">{activeUser.name}</p>
+                  <p className="truncate px-3 pt-2 font-semibold text-sm">{activeUser.settings.displayName}</p>
                   <p className="truncate px-3 pb-3 text-xs text-[#665D74]">{activeUser.email}</p>
+                  <Link to="/settings" className="workspace-result justify-start!" onClick={() => setPanel('')}><Settings size={16} /> {t("Settings")}</Link>
                   <button type="button" className="workspace-result justify-start!" onClick={async () => {
                     setPanel('');
                     await signOut();
@@ -217,12 +225,6 @@ export function WorkspaceLayout({ children }) {
           </div>
         </header>
 
-        {connection === 'unavailable' && (
-          <div className="flex items-center justify-between gap-4 bg-[#FBF0DC] px-5 py-2 text-sm text-[#76480D]" role="status">
-            {t("The workspace connection was interrupted.")}
-            <button type="button" className="shrink-0 font-semibold underline" onClick={refresh}>{t("Retry")}</button>
-          </div>
-        )}
         <main id="workspace-main" className="workspace-main" tabIndex={-1}>
           <Fragment key={location.pathname + location.search}>{children}</Fragment>
         </main>

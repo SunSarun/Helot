@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ACCESS_ROLES } from '../data/accessRoles';
+import { downloadFile, filePayload } from '../lib/crmFiles';
+import { requestWorkspace as request } from '../lib/workspaceApi';
+import { useBackendStatus } from './useBackendStatus';
 
-const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 const CrmContext = createContext(null);
 const emptyWorkspace = {
   user: null,
@@ -12,48 +14,22 @@ const emptyWorkspace = {
   communications: [],
   invoices: [],
   users: [],
+  rolePermissions: {},
   activities: [],
+  reservations: [],
 };
-
-async function request(path, method = 'GET', data) {
-  const response = await fetch(`${API_BASE}${path}`, {
-    method,
-    credentials: 'same-origin',
-    headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' },
-    body: method === 'GET' ? undefined : JSON.stringify(data ?? {}),
-  });
-  const result = await response.json().catch(() => null);
-  if (!response.ok || !result) {
-    const error = new Error(result?.error || 'The workspace is unavailable. Try again shortly.');
-    error.status = response.status;
-    throw error;
-  }
-  return result;
-}
-
-async function filePayload(file) {
-  if (!file) return {};
-  if (!file.size || file.size > 10 * 1024 * 1024) {
-    throw new Error('Choose a file between 1 byte and 10 MB.');
-  }
-  const fileData = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result.split(',')[1]);
-    reader.onerror = () => reject(new Error('The selected file could not be read.'));
-    reader.readAsDataURL(file);
-  });
-  return { fileName: file.name, fileData };
-}
 
 export function CrmProvider({ children }) {
   const [workspace, setWorkspace] = useState(emptyWorkspace);
   const [connection, setConnection] = useState('loading');
+  const { backendStatus, checkBackend } = useBackendStatus();
   const [toasts, setToasts] = useState([]);
   const [modalState, setModalState] = useState({ type: null, payload: null });
   const [saving, setSaving] = useState(false);
   const mutation = useRef(false);
   const revision = useRef(0);
   const timers = useRef(new Map());
+  const previousBackendStatus = useRef('checking');
 
   const dismissToast = useCallback((id) => {
     clearTimeout(timers.current.get(id));
@@ -79,7 +55,7 @@ export function CrmProvider({ children }) {
     if (mutation.current) return;
     const version = ++revision.current;
     try {
-      const data = await request('/bootstrap');
+      const data = await request('/bootstrap', 'GET', undefined, { signal: AbortSignal.timeout(8000) });
       if (revision.current !== version) return;
       setWorkspace(data);
       setConnection('ready');
@@ -93,6 +69,12 @@ export function CrmProvider({ children }) {
       }
     }
   }, [clearSession]);
+
+  useEffect(() => {
+    const recovered = previousBackendStatus.current === 'offline' && backendStatus === 'online';
+    previousBackendStatus.current = backendStatus;
+    if (recovered) refresh();
+  }, [backendStatus, refresh]);
 
   useEffect(() => {
     const id = setTimeout(refresh, 0);
@@ -149,14 +131,18 @@ export function CrmProvider({ children }) {
   const add = (module, data, message) => change(`/${module}`, 'POST', () => data, message);
   const update = (module, id, data, message) => change(`/${module}/${id}`, 'PATCH', () => data, message);
   const activeUser = workspace.user;
-  const activeRole = ACCESS_ROLES.find((role) => role.name === activeUser?.role);
+  const role = ACCESS_ROLES.find((item) => item.name === activeUser?.role);
+  const activeRole = role && { ...role, permissions: activeUser.permissions ?? {} };
 
   return (
     <CrmContext.Provider value={{
       ...workspace,
       activeUser,
       activeRole,
+      staffUsers: workspace.users.filter((user) => user.role !== 'User'),
       connection,
+      backendStatus,
+      checkBackend,
       refresh,
       saving,
       toasts,
@@ -165,10 +151,13 @@ export function CrmProvider({ children }) {
       modalState,
       openModal,
       closeModal,
+      updateOwnSettings: (changes, message) => change('/me/settings', 'PATCH', () => changes, message),
       addClient: (form) => add('clients', form, 'Client registered.'),
       updateClient: (id, form) => update('clients', id, form, 'Client profile updated.'),
       addEngagement: (form) => add('engagements', form, 'Service assigned.'),
       updateEngagement: (id, form) => update('engagements', id, form, 'Service updated.'),
+      updateEngagementProgress: (id, form) => update('engagements', `${id}/progress`, form, 'Service progress saved.'),
+      updateReservation: (id, form) => update('reservations', id, form, 'Reservation updated.'),
       addDocument: ({ file, ...form }) => change('/documents', 'POST', async () => ({
         ...form, ...await filePayload(file),
       }), 'Document saved.'),
@@ -177,14 +166,7 @@ export function CrmProvider({ children }) {
       }), 'Document updated.'),
       downloadDocument: async (id) => {
         try {
-          const { fileData, fileName } = await request(`/documents/${id}/attachment`);
-          const bytes = Uint8Array.from(atob(fileData), (character) => character.charCodeAt(0));
-          const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
-          const anchor = document.createElement('a');
-          anchor.href = url;
-          anchor.download = fileName;
-          anchor.click();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          downloadFile(await request(`/documents/${id}/attachment`));
         } catch (error) {
           notify(error.message, 'error');
         }

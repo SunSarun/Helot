@@ -16,18 +16,28 @@ import {
 
 const PERMISSION_LABELS = [
   { key: 'clientsView', label: 'View Client Profiles' },
+  { key: 'clientsAll', label: 'Access all client companies' },
   { key: 'clientsEdit', label: 'Register & Edit Client Details' },
   { key: 'confidentialDocs', label: 'Access Confidential Tax/Legal Info' },
-  { key: 'servicesManage', label: 'Manage Service Contracts' },
+  { key: 'servicesManage', label: 'Update service progress' },
+  { key: 'contractsManage', label: 'Manage Service Contracts' },
   { key: 'tasksManage', label: 'View & update tasks' },
+  { key: 'tasksAssign', label: 'Assign tasks and set deadlines' },
+  { key: 'communicationsManage', label: 'Manage client communications' },
+  { key: 'contactsManage', label: 'Manage client contacts' },
+  { key: 'reservationsManage', label: 'Manage reservations' },
+  { key: 'campaignsManage', label: 'Manage campaigns' },
+  { key: 'historyView', label: 'View activity history' },
   { key: 'billingManage', label: 'Create Invoices & Record Payments' },
   { key: 'reportsExport', label: 'Export Analytics Reports' },
   { key: 'userAdmin', label: 'Manage Users & Access Roles' },
+  { key: 'portalAccess', label: 'Access Client Portal' },
 ];
 
 export default function UsersAccessPage() {
   const { t } = useLanguage();
-  const { users, openModal } = useCrm();
+  const { users, clients, rolePermissions, openModal } = useCrm();
+  const clientNames = new Map(clients.map((client) => [client.id, client.companyName]));
 
   const [search, setSearch] = useState('');
   const [selectedRole, setSelectedRole] = useState(null);
@@ -35,9 +45,9 @@ export default function UsersAccessPage() {
   const kpis = useMemo(() => {
     const total = users.length;
     const admins = users.filter((u) => u.role === 'Administrator').length;
-    const serviceEmployees = users.filter((u) => u.role === 'Service Employee').length;
+    const agents = users.filter((u) => u.role === 'Agent').length;
     const invited = users.filter((u) => u.status === 'Invited').length;
-    return { total, admins, serviceEmployees, invited };
+    return { total, admins, agents, invited };
   }, [users]);
 
   const filteredUsers = useMemo(() => {
@@ -61,11 +71,12 @@ export default function UsersAccessPage() {
         title={t("Users & Access")}
         subtitle={t("Manage workspace members, roles, and permissions to client information.")}
         actions={
-          <PrimaryButton
-            onClick={() => openModal('inviteUser')}
-          >
-            {t("Invite User")}
-          </PrimaryButton>
+          <div className="flex flex-wrap gap-2">
+            <SecondaryButton onClick={() => openModal('inviteUser', { role: 'User' })}>
+              {t('Invite Customer')}
+            </SecondaryButton>
+            <PrimaryButton onClick={() => openModal('inviteUser')}>{t("Invite Staff")}</PrimaryButton>
+          </div>
         }
       />
 
@@ -92,8 +103,8 @@ export default function UsersAccessPage() {
           code="S"
           iconBg="bg-[#F3ECF8]"
           iconText="text-[#4F2170]"
-          label={t("Service employees")}
-          value={kpis.serviceEmployees}
+          label={t("Agents")}
+          value={kpis.agents}
           subtext={t("Role-based access")}
         />
         <KpiCard
@@ -149,7 +160,7 @@ export default function UsersAccessPage() {
 
                 <div className="text-xs text-[#4E465C] font-medium min-w-[125px]">
                   <p>{t(user.role)}</p>
-                  <p className="text-[11px] text-[#8E869C]">{t(user.department)}</p>
+                  <p className="text-[11px] text-[#8E869C]">{clientNames.get(user.customerClientId) || t(user.department)}</p>
                 </div>
 
                 <div className="shrink-0">
@@ -181,10 +192,11 @@ export default function UsersAccessPage() {
 
           <div className="divide-y divide-[#F1EFF5]">
             {ACCESS_ROLES.map((role) => (
-              <div
+              <button
+                type="button"
                 key={role.id}
                 onClick={() => setSelectedRole(role)}
-                className="py-4 hover:bg-[#FAF9FC] px-2 -mx-2 rounded-xl cursor-pointer transition-colors"
+                className="block w-full py-4 px-2 text-left hover:bg-[#FAF9FC] rounded-xl cursor-pointer transition-colors"
               >
                 <div className="flex items-start gap-3">
                   <AvatarMonogram
@@ -203,7 +215,7 @@ export default function UsersAccessPage() {
                     </span>
                   </div>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -226,7 +238,7 @@ export default function UsersAccessPage() {
             </div>
             <div className="divide-y divide-[#F1EFF5]">
               {PERMISSION_LABELS.map((perm) => {
-                const allowed = Boolean(selectedRole.permissions[perm.key]);
+                const allowed = Boolean(rolePermissions?.[selectedRole.name]?.[perm.key]);
                 return (
                   <div key={perm.key} className="py-2.5 flex items-center justify-between text-xs">
                     <span className="font-medium text-[#2D2638]">{t(perm.label)}</span>

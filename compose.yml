@@ -23,6 +23,17 @@ services:
       context: ./database
       dockerfile: Dockerfile
 
+  redis:
+    extends:
+      file: compose.run.yml
+      service: redis
+
 volumes:
   shalom_data:
   pgdata:
+
+networks:
+  database:
+    internal: true
+  cache:
+    internal: true

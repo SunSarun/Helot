@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./appearance.css";
 
 @theme {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -63,7 +64,7 @@
 .workspace-sidebar { position: sticky; top: 0; width: 248px; height: 100dvh; flex: 0 0 248px; flex-direction: column; overflow-y: auto; color: #fff; background: var(--workspace-plum); }
 .workspace-brand { margin: 0 22px; min-height: 82px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #ffffff29; }
 .workspace-brand a { display: flex; align-items: center; gap: 11px; font-size: 19px; font-weight: 700; line-height: 1.15; }
-.workspace-brand img, .auth-brand img { width: 38px; height: 38px; padding: 5px; border-radius: 10px; object-fit: contain; background: #ffffff19; }
+.workspace-brand img { width: 38px; height: 38px; padding: 5px; border-radius: 10px; object-fit: contain; background: #ffffff19; }
 .workspace-brand-caption { display: block; margin-top: 5px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .09em; color: #ead9f3; }
 .workspace-nav { padding: 16px 14px; }
 .workspace-nav > p { margin: 5px 9px 8px; color: #e6d0ef; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; }
@@ -92,20 +93,67 @@
 .skip-link { position: fixed; top: 6px; left: 6px; z-index: 80; padding: 9px 12px; border-radius: 8px; background: #fff; color: var(--workspace-plum); transform: translateY(-160%); }
 .skip-link:focus { transform: none; }
 
-.auth-shell { min-height: 100dvh; display: grid; background: #f6f3f8; }
-.auth-brand { display: none; background: var(--workspace-plum); color: white; }
-.auth-brand img { width: 49px; height: 49px; }
-.auth-content { display: grid; place-items: center; padding: 30px 18px; }
+.auth-shell { min-height: 100dvh; display: grid; background: #fcfafd; }
+.auth-photo { display: none; }
+.auth-content { display: grid; place-items: center; min-width: 0; padding: 44px 24px; }
+.auth-form { width: min(100%, 410px); }
+.auth-form-wide { width: min(100%, 565px); }
+.auth-wordmark { display: flex; align-items: center; gap: 12px; margin-bottom: clamp(28px, 5vh, 44px); }
+.auth-wordmark-icon {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  place-items: center;
+  border-radius: 14px;
+  background: #401457;
+}
+.auth-wordmark-icon img { width: 30px; height: 30px; object-fit: contain; }
+.auth-form h1 { font-size: clamp(2rem, 3.4vw, 2.75rem); font-weight: 700; letter-spacing: -.045em; line-height: 1.12; }
+.auth-form .auth-field :is(input, select, textarea) { min-height: 48px; border-radius: 10px; background-color: #fff; }
+.auth-form .auth-field :is(input, select, textarea):focus { border-color: #8050a0; }
+.auth-input-icon { position: absolute; top: 50%; left: 13px; color: var(--workspace-muted); pointer-events: none; transform: translateY(-50%); }
+.auth-password-toggle {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  bottom: 5px;
+  display: grid;
+  width: 38px;
+  place-items: center;
+  border-radius: 7px;
+}
+.auth-password-toggle:hover { background-color: var(--workspace-input); }
+.auth-submit { min-height: 48px; }
 .auth-card { width: min(100%, 440px); padding: clamp(24px, 4vw, 36px); border: 1px solid var(--workspace-border); background: #fff; border-radius: 16px; box-shadow: 0 8px 28px #2c0b3f0b; }
-.auth-card-wide { width: min(100%, 590px); }
 .auth-card h1 { font-size: clamp(24px, 3vw, 30px); font-weight: 700; letter-spacing: -.025em; line-height: 1.15; }
 .auth-field { display: grid; gap: 6px; color: #372a43; font-size: 13px; font-weight: 650; }
 .auth-field :is(input, select, textarea) { width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid #ded6e7; border-radius: 8px; color: #1e1926; font-size: 14px; font-weight: 400; }
 .auth-link { display: inline-flex; align-items: center; gap: 5px; color: var(--workspace-plum); font-weight: 650; }
 .auth-link:hover { text-decoration: underline; }
-@media (min-width: 640px) {
-  .auth-shell { grid-template-columns: minmax(220px, 32%) 1fr; }
-  .auth-brand { display: flex; align-items: flex-start; gap: 13px; padding: 42px clamp(20px, 4vw, 54px); }
+@media (min-width: 880px) {
+  .auth-shell { grid-template-columns: minmax(0, .97fr) minmax(0, 1fr); }
+  .auth-content { padding: 50px clamp(28px, 4vw, 78px); }
+  .auth-photo {
+    display: flex;
+    align-items: flex-end;
+    padding: clamp(26px, 4.8vw, 80px);
+    margin: clamp(14px, 1.65vw, 28px) 0 clamp(14px, 1.65vw, 28px) clamp(14px, 1.65vw, 28px);
+    border-radius: 24px;
+    background-color: #401457;
+    background-image: linear-gradient(180deg, #22102a10 28%, #31153d38 51%, #24112eec 100%), var(--signin-photo);
+    background-position: center, 48% 43%;
+    background-size: cover;
+    color: #fff;
+  }
+  .auth-photo p {
+    max-width: 12ch;
+    font-size: clamp(2rem, 4vw, 4.2rem);
+    font-weight: 700;
+    letter-spacing: -.045em;
+    line-height: 1.1;
+    text-wrap: balance;
+  }
 }
 
 @media (min-width: 1024px) {
@@ -139,7 +187,7 @@
 }
 
 html[lang="km"] .workspace-nav-link { line-height: 1.65; }
-html[lang="km"] .auth-card h1 { line-height: 1.45; }
+html[lang="km"] :is(.auth-card h1, .auth-form h1, .auth-photo p) { line-height: 1.45; letter-spacing: normal; }
 html[lang="km"] :is(h1, h2, h3, h4, th, label) { line-height: 1.6; }
 
 @font-face {
@@ -154,3 +202,23 @@ html[lang="km"] :is(h1, h2, h3, h4, th, label) { line-height: 1.6; }
 :lang(zh-CN) {
   --font-sans: "Noto Sans SC", "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
+
+.settings-theme-choice {
+  display: grid;
+  justify-items: center;
+  gap: .45rem;
+  padding: .85rem .25rem;
+  border: 1px solid var(--workspace-border);
+  border-radius: .7rem;
+  color: var(--workspace-muted);
+  font-size: .8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.settings-theme-choice:has(:checked) {
+  background: var(--color-plum-50);
+  border-color: #9869b3;
+  color: var(--color-plum-700);
+}
+.settings-theme-choice:has(:focus-visible) { outline: 2px solid #9869b3; outline-offset: 3px; }
+.settings-theme-choice:has(:disabled) { cursor: wait; }

@@ -251,7 +251,7 @@ export default function ClientsPage() {
                             {t("Edit Details")}
                           </button>
                           )}
-                          {activeRole.permissions.servicesManage && (
+                          {activeRole.permissions.contractsManage && (
                           <button
                             type="button"
                             onClick={() => {

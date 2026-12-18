@@ -28,8 +28,8 @@ def load_database_config() -> DatabaseConfig:
     if mode == "production":
         dsn_env = settings["production"]["dsn_env"]
         dsn = os.getenv(dsn_env, "").strip()
-        if not dsn:
-            raise RuntimeError(f"Set {dsn_env} to the production PostgreSQL connection string.")
+        if not dsn and not all(os.getenv(key) for key in ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD")):
+            raise RuntimeError(f"Set {dsn_env} or configure the PostgreSQL connection environment variables.")
         return DatabaseConfig(mode, postgres_dsn=dsn)
     raise ValueError("Database mode must be 'test' or 'production'.")
 

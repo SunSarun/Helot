@@ -245,12 +245,13 @@ export function PrimaryButton({ children, onClick, type = 'button', className = 
   );
 }
 
-export function SecondaryButton({ children, onClick, type = 'button', className = '' }) {
+export function SecondaryButton({ children, onClick, type = 'button', className = '', disabled = false }) {
   return (
     <button
       type={type}
       onClick={onClick}
-      className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-white hover:bg-[#F8F7FA] text-[#2D2638] border border-[#E4E0EC] text-sm font-semibold transition-all cursor-pointer ${className}`}
+      disabled={disabled}
+      className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-white hover:bg-[#F8F7FA] text-[#2D2638] border border-[#E4E0EC] text-sm font-semibold transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
     >
       {children}
     </button>

@@ -38,7 +38,7 @@ export default function TasksPage() {
     setSelectedId(null);
     if (params.has('record')) setParams({}, { replace: true });
   };
-  const canAssign = activeRole.permissions.clientsEdit;
+  const canAssign = activeRole.permissions.tasksAssign;
   const assignees = [...new Set(tasks.map((task) => task.assignee))].sort();
 
   const kpis = useMemo(() => {

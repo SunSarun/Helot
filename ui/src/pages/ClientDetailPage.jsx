@@ -1,6 +1,6 @@
 import { useLanguage } from '../locales/language';
 import { useState, useMemo } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router';
+import { Link, useParams, useNavigate, useSearchParams } from 'react-router';
 import { ArrowLeft, Plus, Lock } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import {
@@ -11,13 +11,14 @@ import {
   StatusBadge,
   AvatarMonogram,
 } from '../components/ui/Primitives';
+import { ProgressSummary } from '../components/ui/ServiceProgress';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'services', access: 'servicesManage', label: 'Services' },
   { id: 'documents', access: 'confidentialDocs', label: 'Documents' },
   { id: 'tasks', access: 'tasksManage', label: 'Tasks' },
-  { id: 'communication', access: 'tasksManage', label: 'Communication' },
+  { id: 'communication', access: 'communicationsManage', label: 'Communication' },
   { id: 'billing', access: 'billingManage', label: 'Billing' },
 ];
 
@@ -97,6 +98,8 @@ export default function ClientDetailPage() {
   }
 
   const canViewConfidential = activeRole?.permissions?.confidentialDocs ?? true;
+  const canManageContracts = activeRole.permissions.contractsManage;
+  const visibleTab = tabs.some(({ id: tabId }) => tabId === activeTab) ? activeTab : 'overview';
 
   return (
     <div className="space-y-5">
@@ -143,6 +146,9 @@ export default function ClientDetailPage() {
               {t("Primary contact:")} {client.contactPerson} • {client.phone}
             </p>
             <p className="text-[#766E84]">{client.email}</p>
+            <Link to={`/contacts?client=${encodeURIComponent(client.id)}`} className="inline-block font-semibold text-[#401457] hover:underline">
+              {t(activeRole.permissions.contactsManage ? "Manage contacts" : "Contacts")}
+            </Link>
           </div>
           {activeRole?.permissions?.clientsEdit && (
             <SecondaryButton onClick={() => openModal('editClient', client)}>
@@ -155,7 +161,7 @@ export default function ClientDetailPage() {
       {/* Sub-navigation Tabs */}
       <div className="border-b border-[#E5E1ED] flex items-center gap-6 overflow-x-auto px-1">
         {tabs.map((tab) => {
-          const isActive = activeTab === tab.id;
+          const isActive = visibleTab === tab.id;
           return (
             <button
               key={tab.id}
@@ -174,7 +180,7 @@ export default function ClientDetailPage() {
       </div>
 
       {/* TAB 1: OVERVIEW */}
-      {activeTab === 'overview' && (
+      {visibleTab === 'overview' && (
         <div className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             {activeRole.permissions.servicesManage && (
@@ -275,13 +281,13 @@ export default function ClientDetailPage() {
             <div className="lg:col-span-6 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Service portfolio")}</h3>
-                <button
+                {canManageContracts && <button
                   type="button"
                   onClick={() => openModal('addService', { clientId: client.id })}
                   className="text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
                 >
                   {t("+ Add Service")}
-                </button>
+                </button>}
               </div>
               <div className="divide-y divide-[#F1EFF5]">
                 {clientData.engagements.length === 0 ? (
@@ -295,7 +301,13 @@ export default function ClientDetailPage() {
                         </p>
                         <p className="text-xs text-[#766E84] mt-0.5">{t(eng.cycleLabel)}</p>
                       </div>
-                      <StatusBadge label={eng.status} />
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <Link to={`/services?progress=${encodeURIComponent(eng.id)}`} className="rounded-lg p-1 hover:bg-[#E6F4F2]"
+                          aria-label={t`Track progress for ${eng.clientName} · ${t(eng.serviceName)}`}>
+                          <ProgressSummary percent={eng.progress?.percent} />
+                        </Link>
+                        <StatusBadge label={eng.status} />
+                      </div>
                     </div>
                   ))
                 )}
@@ -320,16 +332,16 @@ export default function ClientDetailPage() {
       )}
 
       {/* TAB 2: SERVICES */}
-      {activeTab === 'services' && (
+      {visibleTab === 'services' && (
         <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
               <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Client Service History & Contracts")}</h3>
               <p className="text-xs text-[#766E84]">{t`All active, pending, and completed services for ${client.companyName}.`}</p>
             </div>
-            <PrimaryButton onClick={() => openModal('addService', { clientId: client.id })}>
+            {canManageContracts && <PrimaryButton onClick={() => openModal('addService', { clientId: client.id })}>
               <Plus className="w-4 h-4" /> {t("Assign Service")}
-            </PrimaryButton>
+            </PrimaryButton>}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -340,8 +352,9 @@ export default function ClientDetailPage() {
                   <th className="py-3 px-4">{t("Owner")}</th>
                   <th className="py-3 px-4">{t("Contract Start")}</th>
                   <th className="py-3 px-4">{t("Expiration")}</th>
+                  <th className="py-3 px-4">{t("Progress")}</th>
                   <th className="py-3 px-4">{t("Status")}</th>
-                  <th className="py-3 pl-4 text-right">{t("Action")}</th>
+                  {canManageContracts && <th className="py-3 pl-4 text-right">{t("Action")}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F1EFF5] text-sm">
@@ -352,11 +365,17 @@ export default function ClientDetailPage() {
                     <td className="py-3.5 px-4 text-xs text-[#3E374B]">{eng.owner}</td>
                     <td className="py-3.5 px-4 text-xs text-[#5A5268]">{formatDate(eng.contractStart)}</td>
                     <td className="py-3.5 px-4 text-xs text-[#5A5268]">{formatDate(eng.contractEnd)}</td>
+                    <td className="py-3.5 px-4">
+                      <Link to={`/services?progress=${encodeURIComponent(eng.id)}`} className="block rounded-lg p-1 hover:bg-[#E6F4F2]"
+                        aria-label={t`Track progress for ${eng.clientName} · ${t(eng.serviceName)}`}>
+                        <ProgressSummary percent={eng.progress?.percent} />
+                      </Link>
+                    </td>
                     <td className="py-3.5 px-4"><StatusBadge label={eng.status} /></td>
-                    <td className="py-3.5 pl-4 text-right">
+                    {canManageContracts && <td className="py-3.5 pl-4 text-right">
                       <button type="button" className="text-xs font-semibold text-[#401457] hover:underline"
                         onClick={() => openModal('editService', { engagement: eng })}>{t("Edit contract")}</button>
-                    </td>
+                    </td>}
                   </tr>
                 ))}
               </tbody>
@@ -366,7 +385,7 @@ export default function ClientDetailPage() {
       )}
 
       {/* TAB 3: DOCUMENTS */}
-      {activeTab === 'documents' && (
+      {visibleTab === 'documents' && (
         <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
@@ -423,14 +442,14 @@ export default function ClientDetailPage() {
       )}
 
       {/* TAB 4: TASKS */}
-      {activeTab === 'tasks' && (
+      {visibleTab === 'tasks' && (
         <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
               <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Assigned Tasks & Deadlines")}</h3>
               <p className="text-xs text-[#766E84]">{t`Track employee responsibilities and deadlines for ${client.companyName}.`}</p>
             </div>
-            {activeRole.permissions.clientsEdit && <PrimaryButton onClick={() => openModal('createTask', { clientId: client.id })}>
+            {activeRole.permissions.tasksAssign && <PrimaryButton onClick={() => openModal('createTask', { clientId: client.id })}>
               <Plus className="w-4 h-4" /> {t("Create Task")}
             </PrimaryButton>}
           </div>
@@ -467,16 +486,21 @@ export default function ClientDetailPage() {
       )}
 
       {/* TAB 5: COMMUNICATION */}
-      {activeTab === 'communication' && (
+      {visibleTab === 'communication' && (
         <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
               <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Communication & Follow-up Log")}</h3>
               <p className="text-xs text-[#766E84]">{t("Meeting notes, client requests, and follow-up dates.")}</p>
             </div>
-            <PrimaryButton onClick={() => openModal('logInteraction', { clientId: client.id })}>
-              <Plus className="w-4 h-4" /> {t("Log Interaction")}
-            </PrimaryButton>
+            <div className="flex flex-wrap items-center gap-3">
+              <Link to={`/communications?view=chat&client=${encodeURIComponent(client.id)}`} className="text-sm font-semibold text-[#401457] hover:underline">
+                {t("Client messages")}
+              </Link>
+              <PrimaryButton onClick={() => openModal('logInteraction', { clientId: client.id })}>
+                <Plus className="w-4 h-4" /> {t("Log Interaction")}
+              </PrimaryButton>
+            </div>
           </div>
           <div className="divide-y divide-[#F1EFF5]">
             {clientData.communications.length === 0 ? (
@@ -511,7 +535,7 @@ export default function ClientDetailPage() {
       )}
 
       {/* TAB 6: BILLING */}
-      {activeTab === 'billing' && (
+      {visibleTab === 'billing' && (
         <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>

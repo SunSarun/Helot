@@ -20,7 +20,7 @@
 - **Client Communications & Follow-up** — Record calls, emails, and meeting notes alongside pending client requests and a chronological Follow-up Calendar.
 - **Billing & Invoices** — Issue invoices, record full or partial payments with payment dates/methods, and monitor overdue balances.
 - **Reports & Analytics** — Track active/new/inactive clients, service distribution, employee task progress, pending documents, and payment collection with CSV export.
-- **Users & Access** — Manage department roles (`Administrator`, `Manager`, `Service Employee`, `Finance Employee`) with assigned-client access and invitation-based onboarding.
+- **Users & Access** — Manage Administrator, Manager, Agent, User, and Finance Employee roles with client assignments and invitation-based onboarding.
 
 ---
 
@@ -32,24 +32,26 @@
 | **Backend API** | Python 3, Flask 3.1 (with built-in stdlib HTTP fallback), REST JSON | [`core-system/`](core-system/) |
 | **Test database** | SQLite with local sample data | [`core-system/config.toml`](core-system/config.toml) |
 | **Production database** | PostgreSQL | [`database/schema/postgresql.sql`](database/schema/postgresql.sql) |
+| **Production cache** | Redis | [`compose.run.yml`](compose.run.yml) |
 
 ---
 
 ## Quick Start (Local Development)
 
-Run the UI from `ui/`. Vite starts the local SQLite API through Python 3 or reuses an existing local instance.
+Start the backend with Docker and run the UI with npm. Vite proxies API requests to the Docker backend on port 5001.
 
 ```bash
+docker compose up -d --build --wait
 cd ui
 npm ci
-npm run dev
+npm run dev -- --host 127.0.0.1 --port 8081
 ```
 
-Open the URL printed by Vite. The API stores local review data in `core-system/shalom_crm.db`. Use `SHALOM_DB_PATH` to point it at a separate temporary copy. Switch between English, Khmer, and Simplified Chinese on the sign-in page or in the workspace header.
+Open the URL printed by Vite. If the API is unavailable, the CRM shows a service unavailable page with a retry button. Open **Settings** after signing in to choose English, Khmer, or Simplified Chinese and set your appearance preference.
 
-For local review, use `admin@email.com` / `admin` for administrator access or `user@email.com` / `user` for an assigned-client employee account.
+The separate SQLite review backend has sample credentials. Use `admin@email.com` / `admin` for administrator access or `user@email.com` / `user` for an assigned-client Agent account. [SQLite review setup](docs/deployment.md#local-sqlite-review-stack)
 
-From the project root, run `docker compose build` to build the SQLite review images, then `docker compose -f compose.run.yml up -d --no-build` to start them. Open `http://127.0.0.1:8080`. To use PostgreSQL, select `production` in [core-system/config.toml](core-system/config.toml) and follow the [deployment guide](docs/deployment.md).
+Docker Compose defaults to PostgreSQL with Redis caching. The deployment guide covers production credentials, the first administrator account, and the separate SQLite review stack. [Deployment guide](docs/deployment.md)
 
 ---
 

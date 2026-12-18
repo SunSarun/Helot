@@ -9,3 +9,5 @@ The API source and reference are in [core-system/api](../core-system/api/README.
 ## Local verification
 
 Run `npm run lint` and `npm run build` in `ui/`. With the API running, `npm run preview` serves the built app and proxies API requests. To verify writes without changing the local database, run the API with `SHALOM_DB_PATH` pointed at a copy of the SQLite file.
+
+Run `SHALOM_DB_MODE=test python -m unittest discover -s tests` in `core-system/` to check customer access, service milestones, chat attachments, and reservation conversion against a temporary database.
