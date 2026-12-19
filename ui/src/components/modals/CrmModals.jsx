@@ -4,9 +4,8 @@ import { dateKey, todayKey } from '../../lib/dates';
 import { Upload, CheckCircle2 } from 'lucide-react';
 import shalomLogo from '../../assets/logo.webp';
 import { useCrm } from '../../context/CrmContext';
-import { SERVICE_CATALOG } from '../../data/serviceCatalog';
 import { ACCESS_ROLES } from '../../data/accessRoles';
-import { Modal, PrimaryButton, SecondaryButton } from '../ui/Primitives';
+import { Modal, PrimaryButton, SecondaryButton, StatusSelect } from '../ui/Primitives';
 
 const inputClass =
   'w-full px-3.5 py-2.5 text-sm bg-[#F8F7FA] border border-[#E5E1ED] rounded-xl text-[#1E1926] placeholder-[#9B93AA] focus:bg-white focus:border-[#401457]/40 outline-none transition-all';
@@ -14,7 +13,7 @@ const labelClass = 'block text-xs font-semibold text-[#4E465C] mb-1.5';
 
 function ClientFormModal({ isEdit }) {
   const { t } = useLanguage();
-  const { modalState, closeModal, addClient, updateClient, staffUsers: users, saving } = useCrm();
+  const { modalState, closeModal, addClient, updateClient, services, staffUsers: users, saving } = useCrm();
   const existing = isEdit ? modalState.payload : null;
 
   const [form, setForm] = useState({
@@ -27,7 +26,7 @@ function ClientFormModal({ isEdit }) {
     email: existing?.email || '',
     companyEmail: existing?.companyEmail || '',
     address: existing?.address || '',
-    primaryService: existing?.primaryService || 'Monthly Tax Compliance',
+    primaryService: existing?.primaryService || services[0]?.name || '',
     status: existing?.status || 'Active',
     assignedManager: existing?.assignedManager || users.find((user) => user.status === 'Active')?.name || '',
     notes: existing?.notes || '',
@@ -154,7 +153,7 @@ function ClientFormModal({ isEdit }) {
                 value={form.primaryService}
                 onChange={(e) => setForm({ ...form, primaryService: e.target.value })}
               >
-                {SERVICE_CATALOG.map((s) => (
+                {services.map((s) => (
                   <option key={s.id} value={s.name}>
                     {t(s.name)}
                   </option>
@@ -212,16 +211,66 @@ function ClientFormModal({ isEdit }) {
   );
 }
 
+function ServiceTypeModal() {
+  const { t } = useLanguage();
+  const { modalState, addServiceType, updateServiceType, closeModal, saving } = useCrm();
+  const service = modalState.payload?.service;
+  const cycles = ['One-time', 'Recurring', 'Annual', 'Ongoing', 'As required'];
+
+  async function submit(event) {
+    event.preventDefault();
+    const { name, cycle, defaultFee, documents } = Object.fromEntries(new FormData(event.currentTarget));
+    const requiredDocs = documents.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const form = { name, cycle, defaultFee, requiredDocs };
+    const saved = service ? await updateServiceType(service.id, form) : await addServiceType(form);
+    if (saved) closeModal();
+  }
+
+  return (
+    <Modal open onClose={closeModal} title={t(service ? 'Edit service type' : 'Add service type')}
+      subtitle={service ? t('These defaults apply to new service assignments.') : undefined}>
+      <form onSubmit={submit} className="space-y-4">
+        <label className="auth-field">
+          {t('Service name')}
+          <input name="name" required maxLength={120} defaultValue={service?.name} disabled={saving} />
+        </label>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="auth-field">
+            {t('Service cycle')}
+            <select name="cycle" defaultValue={service?.cycle ?? 'One-time'} disabled={saving}>
+              {cycles.map((cycle) => <option key={cycle} value={cycle}>{t(cycle)}</option>)}
+            </select>
+          </label>
+          <label className="auth-field">
+            {t('Default fee (USD)')}
+            <input name="defaultFee" type="number" min="0" max="999999.99" step="0.01" defaultValue={service?.defaultFee ?? 0} disabled={saving} />
+          </label>
+        </div>
+        <label className="auth-field">
+          {t('Document checklist')}
+          <textarea name="documents" rows={4} maxLength={2420} defaultValue={service?.requiredDocs.join('\n')}
+            disabled={saving} aria-describedby="service-checklist-help" />
+          <span id="service-checklist-help" className="text-xs font-normal text-[#766E84]">{t('Optional. Enter one document per line.')}</span>
+        </label>
+        <div className="flex justify-end gap-2.5 pt-2">
+          <SecondaryButton onClick={closeModal} disabled={saving}>{t('Cancel')}</SecondaryButton>
+          <PrimaryButton type="submit" disabled={saving}>{t('Save service type')}</PrimaryButton>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function AddServiceModal() {
   const { t } = useLanguage();
-  const { modalState, closeModal, clients, staffUsers: users, activeUser, addEngagement, updateEngagement, saving } = useCrm();
+  const { modalState, closeModal, clients, services, staffUsers: users, activeUser, addEngagement, updateEngagement, saving } = useCrm();
   const presetClientId = modalState.payload?.clientId || clients[0]?.id || '';
 
   const existing = modalState.payload?.engagement;
   const ownerOptions = [...new Set([existing?.owner, activeUser.name, ...users.filter((user) => user.status === 'Active').map((user) => user.name)].filter(Boolean))];
   const [form, setForm] = useState({
     clientId: existing?.clientId || presetClientId,
-    serviceId: existing?.serviceId || SERVICE_CATALOG[0].id,
+    serviceId: existing?.serviceId || services[0]?.id || '',
     owner: existing?.owner || activeUser.name,
     contractStart: dateKey(existing?.contractStart) || todayKey(),
     contractEnd: existing ? dateKey(existing.contractEnd) : todayKey(365),
@@ -268,7 +317,7 @@ function AddServiceModal() {
             disabled={Boolean(existing)}
             onChange={(e) => setForm({ ...form, serviceId: e.target.value })}
           >
-            {SERVICE_CATALOG.map((s) => (
+            {services.map((s) => (
               <option key={s.id} value={s.id}>
                 {t(s.name)} ({t(s.cycle)})
               </option>
@@ -289,15 +338,13 @@ function AddServiceModal() {
           </div>
           <div>
             <label className={labelClass} htmlFor="engagement-status-17">{t("Engagement Status")}</label>
-            <select id="engagement-status-17"
-              className={inputClass}
+            <StatusSelect
+              id="engagement-status-17"
               value={form.status}
+              options={['Active', 'Pending', 'Completed']}
+              disabled={saving}
               onChange={(e) => setForm({ ...form, status: e.target.value })}
-            >
-              <option value="Active">{t("Active")}</option>
-              <option value="Pending">{t("Pending")}</option>
-              <option value="Completed">{t("Completed")}</option>
-            </select>
+            />
           </div>
           <div>
             <label className={labelClass} htmlFor="contract-start-date-18">{t("Contract Start Date")}</label>
@@ -346,12 +393,12 @@ function AddServiceModal() {
 
 function UploadDocumentModal() {
   const { t } = useLanguage();
-  const { modalState, closeModal, clients, addDocument, saving } = useCrm();
+  const { modalState, closeModal, clients, services, addDocument, saving } = useCrm();
   const presetClientId = modalState.payload?.clientId || clients[0]?.id || '';
 
   const [form, setForm] = useState({
     clientId: presetClientId,
-    serviceName: SERVICE_CATALOG[0].shortName,
+    serviceName: services[0]?.shortName || '',
     documentName: '',
     file: null,
     status: 'Received',
@@ -405,7 +452,7 @@ function UploadDocumentModal() {
               value={form.serviceName}
               onChange={(e) => setForm({ ...form, serviceName: e.target.value })}
             >
-              {SERVICE_CATALOG.map((s) => (
+              {services.map((s) => (
                 <option key={s.id} value={s.shortName}>
                   {t(s.shortName)}
                 </option>
@@ -487,14 +534,14 @@ function UploadDocumentModal() {
 
 function CreateTaskModal() {
   const { t } = useLanguage();
-  const { modalState, closeModal, clients, staffUsers: users, addTask, updateTask, saving } = useCrm();
+  const { modalState, closeModal, clients, services, staffUsers: users, addTask, updateTask, saving } = useCrm();
   const presetClientId = modalState.payload?.clientId || clients[0]?.id || '';
 
   const existing = modalState.payload?.task;
   const [form, setForm] = useState({
     title: existing?.title || '',
     clientId: existing ? existing.clientId : presetClientId,
-    serviceName: existing?.serviceName || SERVICE_CATALOG[0].name,
+    serviceName: existing?.serviceName || services[0]?.name || '',
     assignee: existing?.assignee || users.find((user) => user.status === 'Active')?.name || '',
     dueDate: dateKey(existing?.dueFullDate) || todayKey(7),
     priority: existing?.priority || 'Normal',
@@ -551,7 +598,7 @@ function CreateTaskModal() {
               value={form.serviceName}
               onChange={(e) => setForm({ ...form, serviceName: e.target.value })}
             >
-              {SERVICE_CATALOG.map((s) => (
+              {services.map((s) => (
                 <option key={s.id} value={s.name}>
                   {t(s.name)}
                 </option>
@@ -583,27 +630,21 @@ function CreateTaskModal() {
           </div>
           <div>
             <label className={labelClass} htmlFor="priority-31">{t("Priority")}</label>
-            <select id="priority-31"
-              className={inputClass}
+            <StatusSelect id="priority-31"
               value={form.priority}
+              options={['Normal', 'High']}
+              disabled={saving}
               onChange={(e) => setForm({ ...form, priority: e.target.value })}
-            >
-              <option value="Normal">{t("Normal")}</option>
-              <option value="High">{t("High")}</option>
-            </select>
+            />
           </div>
           <div>
             <label className={labelClass} htmlFor="initial-status-32">{t("Initial Status")}</label>
-            <select id="initial-status-32"
-              className={inputClass}
+            <StatusSelect id="initial-status-32"
               value={form.status}
+              options={['Not Started', 'In Progress', 'Review', 'Completed']}
+              disabled={saving}
               onChange={(e) => setForm({ ...form, status: e.target.value })}
-            >
-              <option value="Not Started">{t("Not Started")}</option>
-              <option value="In Progress">{t("In Progress")}</option>
-              <option value="Review">{t("Review")}</option>
-              <option value="Completed">{t("Completed")}</option>
-            </select>
+            />
           </div>
         </div>
 
@@ -779,12 +820,12 @@ function LogInteractionModal() {
 
 function CreateInvoiceModal() {
   const { t } = useLanguage();
-  const { modalState, closeModal, clients, addInvoice, saving } = useCrm();
+  const { modalState, closeModal, clients, services, addInvoice, saving } = useCrm();
   const presetClientId = modalState.payload?.clientId || clients[0]?.id || '';
 
   const [form, setForm] = useState({
     clientId: presetClientId,
-    serviceName: SERVICE_CATALOG[0].name,
+    serviceName: services[0]?.name || '',
     total: '',
     dueDate: todayKey(15),
   });
@@ -823,7 +864,7 @@ function CreateInvoiceModal() {
             value={form.serviceName}
             onChange={(e) => setForm({ ...form, serviceName: e.target.value })}
           >
-            {SERVICE_CATALOG.map((s) => (
+            {services.map((s) => (
               <option key={s.id} value={s.name}>
                 {t(s.name)}
               </option>
@@ -1098,11 +1139,10 @@ function MemberModal() {
           )}
           {existing && !ownAccount && (
             <label className="block"><span className={labelClass}>{t("Account status")}</span>
-              <select className={inputClass} value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>
-                {member.status !== 'Invited' && <option value="Active">{t("Active")}</option>}
-                <option value="Inactive">{t("Inactive")}</option>
-                {member.status !== 'Active' && <option value="Invited">{t("Invited")}</option>}
-              </select>
+              <StatusSelect value={form.status} disabled={saving}
+                options={['Active', 'Inactive', 'Invited'].filter((status) =>
+                  status === 'Inactive' || status === member.status || member.status === 'Inactive')}
+                onChange={(event) => setForm({ ...form, status: event.target.value })} />
             </label>
           )}
           <div className="flex flex-wrap justify-end gap-2 pt-2">
@@ -1122,6 +1162,8 @@ const MODAL_PERMISSIONS = {
   newClient: 'clientsEdit',
   editClient: 'clientsEdit',
   addService: 'contractsManage',
+  addServiceType: 'contractsManage',
+  editServiceType: 'contractsManage',
   editService: 'contractsManage',
   uploadDocument: 'confidentialDocs',
   createTask: 'tasksAssign',
@@ -1145,6 +1187,9 @@ export function CrmModals() {
     case 'addService':
     case 'editService':
       return <AddServiceModal key={modalState.payload?.engagement?.id || modalState.payload?.clientId || 'add-service'} />;
+    case 'addServiceType':
+    case 'editServiceType':
+      return <ServiceTypeModal key={modalState.payload?.service?.id ?? 'add-service-type'} />;
     case 'uploadDocument':
       return <UploadDocumentModal key={modalState.payload?.clientId || 'upload-doc'} />;
     case 'createTask':

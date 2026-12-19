@@ -2,8 +2,9 @@ import { useLanguage } from '../locales/language';
 import { lazy, Suspense, useState, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { dateKey, dueWithin, todayKey } from '../lib/dates';
-import { Check } from 'lucide-react';
+import { Check, MessagesSquare, UsersRound } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
+import './CommunicationsPage.css';
 import {
   PageHeader,
   PrimaryButton,
@@ -19,28 +20,41 @@ const PortalMessagesPage = lazy(() => import('./portal/PortalMessagesPage'));
 
 export default function CommunicationsPage() {
   const { t } = useLanguage();
-  const { openModal } = useCrm();
+  const { openModal, activeRole } = useCrm();
   const [params] = useSearchParams();
-  const chat = params.get('view') === 'chat';
-  const tabClass = 'rounded-lg px-3.5 py-2 text-sm font-semibold';
-  const tabStyle = (active) => `${tabClass} ${active ? 'bg-[#F3ECF8] text-[#4F2170]' : 'text-[#665D74] hover:bg-[#F8F7FA]'}`;
+  const canMessageClients = activeRole.permissions.communicationsManage;
+  const view = params.get('view');
+  const internal = !canMessageClients || view === 'internal';
+  const log = !internal && (view === 'log' || params.has('record'));
+  const tabs = canMessageClients && (
+    <nav aria-label={t('Communications')} className="flex flex-wrap items-center gap-1">
+      <Link to="/communications" className="chat-tab" aria-current={!internal && !log ? 'page' : undefined}>
+        <MessagesSquare size={16} aria-hidden="true" />{t('Client messages')}
+      </Link>
+      <Link to="/communications?view=internal" className="chat-tab" aria-current={internal ? 'page' : undefined}>
+        <UsersRound size={16} aria-hidden="true" />{t('Internal messages')}
+      </Link>
+    </nav>
+  );
 
   return (
-    <div className="space-y-6">
+    <div className="communications-messenger space-y-6" data-channel={internal ? 'internal' : 'client'}>
       <PageHeader
-        title={t('Communications')}
-        subtitle={chat ? undefined : t('Record client interactions, meeting notes, and follow-up commitments.')}
-        actions={!chat && <PrimaryButton onClick={() => openModal('logInteraction')}>{t('Log Interaction')}</PrimaryButton>}
+        title={t(log ? 'Interaction log' : canMessageClients ? 'Communications' : 'Internal messages')}
+        actions={log
+          ? <PrimaryButton onClick={() => openModal('logInteraction')}>{t('Log Interaction')}</PrimaryButton>
+          : (!internal && <Link to="/communications?view=log" className="auth-link text-sm">{t('Interaction log')}</Link>)}
       />
-      <nav aria-label={t('Communications')} className="flex flex-wrap gap-1 rounded-xl border border-[#ECE9F1] bg-white p-1.5">
-        <Link to="/communications" className={tabStyle(!chat)} aria-current={chat ? undefined : 'page'}>{t('Interaction log')}</Link>
-        <Link to="/communications?view=chat" className={tabStyle(chat)} aria-current={chat ? 'page' : undefined}>{t('Client messages')}</Link>
-      </nav>
-      {chat ? (
+      {log ? (
+        <>
+          <div className="chat-toolbar rounded-xl border p-2.5">{tabs}</div>
+          <InteractionLog />
+        </>
+      ) : (
         <Suspense fallback={<p className="workspace-message" role="status">{t('Loading messages…')}</p>}>
-          <PortalMessagesPage staff />
+          <PortalMessagesPage key={internal ? 'internal' : 'client'} mode={internal ? 'internal' : 'client'} tabs={tabs} />
         </Suspense>
-      ) : <InteractionLog />}
+      )}
     </div>
   );
 }
@@ -54,7 +68,7 @@ function InteractionLog() {
   const selectedComm = communications.find(({ id }) => id === selectedId);
   const closeInteraction = () => {
     setSelectedId(null);
-    if (params.has('record')) setParams({}, { replace: true });
+    if (params.has('record')) setParams({ view: 'log' }, { replace: true });
   };
 
   const kpis = useMemo(() => {

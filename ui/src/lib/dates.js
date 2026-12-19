@@ -31,16 +31,55 @@ export function dueWithin(value, days = 7) {
   return Boolean(key && key >= todayKey() && key <= todayKey(days));
 }
 
-export function activitySeries(clients, engagements, end = todayKey(), count = 8) {
-  const [year, month] = end.split('-').map(Number);
-  return Array.from({ length: count }, (_, index) => {
-    const date = new Date(Date.UTC(year, month - count + index, 1));
-    const key = date.toISOString().slice(0, 7);
-    return {
-      month: MONTHS[date.getUTCMonth()],
-      key,
-      clients: clients.filter((client) => dateKey(client.createdOn).startsWith(key)).length,
-      services: engagements.filter((engagement) => dateKey(engagement.contractStart).startsWith(key)).length,
-    };
+export function reportingRange(period, today) {
+  const [year, month] = today.split('-').map(Number);
+  if (period === 'previous') return {
+    start: new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 10),
+    end: new Date(Date.UTC(year, month - 1, 0)).toISOString().slice(0, 10),
+  };
+  if (period === 'quarter') return {
+    start: new Date(Date.UTC(year, Math.floor((month - 1) / 3) * 3, 1)).toISOString().slice(0, 10),
+    end: new Date(Date.UTC(year, Math.ceil(month / 3) * 3, 0)).toISOString().slice(0, 10),
+  };
+  if (period === 'month') return {
+    start: today.slice(0, 7) + '-01',
+    end: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10),
+  };
+  return { start: '', end: '' };
+}
+
+export function activitySeries(clients, engagements, { start, end }) {
+  const occurrences = new Map();
+  let first = start || end;
+  for (const [series, items, field] of [['clients', clients, 'createdOn'], ['services', engagements, 'contractStart']]) {
+    for (const item of items) {
+      const day = dateKey(item[field]);
+      if (!day || day < start || day > end) continue;
+      const month = day.slice(0, 7);
+      const bucket = occurrences.get(month) ?? { clients: 0, services: 0 };
+      bucket[series] += 1;
+      occurrences.set(month, bucket);
+      if (!start && day < first) first = day;
+    }
+  }
+  const [firstYear, firstMonth] = first.split('-').map(Number);
+  const [lastYear, lastMonth] = end.split('-').map(Number);
+  const months = (lastYear - firstYear) * 12 + lastMonth - firstMonth + 1;
+  const yearly = months > 24;
+  if (yearly) {
+    const totals = new Map();
+    for (const [month, value] of occurrences) {
+      const year = Number(month.slice(0, 4));
+      const bucket = totals.get(year) ?? { clients: 0, services: 0 };
+      totals.set(year, { clients: bucket.clients + value.clients, services: bucket.services + value.services });
+    }
+    return Array.from({ length: lastYear - firstYear + 1 }, (_, index) => {
+      const year = firstYear + index;
+      return { key: `${year}-01-01`, yearly, ...(totals.get(year) ?? { clients: 0, services: 0 }) };
+    });
+  }
+  return Array.from({ length: months }, (_, index) => {
+    const key = new Date(Date.UTC(firstYear, firstMonth - 1 + index, 1)).toISOString().slice(0, 10);
+    return { key, yearly, ...(occurrences.get(key.slice(0, 7)) ?? { clients: 0, services: 0 }) };
   });
 }

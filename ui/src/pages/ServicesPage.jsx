@@ -1,12 +1,13 @@
 import { useLanguage } from '../locales/language';
 import { useState, useMemo, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { Pencil } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
-import { SERVICE_CATALOG } from '../data/serviceCatalog';
 import { ProgressSummary, ServiceProgressModal } from '../components/ui/ServiceProgress';
 import {
   PageHeader,
   PrimaryButton,
+  SecondaryButton,
   KpiCard,
   SearchInput,
   StatusBadge,
@@ -16,7 +17,7 @@ import {
 export default function ServicesPage() {
   const { t, formatDate } = useLanguage();
   const navigate = useNavigate();
-  const { engagements, openModal, activeRole } = useCrm();
+  const { engagements, services, openModal, activeRole } = useCrm();
   const canManageContracts = activeRole.permissions.contractsManage;
 
   const [params, setParams] = useSearchParams();
@@ -60,7 +61,7 @@ export default function ServicesPage() {
     });
   }, [engagements, search, selectedServiceId, t]);
 
-  const selectedCatalogItem = SERVICE_CATALOG.find((s) => s.id === selectedServiceId);
+  const selectedCatalogItem = services.find((s) => s.id === selectedServiceId);
 
   function closeProgress() {
     setProgressId(null);
@@ -78,7 +79,10 @@ export default function ServicesPage() {
         title={t("Services")}
         subtitle={t("Manage engagements, track service progress, and review contract dates.")}
         actions={canManageContracts && (
-          <PrimaryButton onClick={() => openModal('addService')}>{t("Add Service")}</PrimaryButton>
+          <>
+            <SecondaryButton onClick={() => openModal('addServiceType')}>{t("Add service type")}</SecondaryButton>
+            <PrimaryButton onClick={() => openModal('addService')}>{t("Add Service")}</PrimaryButton>
+          </>
         )}
       />
 
@@ -128,7 +132,7 @@ export default function ServicesPage() {
             <div>
               <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Service catalog")}</h2>
               <p className="text-xs text-[#766E84] mt-0.5">
-                {t`${SERVICE_CATALOG.length} service types configured`}
+                {t`${services.length} service types configured`}
               </p>
             </div>
             {selectedServiceId !== 'ALL' && (
@@ -143,32 +147,30 @@ export default function ServicesPage() {
           </div>
 
           <div className="divide-y divide-[#F1EFF5]">
-            {SERVICE_CATALOG.map((srv) => {
+            {services.map((srv) => {
               const isSelected = selectedServiceId === srv.id;
               return (
-                <button
-                  key={srv.id}
-                  type="button"
-                  onClick={() =>
-                    setSelectedServiceId(isSelected ? 'ALL' : srv.id)
-                  }
-                  className={`w-full py-3 px-2 -mx-2 rounded-xl flex items-center gap-3 text-left transition-colors cursor-pointer ${
-                    isSelected ? 'bg-[#F8F5FB]' : 'hover:bg-[#FAF9FC]'
-                  }`}
-                >
-                  <AvatarMonogram
-                    initials={srv.code}
-                    bg={srv.badgeBg}
-                    text={srv.badgeText}
-                    size="md"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[13.5px] font-semibold text-[#1E1926] truncate">
-                      {t(srv.name)}
-                    </p>
-                    <p className="text-xs text-[#766E84]">{t(srv.cycle)}</p>
-                  </div>
-                </button>
+                <div key={srv.id} className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedServiceId(isSelected ? 'ALL' : srv.id)}
+                    className={`flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-2 py-3 text-left transition-colors ${
+                      isSelected ? 'bg-[#F8F5FB]' : 'hover:bg-[#FAF9FC]'
+                    }`}
+                  >
+                    <AvatarMonogram initials={srv.code} bg={srv.badgeBg} text={srv.badgeText} size="md" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13.5px] font-semibold text-[#1E1926]">{t(srv.name)}</span>
+                      <span className="block text-xs text-[#766E84]">{t(srv.cycle)}</span>
+                    </span>
+                  </button>
+                  {canManageContracts && <button type="button" aria-label={t`Edit service type: ${t(srv.name)}`}
+                    aria-haspopup="dialog" onClick={() => openModal('editServiceType', { service: srv })}
+                    className="shrink-0 rounded-lg p-2 text-[#665D74] hover:bg-[#F1EFF5]">
+                    <Pencil size={16} aria-hidden="true" />
+                  </button>}
+                </div>
               );
             })}
           </div>
@@ -247,14 +249,11 @@ export default function ServicesPage() {
                         </button>
                       </td>
                       <td className="py-3.5 pl-4">
-                        {canManageContracts ? <button
-                          type="button"
-                          aria-label={t`Edit ${t(eng.serviceName)} for ${eng.clientName}`}
-                          onClick={() => openModal('editService', { engagement: eng })}
-                          className="rounded-full hover:ring-2 hover:ring-[#E5D9F2]"
-                        >
-                          <StatusBadge label={eng.status} />
-                        </button> : <StatusBadge label={eng.status} />}
+                        <StatusBadge
+                          label={eng.status}
+                          actionLabel={canManageContracts ? t`Edit ${t(eng.serviceName)} for ${eng.clientName}` : undefined}
+                          onClick={canManageContracts ? () => openModal('editService', { engagement: eng }) : undefined}
+                        />
                       </td>
                     </tr>
                   ))

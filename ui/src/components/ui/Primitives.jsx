@@ -22,6 +22,8 @@ const STATUS_STYLES = {
   Unpaid: 'bg-[#F1EFF5] text-[#6D667A]',
   Normal: 'bg-[#F1EFF5] text-[#625A70]',
   Completed: 'bg-[#E6F4EC] text-[#1E6F43]',
+  Allowed: 'bg-[#E6F4EC] text-[#1E6F43]',
+  Restricted: 'bg-[#FCE9ED] text-[#A42843]',
   Done: 'bg-[#E6F4EC] text-[#1E6F43]',
   Paid: 'bg-[#E6F4EC] text-[#1E6F43]',
   Received: 'bg-[#E6F4EC] text-[#1E6F43]',
@@ -33,17 +35,49 @@ const STATUS_STYLES = {
   'In Progress': 'bg-[#E6F3F2] text-[#146C66]',
   Review: 'bg-[#FDF2DC] text-[#9A6314]',
 };
+const DEFAULT_STATUS_STYLE = STATUS_STYLES.Active;
 
-export function StatusBadge({ label, variant, className = '' }) {
+export function StatusBadge({ label, variant, className = '', onClick, actionLabel }) {
   const { t } = useLanguage();
-  const key = variant || label;
-  const style = STATUS_STYLES[key] || 'bg-[#F3ECF8] text-[#5B2B79]';
+  const Element = onClick ? 'button' : 'span';
+  const style = STATUS_STYLES[variant || label] || DEFAULT_STATUS_STYLE;
+  const buttonStyle = onClick ? 'min-h-8 cursor-pointer gap-1.5 transition-colors hover:ring-1 hover:ring-current focus-visible:outline-2 focus-visible:outline-offset-2' : '';
   return (
-    <span
-      className={`inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${style} ${className}`}
+    <Element
+      type={onClick ? 'button' : undefined}
+      onClick={onClick}
+      aria-haspopup={onClick ? 'dialog' : undefined}
+      aria-label={actionLabel ? `${actionLabel} · ${t(label)}` : undefined}
+      className={`inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${style} ${buttonStyle} ${className}`}
     >
       {t(label)}
+      {onClick && <ChevronDown size={14} aria-hidden="true" />}
+    </Element>
+  );
+}
+
+export function StatusSelect({ id, value, options, onChange, disabled }) {
+  const { t } = useLanguage();
+  const style = STATUS_STYLES[value] || DEFAULT_STATUS_STYLE;
+  return (
+    <span className="relative block">
+      <select id={id} value={value} onChange={onChange} disabled={disabled}
+        className={`min-h-10 w-full appearance-none rounded-xl border border-[#E5E1ED] py-2 pl-3 pr-9 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60 ${style}`}>
+        {options.map((option) => <option key={option} value={option}>{t(option)}</option>)}
+      </select>
+      <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
     </span>
+  );
+}
+
+export function StatusChoice({ label, selected, disabled, onClick }) {
+  const { t } = useLanguage();
+  const style = STATUS_STYLES[label] || DEFAULT_STATUS_STYLE;
+  return (
+    <button type="button" aria-pressed={selected} disabled={selected || disabled} onClick={onClick}
+      className={`min-h-9 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors enabled:cursor-pointer enabled:hover:ring-1 enabled:hover:ring-current focus-visible:outline-2 focus-visible:outline-offset-2 ${style} ${selected ? 'ring-2 ring-inset ring-current' : ''}`}>
+      {t(label)}
+    </button>
   );
 }
 
@@ -85,6 +119,7 @@ export function KpiCard({
 
 export function AvatarMonogram({
   initials,
+  src,
   bg = 'bg-[#F3ECF8]',
   text = 'text-[#4F2170]',
   size = 'md',
@@ -97,9 +132,9 @@ export function AvatarMonogram({
   };
   return (
     <div
-      className={`${sizes[size] || sizes.md} ${bg} ${text} font-bold flex items-center justify-center shrink-0 select-none`}
+      className={`${sizes[size] || sizes.md} ${bg} ${text} font-bold flex items-center justify-center shrink-0 select-none overflow-hidden`}
     >
-      {initials}
+      {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : initials}
     </div>
   );
 }

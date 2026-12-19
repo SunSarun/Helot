@@ -3,7 +3,6 @@ import { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { MoreHorizontal, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
-import { SERVICE_CATALOG } from '../data/serviceCatalog';
 import {
   PageHeader,
   PrimaryButton,
@@ -19,13 +18,14 @@ const PAGE_SIZE = 7;
 export default function ClientsPage() {
   const { t, formatDate } = useLanguage();
   const navigate = useNavigate();
-  const { clients, engagements, activeRole, openModal, updateClient, notify } = useCrm();
+  const { clients, engagements, services, activeRole, openModal, updateClient, notify } = useCrm();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [serviceFilter, setServiceFilter] = useState('ALL');
   const [page, setPage] = useState(1);
   const [openMenuId, setOpenMenuId] = useState(null);
+  const serviceNames = [...new Set([...services.map((s) => s.shortName), ...clients.map((client) => client.primaryService)].filter(Boolean))];
 
   const filteredClients = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -133,7 +133,7 @@ export default function ClientsPage() {
             }}
             options={[
               { value: 'ALL', label: 'All services' },
-              ...SERVICE_CATALOG.map((s) => ({ value: s.shortName, label: s.shortName })),
+              ...serviceNames.map((name) => ({ value: name, label: name })),
             ]}
             className="sm:w-44"
           />

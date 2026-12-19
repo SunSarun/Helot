@@ -20,7 +20,7 @@ const navigation = [
   { to: '/contacts', label: 'Contacts', icon: Contact, access: 'clientsView', section: 'Client work' },
   { to: '/services', label: 'Services', icon: BriefcaseBusiness, access: 'servicesManage', section: 'Client work' },
   { to: '/documents', label: 'Documents', icon: FileStack, access: 'confidentialDocs', section: 'Client work' },
-  { to: '/communications', label: 'Communications', icon: MessagesSquare, access: 'communicationsManage', section: 'Client work' },
+  { to: '/communications', label: 'Communications', icon: MessagesSquare, access: 'internalChat', section: 'Client work' },
   { to: '/billing', label: 'Billing & Invoices', icon: ReceiptText, access: 'billingManage', section: 'Administration' },
   { to: '/campaigns', label: 'Campaigns', icon: Megaphone, access: 'campaignsManage', section: 'Administration' },
   { to: '/reports', label: 'Reports', icon: ChartColumnIncreasing, access: 'reportsExport', section: 'Administration' },
@@ -56,10 +56,6 @@ function Sidebar({ items, close }) {
           </Fragment>
         ))}
       </nav>
-      <div className="workspace-footer">
-        <div className="h-8 w-8 rounded-lg bg-white/10 grid place-items-center"><BriefcaseBusiness size={16} /></div>
-        <span>Shalom Solution<span>{t("CRM Workspace")}</span></span>
-      </div>
     </>
   );
 }
@@ -203,7 +199,7 @@ export function WorkspaceLayout({ children }) {
             </div>
             <div className="relative">
               <button type="button" className="flex items-center gap-2 rounded-lg p-1 hover:bg-[#F3EFF7]" aria-expanded={panel === 'account'} aria-label={t("Account menu")} onClick={() => setPanel(panel === 'account' ? '' : 'account')}>
-                <AvatarMonogram initials={activeUser.initials} size="circle" />
+                <AvatarMonogram initials={activeUser.initials} src={activeUser.settings.profilePhoto} size="circle" />
                 <span className="hidden sm:block text-left leading-tight">
                   <span className="block text-sm font-semibold">{activeUser.settings.displayName}</span>
                   <span className="block text-xs text-[#665D74]">{t(activeUser.role)}</span>

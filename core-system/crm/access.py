@@ -6,7 +6,7 @@ AGENT = "Agent"
 FINANCE = "Finance Employee"
 USER = "User"
 
-AGENT_PERMISSIONS = {"clientsView", "servicesManage", "tasksManage", "communicationsManage"}
+AGENT_PERMISSIONS = {"clientsView", "servicesManage", "tasksManage", "communicationsManage", "internalChat"}
 MANAGEMENT_PERMISSIONS = AGENT_PERMISSIONS | {
     "clientsAll", "clientsEdit", "confidentialDocs", "contractsManage", "tasksAssign",
     "contactsManage", "campaignsManage", "reservationsManage", "historyView", "reportsExport",
@@ -15,7 +15,7 @@ ROLE_PERMISSIONS = {
     ADMIN: MANAGEMENT_PERMISSIONS | {"billingManage", "userAdmin"},
     MANAGER: MANAGEMENT_PERMISSIONS,
     AGENT: AGENT_PERMISSIONS,
-    FINANCE: {"clientsView", "billingManage", "reportsExport"},
+    FINANCE: {"clientsView", "billingManage", "reportsExport", "internalChat"},
     USER: {"portalAccess"},
 }
 

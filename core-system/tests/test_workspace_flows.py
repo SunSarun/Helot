@@ -134,6 +134,95 @@ class WorkspaceFlowsTest(unittest.TestCase):
         self.api("POST", f"/tasks/{task_id}/remind", {}, agent, status=403)
         self.api("GET", "/users", cookie=agent, status=403)
 
+    def test_internal_chat_keeps_messages_and_files_between_staff_participants(self):
+        workspace, admin = self.login()
+        outsider_data, outsider = self.login("user@email.com", "user")
+        customer_data, customer = self.customer(admin, workspace["clients"][0]["id"], "chat-client@example.com")
+        invite, _ = self.api("POST", "/users", {
+            "name": "Internal Chat Finance", "email": "chat-finance@example.com", "role": "Finance Employee",
+        }, admin, status=201)
+        colleague_data, colleague = self.api("POST", "/auth/accept", {
+            "token": invite["token"], "password": "staff-chat-test-password",
+        })
+        colleague_id = colleague_data["user"]["id"]
+        inbox, _ = self.api("GET", "/internal-chat", cookie=admin)
+        members = {member["id"] for member in inbox["members"]}
+        self.assertIn(colleague_id, members)
+        self.assertIn(outsider_data["user"]["id"], members)
+        self.assertNotIn(workspace["user"]["id"], members)
+        self.assertNotIn(customer_data["user"]["id"], members)
+        self.api("POST", "/internal-chat", {"recipientId": customer_data["user"]["id"]}, admin, status=404)
+        self.api("POST", "/internal-chat", {"recipientId": workspace["user"]["id"]}, admin, status=404)
+        opened, _ = self.api("POST", "/internal-chat", {"recipientId": colleague_id}, admin)
+        same, _ = self.api("POST", "/internal-chat", {"recipientId": workspace["user"]["id"]}, colleague)
+        thread_id = opened["thread"]["id"]
+        self.assertEqual(same["thread"]["id"], thread_id)
+        self.assertEqual(opened["thread"]["recipientName"], colleague_data["user"]["name"])
+
+        path = f"/internal-chat/{thread_id}"
+        attachment = base64.b64encode(b"Team only").decode()
+        payload = {"body": "Please review.", "fileName": "review.txt", "fileData": attachment, "requestId": "internal-chat-test-id"}
+        sent, _ = self.api("POST", path + "/messages", payload, admin)
+        repeated, _ = self.api("POST", path + "/messages", payload, admin)
+        self.assertTrue(sent["message"]["own"])
+        self.assertEqual(sent, repeated)
+        detail, _ = self.api("GET", path, cookie=colleague)
+        self.assertEqual(detail["messages"], [{**sent["message"], "own": False}])
+        file_path = path + f"/messages/{sent['message']['id']}/attachment"
+        file, _ = self.api("GET", file_path, cookie=colleague)
+        self.assertEqual(file["fileData"], attachment)
+        reply, _ = self.api("POST", path + "/messages", {"body": "Reviewed."}, colleague)
+        self.assertTrue(reply["message"]["own"])
+        inbox, _ = self.api("GET", "/internal-chat", cookie=outsider)
+        self.assertNotIn(thread_id, {thread["id"] for thread in inbox["threads"]})
+        self.api("GET", path, cookie=outsider, status=404)
+        self.api("GET", file_path, cookie=outsider, status=404)
+        self.api("POST", path + "/messages", {"body": "Outside the conversation."}, outsider, status=404)
+        self.api("GET", path, cookie=customer, status=403)
+        self.api("GET", file_path, cookie=customer, status=403)
+        self.api("GET", path.replace("/internal-chat", "/chat"), cookie=admin, status=404)
+        self.api("POST", "/chat", {"clientId": workspace["clients"][0]["id"]}, colleague, status=403)
+
+        self.api("PATCH", f"/users/{colleague_id}", {"status": "Inactive"}, admin)
+        detail, _ = self.api("GET", path, cookie=admin)
+        self.assertFalse(detail["thread"]["canSend"])
+        self.api("POST", path + "/messages", {"body": "Are you available?"}, admin, status=400)
+
+    def test_service_type_edits_apply_to_future_assignments(self):
+        workspace, admin = self.login()
+        client_id = workspace["clients"][0]["id"]
+        _, customer = self.customer(admin, client_id, "catalog-edits@example.com")
+        _, agent = self.login("user@email.com", "user")
+        service = {
+            "name": "Catalog edit test", "cycle": "Annual", "defaultFee": "75.50",
+            "requiredDocs": ["Original checklist item"],
+        }
+        catalog, _ = self.api("POST", "/services", service, admin, status=201)
+        service_id = next(item["id"] for item in catalog["services"] if item["name"] == service["name"])
+        assignment = {"clientId": client_id, "serviceId": service_id}
+        before, _ = self.api("POST", "/engagements", assignment, admin, status=201)
+        original = next(item for item in before["engagements"] if item["serviceId"] == service_id)
+        with database.get_connection() as conn:
+            conn.execute("DELETE FROM engagement_service_checklists WHERE engagement_id = ?", (original["id"],))
+
+        path = f"/services/{service_id}"
+        changes = {"name": "Updated catalog edit test", "defaultFee": "105", "requiredDocs": ["New checklist item"]}
+        self.api("PATCH", path, changes, agent, status=403)
+        self.api("PATCH", path, {"name": "Monthly Tax Compliance"}, admin, status=400)
+        self.api("PATCH", "/services/srv-missing", changes, admin, status=404)
+        updated, _ = self.api("PATCH", path, changes, admin)
+        self.assertEqual(next(item for item in updated["services"] if item["id"] == service_id)["name"], changes["name"])
+        after, _ = self.api("POST", "/engagements", assignment, admin, status=201)
+        original = next(item for item in after["engagements"] if item["id"] == original["id"])
+        added = next(item for item in after["engagements"] if item["serviceId"] == service_id and item["id"] != original["id"])
+        self.assertEqual((original["serviceName"], original["fee"]), (service["name"], "$75.50"))
+        self.assertEqual((added["serviceName"], added["fee"]), (changes["name"], "$105"))
+        portal, _ = self.api("GET", "/bootstrap", cookie=customer)
+        self.assertEqual(
+            {doc["engagementId"]: doc["documentName"] for doc in portal["documents"] if doc["engagementId"] in {original["id"], added["id"]}},
+            {original["id"]: "Original checklist item", added["id"]: "New checklist item"},
+        )
+
     def test_management_and_finance_see_distinct_workspace_areas(self):
         admin_data, admin = self.login()
         for role, email in (("Manager", "role-manager@example.com"), ("Finance Employee", "role-finance@example.com")):

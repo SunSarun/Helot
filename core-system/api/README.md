@@ -34,12 +34,14 @@ All paths below are relative to `/api`.
 | Workspace | `GET /bootstrap` | Load records available to the signed-in user |
 | Clients | `GET /clients`, `POST /clients`, `GET /clients/{id}`, `PATCH /clients/{id}` | List, register, view, or edit client profiles |
 | Services | `GET /services` | Get the service catalog |
+| Service catalog | `GET /services`, `POST /services`, `PATCH /services/{id}` | View staff service types or add and edit defaults with contract management access |
 | Engagements | `GET /engagements`, `POST /engagements`, `GET /engagements/{id}`, `PATCH /engagements/{id}` | Assign services and track their status and contract dates |
 | Milestones | `PATCH /engagements/{id}/progress` | Update a milestone's status, date, and customer-facing note |
 | Documents | `GET /documents`, `POST /documents`, `GET /documents/{id}`, `PATCH /documents/{id}`, `GET /documents/{id}/attachment` | Manage checklists, update status, and retrieve attachments |
 | Tasks | `GET /tasks`, `POST /tasks`, `GET /tasks/{id}`, `PATCH /tasks/{id}`, `POST /tasks/{id}/remind` | Assign work, update deadlines and statuses, or remind assignees |
 | Communications | `GET /communications`, `POST /communications`, `GET /communications/{id}`, `PATCH /communications/{id}` | Record interactions, track follow-ups, or toggle reminders |
 | Chat | `GET /chat`, `POST /chat`, `GET /chat/{id}`, `PATCH /chat/{id}`, `POST /chat/{id}/messages`, `GET /chat/{id}/messages/{messageId}/attachment` | Open a company conversation, exchange files and messages, and manage archives |
+| Internal chat | `GET /internal-chat`, `POST /internal-chat`, `GET /internal-chat/{id}`, `POST /internal-chat/{id}/messages`, `GET /internal-chat/{id}/messages/{messageId}/attachment` | List coworkers and open or use a private conversation between two staff accounts |
 | Billing | `GET /invoices`, `POST /invoices`, `GET /invoices/{id}`, `POST /invoices/{id}/payments` | Create invoices and record payments |
 | Users | `GET /users`, `POST /users`, `GET /users/{id}`, `PATCH /users/{id}`, `POST /users/{id}/invitation` | Manage members and invitations with administrator access |
 | Reservations | `GET /reservations`, `POST /reservations`, `PATCH /reservations/{id}` | Receive consultation requests, schedule appointments, and convert leads |
@@ -58,5 +60,6 @@ All paths below are relative to `/api`.
 - **Invitation and activation** — create with `name`, `email`, `department`, `role`, and `assignedClients`. For the `User` role, send `customerClientId` with the CRM client ID. Accept with `token` and `password`. The API accepts the former Customer and Service Employee role labels for existing integrations.
 - **Service milestone** — send `stageId` from the engagement's `progress.stages`, plus any changed `status`, `dueDate`, or `customerNote` fields.
 - **Chat** — start with `clientId`. Send a message with `body`, an optional attachment (`fileName` and `fileData`), and an optional `requestId` to reuse when retrying the same message. For chat transcripts and staff history, pass the response's `nextBefore` value as `?before=` to load earlier entries.
+- **Internal chat** starts with `recipientId` from the staff directory returned by `GET /internal-chat`. It uses the same message, attachment, and history fields as client chat. Conversations and downloads are available only to the two participating staff accounts.
 
 Submit dates as `YYYY-MM-DD`. Validation errors return a JSON `error` field. A `401` requires sign-in, a `403` indicates a role restriction, and a `404` indicates a missing or inaccessible record.

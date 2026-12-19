@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, BriefcaseBusiness, CalendarDays, ChartColumnIncreasing, CircleAlert, LayoutDashboard, LogOut, Menu, MessagesSquare, Settings, X } from 'lucide-react';
+import { BriefcaseBusiness, CircleAlert, LayoutDashboard, LogOut, Menu, MessagesSquare, Settings, X } from 'lucide-react';
 import { Link, NavLink, useLocation } from 'react-router';
 import { useCrm } from '../../context/CrmContext';
 import { useLanguage } from '../../locales/language';
@@ -8,10 +8,7 @@ import { AvatarMonogram } from '../ui/Primitives';
 const navigation = [
   { to: '/portal', label: 'Overview', icon: LayoutDashboard, end: true },
   { to: '/portal/services', label: 'Services', icon: BriefcaseBusiness },
-  { to: '/portal/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/portal/messages', label: 'Messages', icon: MessagesSquare },
-  { to: '/portal/reports', label: 'Reports', icon: ChartColumnIncreasing },
-  { to: '/portal/archive', label: 'Archive', icon: Archive },
   { to: '/portal/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -81,8 +78,8 @@ export function PortalLayout({ children }) {
             <Link to="/portal" className="truncate text-sm font-semibold text-[#372A43]">{clients[0]?.companyName || t('Client portal')}</Link>
           </div>
           <div className="flex shrink-0 items-center gap-2 sm:gap-4">
-            <div className="hidden items-center gap-2 sm:flex">
-              <AvatarMonogram initials={activeUser.initials} size="circle" />
+            <div className="flex items-center gap-2">
+              <AvatarMonogram initials={activeUser.initials} src={activeUser.settings.profilePhoto} size="circle" />
               <div className="hidden lg:block">
                 <p className="max-w-40 truncate text-sm font-semibold">{activeUser.settings.displayName}</p>
                 <p className="max-w-40 truncate text-xs text-[#665D74]">{activeUser.email}</p>

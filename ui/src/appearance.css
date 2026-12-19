@@ -41,6 +41,7 @@
       [class~="text-[#5B2B79]"], [class~="text-[#5E257E]"]) { color: var(--accent-dark); }
   :is([class~="text-[#0F6B66]"], [class~="text-[#146C66]"]) { color: #87d9d1; }
   [class~="text-[#1E6F43]"] { color: #92dbaf; }
+  [class~="text-[#245888]"] { color: #a8d3ff; }
   :is([class~="text-[#76480D]"], [class~="text-[#9A6314]"]) { color: #f1ca86; }
   [class~="text-[#A42843]"] { color: #ffabb9; }
 
@@ -51,6 +52,7 @@
   :is([class~="bg-[#F3ECF8]"], [class~="bg-[#F8F5FB]"]) { background-color: #3b2a45; }
   :is([class~="bg-[#E6F4F2]"], [class~="bg-[#E6F3F2]"]) { background-color: #203d3c; }
   [class~="bg-[#E6F4EC]"] { background-color: #203b2e; }
+  [class~="bg-[#E4EFFB]"] { background-color: #253c55; }
   :is([class~="bg-[#FDF2DC]"], [class~="bg-[#FDF4E3]"], [class~="bg-[#FBF0DC]"]) { background-color: #40331e; }
   [class~="bg-[#FCE9ED]"] { background-color: #472935; }
   [class~="bg-[#401457]"] { background-color: #733d90; }

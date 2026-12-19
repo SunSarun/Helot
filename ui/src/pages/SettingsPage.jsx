@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { KeyRound, Monitor, Moon, SlidersHorizontal, Sun, UserRound } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { LanguageSelect } from '../locales/LanguageSelect';
 import { useLanguage } from '../locales/language';
-import { PageHeader, PrimaryButton } from '../components/ui/Primitives';
+import { AvatarMonogram, PageHeader, PrimaryButton, SecondaryButton } from '../components/ui/Primitives';
 
 const themes = [
   { value: 'light', label: 'Light', icon: Sun },
@@ -32,6 +32,36 @@ function SettingsSection({ icon: Icon, title, children }) {
       </h2>
       {children}
     </section>
+  );
+}
+
+function ProfilePicture() {
+  const { t } = useLanguage();
+  const { activeUser, saving, updateOwnPhoto } = useCrm();
+  const input = useRef(null);
+  const photo = activeUser.settings.profilePhoto;
+
+  function upload(event) {
+    const file = event.currentTarget.files[0];
+    event.currentTarget.value = '';
+    if (file) updateOwnPhoto(file);
+  }
+
+  return (
+    <div className="mb-5 flex flex-wrap items-center gap-4 border-b border-[#ECE9F1] pb-5">
+      <AvatarMonogram initials={activeUser.initials} src={photo} size="lg" />
+      <div className="min-w-0 space-y-2">
+        <p className="text-sm font-semibold">{t('Profile picture')}</p>
+        <p className="text-xs text-[#766E84]">{t('JPG, PNG, or WebP, up to 5 MB.')}</p>
+        <div className="flex flex-wrap gap-2">
+          <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={saving} onChange={upload} />
+          <SecondaryButton disabled={saving} onClick={() => input.current?.click()}>
+            {t(photo ? 'Change picture' : 'Upload picture')}
+          </SecondaryButton>
+          {photo && <SecondaryButton disabled={saving} onClick={() => updateOwnPhoto(null)}>{t('Remove picture')}</SecondaryButton>}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -68,6 +98,7 @@ function ProfileForm() {
 
   return (
     <SettingsSection icon={UserRound} title={t('Personal profile')}>
+      <ProfilePicture />
       <form onSubmit={submit} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           {profileField({ name: 'fullName', label: 'Full name', required: true, maxLength: 160, autoComplete: 'name' })}

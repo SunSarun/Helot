@@ -23,11 +23,8 @@ const CalendarPage = lazy(() => import('./pages/CalendarPage'));
 const CampaignsPage = lazy(() => import('./pages/CampaignsPage'));
 const ContactsPage = lazy(() => import('./pages/ContactsPage'));
 const ReservationsPage = lazy(() => import('./pages/ReservationsPage'));
-const PortalCalendarPage = lazy(() => import('./pages/portal/PortalCalendarPage'));
 const PortalMessagesPage = lazy(() => import('./pages/portal/PortalMessagesPage'));
-const PortalArchivePage = lazy(() => import('./pages/portal/PortalRecords').then(({ PortalArchivePage }) => ({ default: PortalArchivePage })));
 const PortalOverviewPage = lazy(() => import('./pages/portal/PortalRecords').then(({ PortalOverviewPage }) => ({ default: PortalOverviewPage })));
-const PortalReportsPage = lazy(() => import('./pages/portal/PortalRecords').then(({ PortalReportsPage }) => ({ default: PortalReportsPage })));
 const PortalServicePage = lazy(() => import('./pages/portal/PortalRecords').then(({ PortalServicePage }) => ({ default: PortalServicePage })));
 const PortalServicesPage = lazy(() => import('./pages/portal/PortalRecords').then(({ PortalServicesPage }) => ({ default: PortalServicesPage })));
 
@@ -79,9 +76,6 @@ export default function App() {
         <Route path="portal/services" element={<PortalServicesPage />} />
         <Route path="portal/services/:id" element={<PortalServicePage />} />
         <Route path="portal/settings" element={<SettingsPage />} />
-        <Route path="portal/calendar" element={<PortalCalendarPage />} />
-        <Route path="portal/archive" element={<PortalArchivePage />} />
-        <Route path="portal/reports" element={<PortalReportsPage />} />
         <Route path="portal/messages" element={<PortalMessagesPage />} />
         <Route path="portal/*" element={<Navigate to="/portal" replace />} />
       </Route>
@@ -95,7 +89,7 @@ export default function App() {
         <Route path="documents" element={<Access permission="confidentialDocs"><DocumentsPage /></Access>} />
         <Route path="tasks" element={<Access permission="tasksManage"><TasksPage /></Access>} />
         <Route path="calendar" element={<Access permission="clientsView"><CalendarPage /></Access>} />
-        <Route path="communications" element={<Access permission="communicationsManage"><CommunicationsPage /></Access>} />
+        <Route path="communications" element={<Access permission="internalChat"><CommunicationsPage /></Access>} />
         <Route path="contacts" element={<Access permission="clientsView"><ContactsPage /></Access>} />
         <Route path="campaigns" element={<Access permission="campaignsManage"><CampaignsPage /></Access>} />
         <Route path="reservations" element={<Access permission="reservationsManage"><ReservationsPage /></Access>} />

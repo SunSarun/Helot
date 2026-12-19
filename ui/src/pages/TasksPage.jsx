@@ -12,16 +12,36 @@ import {
   SearchInput,
   FilterSelect,
   StatusBadge,
+  StatusChoice,
   AvatarMonogram,
   Modal,
 } from '../components/ui/Primitives';
 
 const COLUMNS = [
-  { id: 'Not Started', label: 'Not Started' },
-  { id: 'In Progress', label: 'In Progress' },
-  { id: 'Review', label: 'Review' },
-  { id: 'Completed', label: 'Completed' },
+  { id: 'Not Started', label: 'Not Started', accent: 'text-[#625A70]' },
+  { id: 'In Progress', label: 'In Progress', accent: 'text-[#146C66]' },
+  { id: 'Review', label: 'Review', accent: 'text-[#9A6314]' },
+  { id: 'Completed', label: 'Completed', accent: 'text-[#1E6F43]' },
 ];
+
+function isTaskOverdue(task) {
+  return task.isOverdue || task.status === 'Overdue';
+}
+
+function TaskDeadline({ task, compact = false, className = '' }) {
+  const { formatDate } = useLanguage();
+  const overdue = isTaskOverdue(task);
+  const dueSoon = task.status !== 'Completed' && !overdue && dueWithin(task.dueFullDate);
+  return (
+    <div className={`flex min-w-0 flex-col gap-1 ${className}`}>
+      <span className={`whitespace-nowrap text-xs font-semibold ${overdue ? 'text-[#A42843]' : dueSoon ? 'text-[#9A6314]' : 'text-[#5A5268]'}`}>
+        {formatDate(task.dueFullDate, !compact, compact ? task.dueDate : task.dueFullDate)}
+      </span>
+      {overdue && <StatusBadge label="Overdue" className="w-fit" />}
+      {dueSoon && <StatusBadge label="Due this week" variant="Pending" className="w-fit whitespace-normal!" />}
+    </div>
+  );
+}
 
 export default function TasksPage() {
   const { t, formatDate } = useLanguage();
@@ -45,7 +65,7 @@ export default function TasksPage() {
     const open = tasks.filter((t) => t.status !== 'Completed').length;
     const inProgress = tasks.filter((t) => t.status === 'In Progress').length;
     const dueThisWeek = tasks.filter((t) => t.status !== 'Completed' && dueWithin(t.dueFullDate)).length;
-    const overdue = tasks.filter((t) => t.isOverdue || t.status === 'Overdue').length;
+    const overdue = tasks.filter(isTaskOverdue).length;
     return { open, inProgress, dueThisWeek, overdue };
   }, [tasks]);
 
@@ -58,7 +78,7 @@ export default function TasksPage() {
         t.clientName.toLowerCase().includes(q) ||
         t.assignee.toLowerCase().includes(q);
       const matchesAssignee = assigneeFilter === 'ALL' || t.assignee === assigneeFilter;
-      const matchesOverdue = !overdueOnly || t.isOverdue || t.status === 'Overdue';
+      const matchesOverdue = !overdueOnly || isTaskOverdue(t);
       return matchesSearch && matchesAssignee && matchesOverdue;
     });
   }, [tasks, search, assigneeFilter, overdueOnly]);
@@ -84,12 +104,12 @@ export default function TasksPage() {
         />
         <KpiCard
           code="I"
-          iconBg="bg-[#F3ECF8]"
-          iconText="text-[#4F2170]"
+          iconBg="bg-[#E6F3F2]"
+          iconText="text-[#146C66]"
           label={t("In progress")}
           value={kpis.inProgress}
           subtext={t("Currently being worked")}
-          subtextColor="text-[#4F2170]"
+          subtextColor="text-[#146C66]"
         />
         <KpiCard
           code="D"
@@ -132,6 +152,7 @@ export default function TasksPage() {
           />
           <button
             type="button"
+            aria-pressed={overdueOnly}
             onClick={() => setOverdueOnly((prev) => !prev)}
             className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
               overdueOnly
@@ -175,12 +196,13 @@ export default function TasksPage() {
           {COLUMNS.map((col) => {
             const colTasks = filteredTasks.filter((t) => t.status === col.id);
             return (
-              <div
+              <section
                 key={col.id}
-                className="bg-[#F3F1F6]/85 rounded-2xl border border-[#ECE9F1] p-3.5 min-h-[420px]"
+                aria-label={t(col.label)}
+                className={`task-board-column min-h-[420px] min-w-0 rounded-2xl border p-3.5 ${col.accent}`}
               >
                 <div className="flex items-center justify-between px-1 pb-3">
-                  <h3 className="text-sm font-bold text-[#1E1926]">{t(col.label)}</h3>
+                  <h3><StatusBadge label={col.label} className="py-1!" /></h3>
                   <span className="text-xs font-semibold text-[#766E84] tabular-nums">
                     {colTasks.length}
                   </span>
@@ -192,69 +214,52 @@ export default function TasksPage() {
                       {t("No tasks")}
                     </div>
                   ) : (
-                    colTasks.map((task) => {
-                      const badgeText =
-                        col.id === 'Completed'
-                          ? 'Done'
-                          : task.isOverdue
-                          ? 'Overdue'
-                          : task.priority;
+                    colTasks.map((task) => (
+                      <div
+                        key={task.id}
+                        onClick={() => setSelectedId(task.id)}
+                        tabIndex={0}
+                        role="button"
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            setSelectedId(task.id);
+                          }
+                        }}
+                        className="bg-white rounded-2xl border border-[#ECE9F1] p-4 shadow-[0_1px_2px_rgba(25,12,42,0.03)] hover:border-[#D7CEE4] transition-all cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-2.5">
+                          <StatusBadge label={task.priority} />
+                          {task.reminderSentAt && (
+                            <span className="text-[10px] font-semibold text-[#0F6B66]">
+                              {t("Reminded")}
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="text-[13.5px] font-bold text-[#1E1926] leading-snug">
+                          {task.title}
+                        </h4>
+                        <p className="text-xs text-[#766E84] mt-1">{task.clientName}</p>
 
-                      return (
-                        <div
-                          key={task.id}
-                          onClick={() => setSelectedId(task.id)}
-                          tabIndex={0}
-                          role="button"
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              setSelectedId(task.id);
-                            }
-                          }}
-                          className="bg-white rounded-2xl border border-[#ECE9F1] p-4 shadow-[0_1px_2px_rgba(25,12,42,0.03)] hover:border-[#D7CEE4] transition-all cursor-pointer"
-                        >
-                          <div className="flex items-center justify-between gap-2 mb-2.5">
-                            <StatusBadge label={badgeText} />
-                            {task.reminderSentAt && (
-                              <span className="text-[10px] font-semibold text-[#0F6B66]">
-                                {t("Reminded")}
-                              </span>
-                            )}
-                          </div>
-                          <h4 className="text-[13.5px] font-bold text-[#1E1926] leading-snug">
-                            {task.title}
-                          </h4>
-                          <p className="text-xs text-[#766E84] mt-1">{task.clientName}</p>
-
-                          <div className="mt-4 pt-2.5 border-t border-[#F5F3F8] flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <AvatarMonogram
-                                initials={task.assigneeInitials}
-                                bg="bg-[#F3ECF8]"
-                                text="text-[#4F2170]"
-                                size="sm"
-                              />
-                              <span className="text-xs text-[#5A5268] truncate">
-                                {task.assignee}
-                              </span>
-                            </div>
-                            <span
-                              className={`text-xs font-medium whitespace-nowrap ${
-                                task.isOverdue && col.id !== 'Completed'
-                                  ? 'text-[#A42843] font-semibold'
-                                  : 'text-[#766E84]'
-                              }`}
-                            >
-                              {formatDate(task.dueFullDate, false, task.dueDate)}
+                        <div className="mt-4 pt-2.5 border-t border-[#F5F3F8] flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <AvatarMonogram
+                              initials={task.assigneeInitials}
+                              bg="bg-[#F3ECF8]"
+                              text="text-[#4F2170]"
+                              size="sm"
+                            />
+                            <span className="text-xs text-[#5A5268] truncate">
+                              {task.assignee}
                             </span>
                           </div>
+                          <TaskDeadline task={task} compact className="items-end text-right" />
                         </div>
-                      );
-                    })
+                      </div>
+                    ))
                   )}
                 </div>
-              </div>
+              </section>
             );
           })}
         </div>
@@ -269,6 +274,7 @@ export default function TasksPage() {
                   <th className="py-3.5 px-4">{t("Client")}</th>
                   <th className="py-3.5 px-4">{t("Assigned Employee")}</th>
                   <th className="py-3.5 px-4">{t("Deadline")}</th>
+                  <th className="py-3.5 px-4">{t("Priority")}</th>
                   <th className="py-3.5 px-4">{t("Status")}</th>
                   <th className="py-3.5 px-6 text-right">{t("Actions")}</th>
                 </tr>
@@ -294,9 +300,13 @@ export default function TasksPage() {
                         <span className="text-xs text-[#3E374B]">{task.assignee}</span>
                       </div>
                     </td>
-                    <td className="py-3.5 px-4 text-xs text-[#5A5268]">{formatDate(task.dueFullDate)}</td>
+                    <td className="py-3.5 px-4"><TaskDeadline task={task} /></td>
+                    <td className="py-3.5 px-4"><StatusBadge label={task.priority} /></td>
                     <td className="py-3.5 px-4">
-                      <StatusBadge label={task.isOverdue ? 'Overdue' : task.status} />
+                      <StatusBadge label={task.status} actionLabel={task.title} onClick={(event) => {
+                        event.stopPropagation();
+                        setSelectedId(task.id);
+                      }} />
                     </td>
                     <td
                       className="py-3.5 px-6 text-right"
@@ -338,11 +348,11 @@ export default function TasksPage() {
               </div>
               <div>
                 <p className="text-[#766E84]">{t("Deadline")}</p>
-                <p className="font-semibold text-[#1E1926] mt-0.5">{formatDate(selectedTask.dueFullDate)}</p>
+                <TaskDeadline task={selectedTask} className="mt-0.5" />
               </div>
               <div>
                 <p className="text-[#766E84]">{t("Priority")}</p>
-                <p className="font-semibold text-[#1E1926] mt-0.5">{selectedTask.priority}</p>
+                <StatusBadge label={selectedTask.priority} className="mt-0.5" />
               </div>
               <div>
                 <p className="text-[#766E84]">{t("Reminder Status")}</p>
@@ -363,19 +373,13 @@ export default function TasksPage() {
               <p className="text-xs font-semibold text-[#1E1926] mb-2">{t("Update Task Status")}</p>
               <div className="flex flex-wrap gap-2">
                 {COLUMNS.map((col) => (
-                  <button
+                  <StatusChoice
                     key={col.id}
-                    type="button"
-                    disabled={saving || selectedTask.status === col.id}
+                    label={col.label}
+                    selected={selectedTask.status === col.id}
+                    disabled={saving}
                     onClick={() => updateTask(selectedTask.id, { status: col.id })}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
-                      selectedTask.status === col.id
-                        ? 'bg-[#401457] text-white border-[#401457]'
-                        : 'bg-white text-[#2D2638] border-[#E5E1ED] hover:bg-[#F8F7FA]'
-                    }`}
-                  >
-                    {t(col.label)}
-                  </button>
+                  />
                 ))}
               </div>
             </div>

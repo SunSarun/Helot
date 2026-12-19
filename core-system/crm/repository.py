@@ -6,12 +6,14 @@ import base64
 import binascii
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import time
 from contextlib import nullcontext
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from io import BytesIO
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 from typing import Any, Mapping
@@ -430,6 +432,110 @@ def _record_activity(
     )
 
 
+SERVICE_CYCLES = {
+    "One-time": "One-time",
+    "Recurring": "Recurring • Monthly",
+    "Annual": "Annual filing",
+    "Ongoing": "Ongoing engagement",
+    "As required": "As required",
+}
+
+
+def list_services(connection=None) -> list[dict[str, Any]]:
+    built_in = {service["id"]: service for service in SERVICE_CATALOG}
+    with (nullcontext(connection) if connection is not None else get_connection()) as conn:
+        catalog = dict(built_in)
+        for row in conn.execute("SELECT * FROM service_types ORDER BY lower(name), id"):
+            original = built_in.get(row["id"], {})
+            same_name = original.get("name") == row["name"]
+            same_cycle = original.get("cycle") == row["cycle"]
+            catalog[row["id"]] = {
+                **original,
+                "id": row["id"],
+                "name": row["name"],
+                "shortName": original["shortName"] if same_name else row["name"],
+                "code": original["code"] if same_name else _initials(row["name"]),
+                "cycle": row["cycle"],
+                "frequencyLabel": original["frequencyLabel"] if same_cycle else SERVICE_CYCLES[row["cycle"]],
+                "category": original.get("category", ""),
+                "badgeBg": original.get("badgeBg", "bg-[#F3ECF8]"),
+                "badgeText": original.get("badgeText", "text-[#4F2170]"),
+                "defaultFee": row["default_fee_cents"] / 100,
+                "requiredDocs": json.loads(row["required_docs"]),
+            }
+    return list(catalog.values())
+
+
+def _service_fee(service: dict[str, Any]) -> str:
+    return f"${service['defaultFee']:.2f}".removesuffix(".00")
+
+
+def _service_type_fields(payload: dict[str, Any]) -> tuple[str, str, int, list[str]]:
+    name = payload.get("name", "")
+    cycle = payload.get("cycle")
+    documents = payload.get("requiredDocs", [])
+    fee = str(payload.get("defaultFee", "0")).strip() or "0"
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 120 or any(ord(char) < 32 for char in name):
+        raise ValueError("Enter a service name of up to 120 characters.")
+    name = " ".join(name.split())
+    if not isinstance(cycle, str) or cycle not in SERVICE_CYCLES:
+        raise ValueError("Choose a valid service cycle.")
+    if not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,2})?", fee):
+        raise ValueError("Enter a default fee from 0 to 999,999.99 USD.")
+    if not isinstance(documents, list) or len(documents) > 20 or any(
+        not isinstance(doc, str) or not 1 <= len(doc.strip()) <= 120 or any(ord(char) < 32 for char in doc)
+        for doc in documents
+    ):
+        raise ValueError("Use up to 20 document names of up to 120 characters each.")
+    documents = [doc.strip() for doc in documents]
+    if len({doc.casefold() for doc in documents}) != len(documents):
+        raise ValueError("List each required document once.")
+    return name, cycle, int(Decimal(fee) * 100), documents
+
+
+def _snapshot_service_checklist(conn, service, engagement_id=None):
+    field, value = ("id", engagement_id) if engagement_id else ("service_id", service["id"])
+    conn.execute(f"""
+        INSERT INTO engagement_service_checklists (engagement_id, required_docs)
+        SELECT id, ? FROM engagements WHERE {field} = ?
+        ON CONFLICT (engagement_id) DO NOTHING
+    """, (json.dumps(service["requiredDocs"], ensure_ascii=False), value))
+
+
+def save_service_type(payload: dict[str, Any], service_id: str | None = None) -> bool:
+    with get_connection() as conn:
+        lock_writes(conn, "service_types")
+        catalog = list_services(conn)
+        existing = next((service for service in catalog if service["id"] == service_id), None)
+        if service_id is not None and existing is None:
+            return False
+        name, cycle, fee_cents, documents = _service_type_fields({**(existing or {}), **payload})
+        normalized = name.casefold()
+        if any(
+            normalized == " ".join(service[key].split()).casefold()
+            for service in [*catalog, *SERVICE_CATALOG] if service["id"] != service_id
+            for key in ("name", "shortName")
+        ):
+            raise ValueError("A service type with this name already exists.")
+        if existing:
+            if (name, cycle, fee_cents, documents) == (
+                existing["name"], existing["cycle"], round(existing["defaultFee"] * 100), existing["requiredDocs"],
+            ):
+                return True
+            _snapshot_service_checklist(conn, existing)
+        conn.execute(
+            """
+            INSERT INTO service_types (id, name, cycle, default_fee_cents, required_docs) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET name = excluded.name, cycle = excluded.cycle,
+                default_fee_cents = excluded.default_fee_cents, required_docs = excluded.required_docs
+            """,
+            (service_id or f"srv-{uuid4().hex}", name, cycle, fee_cents, json.dumps(documents, ensure_ascii=False)),
+        )
+        action = "updated a service type" if existing else "added a service type"
+        _record_activity(conn, payload["actor"], action, name)
+        return True
+
+
 def get_bootstrap() -> dict[str, Any]:
     day = today()
     with get_connection(snapshot=True) as conn:
@@ -495,7 +601,7 @@ def get_bootstrap() -> dict[str, Any]:
 
         workspace = {
             "clients": clients,
-            "services": SERVICE_CATALOG,
+            "services": list_services(conn),
             "engagements": engagements,
             "documents": documents,
             "tasks": tasks,
@@ -561,9 +667,11 @@ def create_client(payload: dict[str, Any], connection=None) -> dict[str, Any]:
             raise ValueError("companyName is required")
 
         primary_srv_input = payload.get("primaryService") or "Monthly Tax Compliance"
+        original = next((s for s in SERVICE_CATALOG if primary_srv_input in (s["name"], s["shortName"])), None)
+        catalog = list_services(conn)
         srv = next(
-            (s for s in SERVICE_CATALOG if s["name"] == primary_srv_input or s["shortName"] == primary_srv_input),
-            SERVICE_CATALOG[0],
+            (s for s in catalog if primary_srv_input in (s["name"], s["shortName"]) or (original and s["id"] == original["id"])),
+            catalog[0],
         )
         initials = _initials(company_name)
         avatar_bg = "bg-[#E6F4F2]" if count % 2 == 0 else "bg-[#F3ECF8]"
@@ -621,10 +729,11 @@ def create_client(payload: dict[str, Any], connection=None) -> dict[str, Any]:
                 payload.get("contractEnd") or full_date(today() + timedelta(days=365)),
                 0,
                 "Pending" if status == "Pending" else "Active",
-                f"${srv['defaultFee']}",
+                _service_fee(srv),
             ),
         )
 
+        _snapshot_service_checklist(conn, srv, eng_id)
         for idx, doc_title in enumerate(srv["requiredDocs"]):
             conn.execute(
                 "INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -708,7 +817,10 @@ def create_engagement(payload: dict[str, Any]) -> dict[str, Any]:
         client = conn.execute("SELECT * FROM clients WHERE id = ?", (payload.get("clientId"),)).fetchone()
         if not client:
             raise ValueError("Client not found")
-        srv = next((s for s in SERVICE_CATALOG if s["id"] == payload.get("serviceId")), SERVICE_CATALOG[0])
+        service_id = payload.get("serviceId", SERVICE_CATALOG[0]["id"])
+        srv = next((s for s in list_services(conn) if s["id"] == service_id), None)
+        if srv is None:
+            raise ValueError("Choose a valid service type.")
         ts = uuid4().hex
         eng_id = f"ENG-{ts}"
         owner = payload.get("owner") or client["assigned_manager"] or payload["actor"]
@@ -732,10 +844,11 @@ def create_engagement(payload: dict[str, Any]) -> dict[str, Any]:
                 full_date(end),
                 1 if payload.get("expiringSoon") else 0,
                 payload.get("status") or "Active",
-                payload.get("fee") or f"${srv['defaultFee']}",
+                payload.get("fee") or _service_fee(srv),
             ),
         )
 
+        _snapshot_service_checklist(conn, srv, eng_id)
         if payload.get("generateChecklist", True):
             for idx, doc_title in enumerate(srv["requiredDocs"]):
                 conn.execute(
@@ -1414,6 +1527,38 @@ PROFILE_FIELDS = {
     "postalCode": ("postal_code", 24),
     "country": ("country", 100),
 }
+MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024
+
+
+def _profile_photo(data: str) -> str:
+    try:
+        from PIL import Image, ImageOps
+    except ModuleNotFoundError as exc:
+        raise ValueError("Profile picture uploads are unavailable.") from exc
+
+    size_error = "Choose a profile picture up to 5 MB."
+    image_error = "Choose a valid JPG, PNG, or WebP image."
+    if len(data) > 4 * ((MAX_PROFILE_PHOTO_BYTES + 2) // 3):
+        raise ValueError(size_error)
+    try:
+        original = base64.b64decode(data, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ValueError(image_error) from exc
+    if len(original) > MAX_PROFILE_PHOTO_BYTES:
+        raise ValueError(size_error)
+    try:
+        with Image.open(BytesIO(original), formats=("JPEG", "PNG", "WEBP")) as source:
+            if source.width * source.height > 20_000_000:
+                raise ValueError("Choose a picture with up to 20 megapixels.")
+            ImageOps.exif_transpose(source, in_place=True)
+            portrait = ImageOps.fit(source.convert("RGBA"), (256, 256), Image.Resampling.LANCZOS)
+            output = BytesIO()
+            portrait.save(output, format="WEBP", quality=84)
+    except Image.DecompressionBombError as exc:
+        raise ValueError("Choose a picture with up to 20 megapixels.") from exc
+    except (OSError, SyntaxError) as exc:
+        raise ValueError(image_error) from exc
+    return base64.b64encode(output.getvalue()).decode("ascii")
 
 
 def _settings(conn, user_id, name):
@@ -1433,11 +1578,13 @@ def _settings(conn, user_id, name):
 def user_with_settings(user):
     with get_connection() as conn:
         settings = _settings(conn, user["id"], user["name"])
+        photo = conn.execute("SELECT image_data FROM user_profile_photos WHERE user_id = ?", (user["id"],)).fetchone()
+    settings["profilePhoto"] = f"data:image/webp;base64,{photo['image_data']}" if photo else ""
     return {**user, "settings": settings, "initials": _initials(settings["displayName"])}
 
 
 def update_own_settings(token: str, changes: dict) -> dict | None:
-    fields = {"displayName", "phone", "language", "theme", "email", "currentPassword", "newPassword"} | PROFILE_FIELDS.keys()
+    fields = {"displayName", "phone", "language", "theme", "email", "currentPassword", "newPassword", "profilePhoto"} | PROFILE_FIELDS.keys()
     with get_connection() as conn:
         lock_writes(conn, "users")
         session = _token_hash(token)
@@ -1449,6 +1596,17 @@ def update_own_settings(token: str, changes: dict) -> dict | None:
             return None
         if not changes or changes.keys() - fields or not all(isinstance(value, str) for value in changes.values()):
             raise ValueError("Invalid account settings.")
+        if "profilePhoto" in changes:
+            if changes["profilePhoto"]:
+                photo_data = _profile_photo(changes["profilePhoto"])
+                conn.execute("""
+                    INSERT INTO user_profile_photos (user_id, image_data) VALUES (?, ?)
+                    ON CONFLICT (user_id) DO UPDATE SET image_data = excluded.image_data
+                """, (user["id"], photo_data))
+            else:
+                conn.execute("DELETE FROM user_profile_photos WHERE user_id = ?", (user["id"],))
+            if len(changes) == 1:
+                return _row_to_user(user)
         settings = _settings(conn, user["id"], user["name"])
         settings.update({key: changes[key].strip() for key in settings if key in changes})
         for key in changes.keys() & PROFILE_FIELDS.keys():
@@ -1644,13 +1802,21 @@ def get_customer_workspace(user: dict[str, Any]) -> dict[str, Any]:
         result["engagements"] = [{key: record[key] for key in engagement_fields} for record in engagements]
         requirements = {}
         generated = {}
+        catalog = {service["id"]: service for service in list_services(conn)}
+        saved_checklists = {
+            row["engagement_id"]: json.loads(row["required_docs"])
+            for row in conn.execute("""
+                SELECT c.engagement_id, c.required_docs FROM engagement_service_checklists c
+                JOIN engagements e ON e.id = c.engagement_id WHERE e.client_id = ?
+            """, (client_id,))
+        }
         for engagement in engagements:
-            service = next((item for item in SERVICE_CATALOG if item["id"] == engagement["serviceId"]), None)
-            if service:
-                for index, label in enumerate(service["requiredDocs"]):
-                    for service_name in {engagement["serviceName"], engagement["serviceShort"]}:
-                        requirements[(service_name, label)] = engagement["serviceName"]
-                    generated[f"DOC-{engagement['id'].removeprefix('ENG-')}-{index}"] = engagement["id"]
+            service = catalog.get(engagement["serviceId"], {})
+            checklist = saved_checklists.get(engagement["id"], service.get("requiredDocs", []))
+            for index, label in enumerate(checklist):
+                for service_name in {engagement["serviceName"], engagement["serviceShort"]}:
+                    requirements[(service_name, label)] = engagement["serviceName"]
+                generated[f"DOC-{engagement['id'].removeprefix('ENG-')}-{index}"] = engagement["id"]
         rows = conn.execute("""
             SELECT id, service_name, document_name, due_date, received_date, status
             FROM documents WHERE client_id = ?

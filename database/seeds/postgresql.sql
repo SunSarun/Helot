@@ -4,9 +4,13 @@ BEGIN;
 
 CREATE TEMP TABLE seed_context ON COMMIT DROP AS
 SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Phnom_Penh')::date AS day,
-       COALESCE((SELECT name FROM users WHERE role = 'Administrator' AND status = 'Active'
+       COALESCE((SELECT name FROM users WHERE id = 'PREVIEW-AGENT' AND status = 'Active'
+                 ORDER BY created_seq LIMIT 1),
+                (SELECT name FROM users WHERE role = 'Administrator' AND status = 'Active'
                  ORDER BY created_seq LIMIT 1), 'Sample team') AS owner,
-       COALESCE((SELECT initials FROM users WHERE role = 'Administrator' AND status = 'Active'
+       COALESCE((SELECT initials FROM users WHERE id = 'PREVIEW-ADMIN' AND status = 'Active'
+                 ORDER BY created_seq LIMIT 1),
+                (SELECT initials FROM users WHERE role = 'Administrator' AND status = 'Active'
                  ORDER BY created_seq LIMIT 1), 'ST') AS owner_initials;
 
 CREATE TEMP TABLE seed_companies ON COMMIT DROP AS

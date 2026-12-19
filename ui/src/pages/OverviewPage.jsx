@@ -1,10 +1,11 @@
 import { useLanguage } from '../locales/language';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ArrowRight, ClipboardList, Inbox, ListChecks } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { activitySeries, dateKey, todayKey } from '../lib/dates';
 import { useWorkspaceData } from '../lib/useWorkspaceData';
+import { CountRows, TimeCountChart } from '../components/ui/DataCharts';
 import {
   KpiCard,
   PageHeader,
@@ -88,6 +89,7 @@ function ManagementOverview() {
     activeRole,
     clients,
     engagements,
+    services,
     documents,
     tasks,
     invoices,
@@ -95,7 +97,6 @@ function ManagementOverview() {
     openModal,
   } = useCrm();
 
-  const [hoveredMonth, setHoveredMonth] = useState(null);
   const { data: reservationData } = useWorkspaceData(activeRole.permissions.reservationsManage ? '/reservations' : null);
 
   const metrics = useMemo(() => {
@@ -110,14 +111,6 @@ function ManagementOverview() {
     const openInvoices = invoices.filter((i) => i.balance > 0);
     const outstandingTotal = openInvoices.reduce((sum, i) => sum + i.balance, 0);
 
-    const completedTasks = tasks.filter((t) => t.status === 'Completed').length;
-    const inProgressTasks = tasks.filter(
-      (t) => (t.status === 'In Progress' || t.status === 'Review') && !t.isOverdue
-    ).length;
-    const notStartedTasks = tasks.filter((t) => t.status === 'Not Started' && !t.isOverdue).length;
-    const overdueTasks = tasks.filter((t) => t.isOverdue || t.status === 'Overdue').length;
-    const totalTasks = Math.max(1, tasks.length);
-
     return {
       activeClients,
       newClients,
@@ -127,14 +120,8 @@ function ManagementOverview() {
       missingDocs,
       outstandingTotal,
       openInvoicesCount: openInvoices.length,
-      taskCounts: [
-        { label: 'Completed', count: completedTasks, color: '#1E6F43', pct: (completedTasks / totalTasks) * 100 },
-        { label: 'In progress', count: inProgressTasks, color: '#0F6B66', pct: (inProgressTasks / totalTasks) * 100 },
-        { label: 'Not started', count: notStartedTasks, color: '#9A6314', pct: (notStartedTasks / totalTasks) * 100 },
-        { label: 'Overdue', count: overdueTasks, color: '#A42843', pct: (overdueTasks / totalTasks) * 100 },
-      ],
     };
-  }, [clients, engagements, documents, tasks, invoices]);
+  }, [clients, engagements, documents, invoices]);
 
   const upcomingDeadlines = useMemo(() => {
     return tasks
@@ -143,8 +130,24 @@ function ManagementOverview() {
       .slice(0, 4);
   }, [tasks]);
 
-  const series = activitySeries(clients, engagements);
-  const maxChartVal = Math.max(1, ...series.flatMap((item) => [item.clients, item.services]));
+  const today = todayKey();
+  const [year, month] = today.split('-').map(Number);
+  const start = new Date(Date.UTC(year, month - 8, 1)).toISOString().slice(0, 10);
+  const series = activitySeries(clients, engagements, { start, end: today });
+  const taskCounts = [
+    ['Not Started', 'gray'],
+    ['In Progress', 'teal'],
+    ['Review', 'amber'],
+    ['Completed', 'green'],
+  ].map(([status, tone]) => {
+    const total = tasks.filter((task) => task.status === status).length;
+    return { id: status, label: t(status), total, segments: [{ tone, value: total }] };
+  });
+  const otherTasks = tasks.length - taskCounts.reduce((sum, item) => sum + item.total, 0);
+  if (otherTasks) taskCounts.push({
+    id: 'other', label: t('Other statuses'), total: otherTasks, segments: [{ tone: 'gray', value: otherTasks }],
+  });
+  const overdue = tasks.filter((task) => task.isOverdue || task.status === 'Overdue').length;
   const reservationsToReview = reservationData?.reservations.filter(({ status }) => !status || status === 'New').length;
   const remainingServices = engagements.filter((item) => item.status !== 'Completed' && item.progress?.percent < 100).length;
   const priorities = [
@@ -191,7 +194,7 @@ function ManagementOverview() {
             iconText="text-[#0F6B66]"
             label={t("Active services")}
             value={metrics.activeServices}
-            subtext={t("Across 8 service types")}
+            subtext={t`${services.length} service types configured`}
             subtextColor="text-[#766E84]"
             onClick={() => navigate('/services')}
           />
@@ -237,107 +240,24 @@ function ManagementOverview() {
         </section>
       )}
 
-      {/* Middle Row: Activity Chart & Task Status */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Client & Service Activity Chart */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-          <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
-            <div>
-              <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Client & service activity")}</h2>
-              <p className="text-xs text-[#766E84] mt-0.5">
-                {t("New clients and service starts by month")}
-              </p>
-            </div>
-            <div className="flex items-center gap-5 text-xs font-medium text-[#5A5268]">
-              <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-0.5 bg-[#401457] rounded-full inline-block" />
-                {t("New clients")}
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-0.5 bg-[#0F6B66] rounded-full inline-block" />
-                {t("Services")}
-              </span>
-            </div>
-          </div>
-
-          <div className="relative h-44 flex items-end justify-between gap-2 sm:gap-4 pt-6 border-b border-[#ECE9F1] px-2">
-            {series.map((item) => {
-              const clientHeight = Math.round((item.clients / maxChartVal) * 100);
-              const serviceHeight = Math.round((item.services / maxChartVal) * 100);
-              const isHovered = hoveredMonth === item.month;
-
-              return (
-                <div
-                  key={t(item.month)}
-                  onMouseEnter={() => setHoveredMonth(item.month)}
-                  onMouseLeave={() => setHoveredMonth(null)}
-                  onFocus={() => setHoveredMonth(item.month)}
-                  onBlur={() => setHoveredMonth(null)}
-                  tabIndex={0}
-                  aria-label={t`${t(item.month)}: ${item.clients} clients, ${item.services} services`}
-                  className="relative min-w-0 flex-1 flex flex-col items-center h-full justify-end group"
-                >
-                  {isHovered && (
-                    <div className="absolute -top-2 z-10 bg-[#1E1926] text-white text-[11px] px-2.5 py-1.5 rounded-lg shadow-md whitespace-nowrap pointer-events-none">
-                      {t`${t(item.month)}: ${item.clients} clients, ${item.services} services`}
-                    </div>
-                  )}
-                  <div className="w-full flex items-end justify-center gap-0.5 sm:gap-1.5 h-[84%]">
-                    <div
-                      style={{ height: `${clientHeight}%` }}
-                      className="min-w-0 w-2/5 max-w-4 bg-[#401457] group-hover:bg-[#5B217A] rounded-t-md transition-all duration-200"
-                    />
-                    <div
-                      style={{ height: `${serviceHeight}%` }}
-                      className="min-w-0 w-2/5 max-w-4 bg-[#0F6B66] group-hover:bg-[#14847E] rounded-t-md transition-all duration-200"
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <div className="flex justify-between px-2 pt-2.5">
-            {series.map((item) => (
-              <span key={item.month} title={t(item.month)} className="min-w-0 flex-1 truncate text-center text-[11px] font-medium text-[#766E84]">
-                {t(item.month)}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        {/* Task Status Card */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)] flex flex-col justify-between">
-          <div>
-            <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Task status")}</h2>
-            <p className="text-xs text-[#766E84] mt-0.5">{t("Current workload across the team")}</p>
-          </div>
-
-          <div className="space-y-4 my-3">
-            {metrics.taskCounts.map((row) => (
-              <div key={t(row.label)}>
-                <div className="flex items-center justify-between text-xs font-semibold mb-2">
-                  <span className="flex items-center gap-2 text-[#2D2638]">
-                    <span
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: row.color }}
-                    />
-                    {t(row.label)}
-                  </span>
-                  <span className="text-[#1E1926] tabular-nums">{row.count}</span>
-                </div>
-                <div className="w-full h-2 rounded-full bg-[#F1EFF5] overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${Math.round(row.pct)}%`,
-                      backgroundColor: row.color,
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6 lg:col-span-7">
+          <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Client & service activity")}</h2>
+          <p className="mt-0.5 text-xs text-[#766E84]">{t("New clients and service starts by month")}</p>
+          <TimeCountChart rows={series} series={[
+            { key: 'clients', label: 'New clients', tone: 'plum' },
+            { key: 'services', label: 'Service starts', tone: 'teal' },
+          ]} />
+        </section>
+        <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6 lg:col-span-5">
+          <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Task status")}</h2>
+          <p className="mt-0.5 text-xs text-[#766E84]">{t("Current workload across the team")}</p>
+          <CountRows rows={taskCounts} />
+          <p className="mt-4 flex flex-wrap gap-2 text-xs">
+            <StatusBadge label="Overdue" />
+            <span className="self-center text-[#665D74]">{t`${overdue} of ${tasks.length} tasks`}</span>
+          </p>
+        </section>
       </div>
 
       {/* Bottom Row: Upcoming Deadlines & Recent Activity */}

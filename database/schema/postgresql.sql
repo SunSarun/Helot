@@ -26,6 +26,14 @@ CREATE TABLE IF NOT EXISTS clients (
     created_seq BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE
 );
 
+CREATE TABLE IF NOT EXISTS service_types (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    cycle TEXT NOT NULL,
+    default_fee_cents INTEGER NOT NULL CHECK (default_fee_cents >= 0),
+    required_docs TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS engagements (
     id TEXT PRIMARY KEY,
     client_id TEXT NOT NULL,
@@ -166,6 +174,11 @@ CREATE TABLE IF NOT EXISTS user_profile_details (
     country TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS user_profile_photos (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    image_data TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS reservations (
     id TEXT PRIMARY KEY,
     full_name TEXT NOT NULL,
@@ -200,6 +213,11 @@ CREATE TABLE IF NOT EXISTS document_files (
 CREATE TABLE IF NOT EXISTS portal_memberships (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS engagement_service_checklists (
+    engagement_id TEXT PRIMARY KEY REFERENCES engagements(id) ON DELETE CASCADE,
+    required_docs TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS engagement_stages (
@@ -238,6 +256,29 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     file_content BYTEA
 );
 CREATE INDEX IF NOT EXISTS chat_messages_by_thread ON chat_messages (thread_id, created_seq);
+
+CREATE TABLE IF NOT EXISTS staff_chat_threads (
+    id TEXT PRIMARY KEY,
+    first_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    second_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    CHECK (first_user_id <> second_user_id),
+    UNIQUE (first_user_id, second_user_id)
+);
+CREATE INDEX IF NOT EXISTS staff_chat_threads_by_second_user ON staff_chat_threads (second_user_id);
+
+CREATE TABLE IF NOT EXISTS staff_chat_messages (
+    created_seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    thread_id TEXT NOT NULL REFERENCES staff_chat_threads(id) ON DELETE CASCADE,
+    sender_id TEXT NOT NULL,
+    sender_name TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    file_name TEXT NOT NULL DEFAULT '',
+    file_content BYTEA
+);
+CREATE INDEX IF NOT EXISTS staff_chat_messages_by_thread ON staff_chat_messages (thread_id, created_seq);
 
 CREATE TABLE IF NOT EXISTS activities (
     created_seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

@@ -1,4 +1,4 @@
-"""Client-scoped conversations shared by customer and staff workspaces."""
+"""Client conversations and private conversations between staff accounts."""
 
 import base64
 from datetime import datetime, timezone
@@ -6,7 +6,7 @@ import re
 from uuid import uuid4
 
 from .database import SQLITE, get_connection, lock_writes
-from .access import USER
+from .access import ROLE_PERMISSIONS, USER, allows
 from .repository import _attachment, _record_activity, _token_hash
 
 THREAD_SELECT = """
@@ -17,7 +17,18 @@ THREAD_SELECT = """
         SELECT created_seq FROM chat_messages WHERE thread_id = t.id ORDER BY created_seq DESC LIMIT 1
     )
 """
-MESSAGE_FIELDS = "id, sender_name, sender_type, body, created_at, file_name, created_seq"
+STAFF_THREAD_SELECT = """
+    SELECT t.*, peer.id AS peer_id, peer.name AS peer_name, peer.status AS peer_status,
+           peer.role AS peer_role, m.created_at AS last_message_at,
+           m.body AS last_message, m.file_name AS last_file, m.sender_name
+    FROM staff_chat_threads t
+    JOIN users peer ON peer.id = CASE WHEN t.first_user_id = ? THEN t.second_user_id ELSE t.first_user_id END
+    LEFT JOIN staff_chat_messages m ON m.created_seq = (
+        SELECT created_seq FROM staff_chat_messages WHERE thread_id = t.id ORDER BY created_seq DESC LIMIT 1
+    )
+    WHERE (t.first_user_id = ? OR t.second_user_id = ?)
+"""
+STAFF_ROLES = tuple(role for role in ROLE_PERMISSIONS if allows(role, "internalChat"))
 
 
 def _timestamp():
@@ -36,15 +47,24 @@ def _thread(row):
     }
 
 
-def _message(row):
-    return {
+def _message_columns(internal):
+    sender = "sender_id" if internal else "sender_type"
+    return f"id, sender_name, {sender}, body, created_at, file_name, created_seq"
+
+
+def _message(row, viewer=None):
+    result = {
         "id": row["id"],
         "senderName": row["sender_name"],
-        "senderType": row["sender_type"],
         "body": row["body"],
         "createdAt": row["created_at"],
         "fileName": row["file_name"],
     }
+    if viewer is None:
+        result["senderType"] = row["sender_type"]
+    else:
+        result["own"] = row["sender_id"] == viewer
+    return result
 
 
 def _visible_thread(conn, thread_id, client_ids, *, lock=False):
@@ -91,17 +111,21 @@ def read_thread(thread_id, client_ids, before):
         row = _visible_thread(conn, thread_id, client_ids)
         if row is None:
             return None
-        condition = "AND created_seq < ?" if before is not None else ""
-        params = (thread_id, before) if before is not None else (thread_id,)
-        messages = conn.execute(f"""
-            SELECT {MESSAGE_FIELDS} FROM chat_messages WHERE thread_id = ? {condition}
-            ORDER BY created_seq DESC LIMIT 101
-        """, params).fetchall()
-        return {
-            "thread": _thread(row),
-            "messages": [_message(message) for message in reversed(messages[:100])],
-            "nextBefore": messages[99]["created_seq"] if len(messages) > 100 else None,
-        }
+        return {"thread": _thread(row), **_read_messages(conn, thread_id, before)}
+
+
+def _read_messages(conn, thread_id, before, viewer=None):
+    table = "staff_chat_messages" if viewer is not None else "chat_messages"
+    condition = "AND created_seq < ?" if before is not None else ""
+    params = (thread_id, before) if before is not None else (thread_id,)
+    messages = conn.execute(f"""
+        SELECT {_message_columns(viewer is not None)} FROM {table} WHERE thread_id = ? {condition}
+        ORDER BY created_seq DESC LIMIT 101
+    """, params).fetchall()
+    return {
+        "messages": [_message(message, viewer) for message in reversed(messages[:100])],
+        "nextBefore": messages[99]["created_seq"] if len(messages) > 100 else None,
+    }
 
 
 def update_archive(thread_id, client_ids, archived, user):
@@ -120,6 +144,15 @@ def update_archive(thread_id, client_ids, archived, user):
 
 
 def send_message(thread_id, client_ids, payload, user):
+    with get_connection() as conn:
+        row = _visible_thread(conn, thread_id, client_ids, lock=True)
+        if row is None:
+            return None
+        blocked = "This conversation is archived. An agent can reopen it." if row["archived_at"] else ""
+        return _store_message(conn, thread_id, payload, user, blocked=blocked)
+
+
+def _store_message(conn, thread_id, payload, user, *, internal=False, blocked=""):
     body = payload.get("body", "").strip()
     if len(body) > 5000 or "\x00" in body:
         raise ValueError("Use up to 5,000 characters per message.")
@@ -128,33 +161,118 @@ def send_message(thread_id, client_ids, payload, user):
         raise ValueError("Enter a valid message request ID.")
     message_key = f"{thread_id}:{user['id']}:{request_id}"
     message_id = f"MSG-{_token_hash(message_key)}"
-    with get_connection() as conn:
-        row = _visible_thread(conn, thread_id, client_ids, lock=True)
-        if row is None:
-            return None
-        existing = conn.execute(f"SELECT {MESSAGE_FIELDS} FROM chat_messages WHERE id = ?", (message_id,)).fetchone()
-        if existing:
-            return _message(existing)
-        if row["archived_at"]:
-            raise ValueError("This conversation is archived. An agent can reopen it.")
-        attachment = _attachment(payload)
-        if not body and attachment is None:
-            raise ValueError("Enter a message or choose an attachment.")
-        name, content = attachment if attachment else ("", None)
-        sender_type = "customer" if user["role"] == USER else "staff"
-        conn.execute("""
-            INSERT INTO chat_messages (id, thread_id, sender_name, sender_type, body, created_at, file_name, file_content)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (message_id, thread_id, user["name"], sender_type, body, _timestamp(), name, content))
-        return _message(conn.execute(f"SELECT {MESSAGE_FIELDS} FROM chat_messages WHERE id = ?", (message_id,)).fetchone())
+    table = "staff_chat_messages" if internal else "chat_messages"
+    fields = _message_columns(internal)
+    viewer = user["id"] if internal else None
+    existing = conn.execute(f"SELECT {fields} FROM {table} WHERE id = ?", (message_id,)).fetchone()
+    if existing:
+        return _message(existing, viewer)
+    if blocked:
+        raise ValueError(blocked)
+    attachment = _attachment(payload)
+    if not body and attachment is None:
+        raise ValueError("Enter a message or choose an attachment.")
+    name, content = attachment if attachment else ("", None)
+    sender_field = "sender_id" if internal else "sender_type"
+    sender = user["id"] if internal else ("customer" if user["role"] == USER else "staff")
+    conn.execute(f"""
+        INSERT INTO {table} (id, thread_id, sender_name, {sender_field}, body, created_at, file_name, file_content)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (message_id, thread_id, user["name"], sender, body, _timestamp(), name, content))
+    return _message(conn.execute(f"SELECT {fields} FROM {table} WHERE id = ?", (message_id,)).fetchone(), viewer)
 
 
 def get_attachment(thread_id, message_id, client_ids):
     with get_connection(snapshot=True) as conn:
-        if _visible_thread(conn, thread_id, client_ids) is None:
+        if _visible_thread(conn, thread_id, client_ids) is not None:
+            return _read_attachment(conn, thread_id, message_id)
+
+
+def _read_attachment(conn, thread_id, message_id, *, internal=False):
+    table = "staff_chat_messages" if internal else "chat_messages"
+    row = conn.execute(f"""
+        SELECT file_name, file_content FROM {table} WHERE id = ? AND thread_id = ?
+    """, (message_id, thread_id)).fetchone()
+    if row and row["file_content"] is not None:
+        return {"fileName": row["file_name"], "fileData": base64.b64encode(row["file_content"]).decode("ascii")}
+
+
+def _staff_thread(row):
+    return {
+        "id": row["id"],
+        "recipientName": row["peer_name"],
+        "canSend": row["peer_status"] == "Active" and allows(row["peer_role"], "internalChat"),
+        "lastMessageAt": row["last_message_at"] or row["created_at"],
+        "lastMessage": (row["last_message"] or row["last_file"] or "")[:160],
+    }
+
+
+def staff_inbox(user_id):
+    roles = ", ".join("?" for _ in STAFF_ROLES)
+    with get_connection(snapshot=True) as conn:
+        rows = conn.execute(
+            STAFF_THREAD_SELECT + " ORDER BY COALESCE(m.created_at, t.created_at) DESC, t.id DESC",
+            (user_id, user_id, user_id),
+        )
+        threads = [_staff_thread(row) for row in rows]
+        members = [
+            dict(row)
+            for row in conn.execute(f"""
+                SELECT id, name, department FROM users
+                WHERE id <> ? AND status = 'Active' AND role IN ({roles})
+                ORDER BY lower(name), id
+            """, (user_id, *STAFF_ROLES))
+        ]
+    return {"threads": threads, "members": members}
+
+
+def open_staff_thread(user_id, recipient_id):
+    if not isinstance(recipient_id, str) or not recipient_id or recipient_id == user_id:
+        return None
+    first, second = sorted((user_id, recipient_id))
+    with get_connection() as conn:
+        peer = conn.execute("SELECT status, role FROM users WHERE id = ?", (recipient_id,)).fetchone()
+        if not peer or peer["status"] != "Active" or not allows(peer["role"], "internalChat"):
             return None
-        row = conn.execute("""
-            SELECT file_name, file_content FROM chat_messages WHERE id = ? AND thread_id = ?
-        """, (message_id, thread_id)).fetchone()
-        if row and row["file_content"] is not None:
-            return {"fileName": row["file_name"], "fileData": base64.b64encode(row["file_content"]).decode("ascii")}
+        conn.execute("""
+            INSERT INTO staff_chat_threads (id, first_user_id, second_user_id, created_at)
+            VALUES (?, ?, ?, ?) ON CONFLICT (first_user_id, second_user_id) DO NOTHING
+        """, (f"INT-{uuid4().hex}", first, second, _timestamp()))
+        row = conn.execute(
+            STAFF_THREAD_SELECT + " AND t.first_user_id = ? AND t.second_user_id = ?",
+            (user_id, user_id, user_id, first, second),
+        ).fetchone()
+        return _staff_thread(row)
+
+
+def _staff_thread_row(conn, thread_id, user_id, *, lock=False):
+    suffix = ""
+    if lock:
+        if SQLITE:
+            lock_writes(conn, "staff_chat_threads")
+        else:
+            suffix = " FOR NO KEY UPDATE OF t"
+    return conn.execute(
+        STAFF_THREAD_SELECT + " AND t.id = ?" + suffix, (user_id, user_id, user_id, thread_id),
+    ).fetchone()
+
+
+def read_staff_thread(thread_id, user_id, before):
+    with get_connection(snapshot=True) as conn:
+        row = _staff_thread_row(conn, thread_id, user_id)
+        if row:
+            return {"thread": _staff_thread(row), **_read_messages(conn, thread_id, before, viewer=user_id)}
+
+
+def send_staff_message(thread_id, payload, user):
+    with get_connection() as conn:
+        row = _staff_thread_row(conn, thread_id, user["id"], lock=True)
+        if row:
+            blocked = "" if _staff_thread(row)["canSend"] else "This team member is no longer available."
+            return _store_message(conn, thread_id, payload, user, internal=True, blocked=blocked)
+
+
+def get_staff_attachment(thread_id, message_id, user_id):
+    with get_connection(snapshot=True) as conn:
+        if _staff_thread_row(conn, thread_id, user_id):
+            return _read_attachment(conn, thread_id, message_id, internal=True)

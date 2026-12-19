@@ -1,6 +1,6 @@
 import { useLanguage } from '../locales/language';
 import { useState, useMemo } from 'react';
-import { Pencil, Shield, Check, X } from 'lucide-react';
+import { Pencil, Shield } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { ACCESS_ROLES } from '../data/accessRoles';
 import {
@@ -24,6 +24,7 @@ const PERMISSION_LABELS = [
   { key: 'tasksManage', label: 'View & update tasks' },
   { key: 'tasksAssign', label: 'Assign tasks and set deadlines' },
   { key: 'communicationsManage', label: 'Manage client communications' },
+  { key: 'internalChat', label: 'Message team members' },
   { key: 'contactsManage', label: 'Manage client contacts' },
   { key: 'reservationsManage', label: 'Manage reservations' },
   { key: 'campaignsManage', label: 'Manage campaigns' },
@@ -36,7 +37,7 @@ const PERMISSION_LABELS = [
 
 export default function UsersAccessPage() {
   const { t } = useLanguage();
-  const { users, clients, rolePermissions, openModal } = useCrm();
+  const { activeUser, users, clients, rolePermissions, openModal } = useCrm();
   const clientNames = new Map(clients.map((client) => [client.id, client.companyName]));
 
   const [search, setSearch] = useState('');
@@ -138,42 +139,44 @@ export default function UsersAccessPage() {
           </div>
 
           <div className="divide-y divide-[#F1EFF5]">
-            {filteredUsers.map((user) => (
-              <div
-                key={user.id}
-                className="py-3.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
-              >
-                <div className="flex items-center gap-3 min-w-[200px] flex-1">
-                  <AvatarMonogram
-                    initials={user.initials}
-                    bg="bg-[#F3ECF8]"
-                    text="text-[#4F2170]"
-                    size="circle"
-                  />
-                  <div className="min-w-0">
-                    <p className="text-[13.5px] font-bold text-[#1E1926] truncate">
-                      {user.name}
-                    </p>
-                    <p className="text-xs text-[#8E869C] truncate">{user.email}</p>
+            {filteredUsers.map((user) => {
+              const role = ACCESS_ROLES.find(({ name }) => name === user.role);
+              const ownAccount = user.id === activeUser.id;
+              const editLabel = t`Edit access for ${user.name}`;
+              const editAccess = () => openModal('editMember', user);
+              return (
+                <div key={user.id} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+                  <div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
+                    <AvatarMonogram initials={user.initials} bg={role?.badgeBg} text={role?.badgeText} size="circle" />
+                    <div className="min-w-0">
+                      <p className="truncate text-[13.5px] font-bold text-[#1E1926]">{user.name}</p>
+                      <p className="truncate text-xs text-[#8E869C]">{user.email}</p>
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 basis-32">
+                    <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${role?.badgeBg ?? 'bg-[#F1EFF5]'} ${role?.badgeText ?? 'text-[#625A70]'}`}>
+                      {t(user.role)}
+                    </span>
+                    <p className="mt-0.5 text-[11px] text-[#8E869C]">{clientNames.get(user.customerClientId) || t(user.department)}</p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    {ownAccount ? (
+                      <>
+                        <StatusBadge label={user.status} />
+                        <button type="button" aria-label={editLabel} aria-haspopup="dialog" onClick={editAccess}
+                          className="rounded-lg p-2 text-[#665D74] hover:bg-[#F1EFF5]">
+                          <Pencil size={15} aria-hidden="true" />
+                        </button>
+                      </>
+                    ) : (
+                      <StatusBadge label={user.status} actionLabel={editLabel} onClick={editAccess} />
+                    )}
                   </div>
                 </div>
-
-                <div className="text-xs text-[#4E465C] font-medium min-w-[125px]">
-                  <p>{t(user.role)}</p>
-                  <p className="text-[11px] text-[#8E869C]">{clientNames.get(user.customerClientId) || t(user.department)}</p>
-                </div>
-
-                <div className="shrink-0">
-                  <StatusBadge label={user.status} />
-                </div>
-
-                <button type="button" aria-label={t`Edit access for ${user.name}`}
-                  onClick={() => openModal('editMember', user)}
-                  className="shrink-0 rounded-lg p-2 text-[#665D74] hover:bg-[#F1EFF5]">
-                  <Pencil size={15} />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="pt-4 mt-2 border-t border-[#F1EFF5] text-[11px] text-[#8E869C]">
@@ -196,13 +199,14 @@ export default function UsersAccessPage() {
                 type="button"
                 key={role.id}
                 onClick={() => setSelectedRole(role)}
+                aria-haspopup="dialog"
                 className="block w-full py-4 px-2 text-left hover:bg-[#FAF9FC] rounded-xl cursor-pointer transition-colors"
               >
                 <div className="flex items-start gap-3">
                   <AvatarMonogram
                     initials={role.code}
-                    bg={role.avatarBg}
-                    text={role.avatarText}
+                    bg={role.badgeBg}
+                    text={role.badgeText}
                     size="md"
                   />
                   <div className="min-w-0 flex-1">
@@ -240,17 +244,9 @@ export default function UsersAccessPage() {
               {PERMISSION_LABELS.map((perm) => {
                 const allowed = Boolean(rolePermissions?.[selectedRole.name]?.[perm.key]);
                 return (
-                  <div key={perm.key} className="py-2.5 flex items-center justify-between text-xs">
+                  <div key={perm.key} className="flex items-center justify-between gap-3 py-2.5 text-xs">
                     <span className="font-medium text-[#2D2638]">{t(perm.label)}</span>
-                    {allowed ? (
-                      <span className="inline-flex items-center gap-1 font-semibold text-[#1E6F43]">
-                        <Check className="w-3.5 h-3.5" /> {t("Allowed")}
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 font-semibold text-[#8E869C]">
-                        <X className="w-3.5 h-3.5" /> {t("Restricted")}
-                      </span>
-                    )}
+                    <StatusBadge label={allowed ? 'Allowed' : 'Restricted'} />
                   </div>
                 );
               })}

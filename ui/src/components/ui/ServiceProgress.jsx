@@ -4,7 +4,7 @@ import { CheckCircle2, ChevronDown } from 'lucide-react';
 import { useCrm } from '../../context/CrmContext';
 import { dateKey, dateLabel } from '../../lib/dates';
 import { useLanguage } from '../../locales/language';
-import { Modal, PrimaryButton, SecondaryButton, StatusBadge } from './Primitives';
+import { Modal, PrimaryButton, SecondaryButton, StatusBadge, StatusSelect } from './Primitives';
 
 const statuses = ['Not Started', 'In Progress', 'Completed'];
 
@@ -47,12 +47,11 @@ function StageForm({ stage, engagementId, onClose }) {
   return (
     <form className="space-y-4 border-t border-[#ECE9F1] bg-[#FCFBFD] p-4" onSubmit={submit}>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="auth-field">
-          {t("Status")}
-          <select value={status} onChange={(event) => setStatus(event.target.value)} disabled={saving}>
-            {statuses.map((option) => <option key={option} value={option}>{t(option)}</option>)}
-          </select>
-        </label>
+        <div>
+          <label htmlFor={`stage-status-${stage.id}`} className="mb-1.5 block text-[13px] font-semibold text-[#372A43]">{t("Status")}</label>
+          <StatusSelect id={`stage-status-${stage.id}`} value={status} options={statuses}
+            onChange={(event) => setStatus(event.target.value)} disabled={saving} />
+        </div>
         <label className="auth-field">
           {t("Due date")}
           <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} disabled={saving} />

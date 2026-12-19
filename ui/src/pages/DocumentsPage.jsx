@@ -4,7 +4,6 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { MoreHorizontal, FileText, Upload, Download } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { dueWithin } from '../lib/dates';
-import { SERVICE_CATALOG } from '../data/serviceCatalog';
 import {
   PageHeader,
   PrimaryButton,
@@ -19,7 +18,7 @@ import {
 export default function DocumentsPage() {
   const { t, formatDate } = useLanguage();
   const navigate = useNavigate();
-  const { documents, openModal, updateDocument, downloadDocument, saving } = useCrm();
+  const { documents, services, openModal, updateDocument, downloadDocument, saving } = useCrm();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -29,6 +28,7 @@ export default function DocumentsPage() {
   const [params, setParams] = useSearchParams();
   const [inspectId, setInspectId] = useState(params.get('record'));
   const inspectDoc = documents.find(({ id }) => id === inspectId);
+  const serviceNames = [...new Set([...services.map((service) => service.shortName), ...documents.map((doc) => doc.serviceName)].filter(Boolean))];
   const closeDocument = () => {
     setInspectId(null);
     if (params.has('record')) setParams({}, { replace: true });
@@ -143,7 +143,7 @@ export default function DocumentsPage() {
             onChange={setServiceFilter}
             options={[
               { value: 'ALL', label: 'All services' },
-              ...SERVICE_CATALOG.map((s) => ({ value: s.shortName, label: s.shortName })),
+              ...serviceNames.map((name) => ({ value: name, label: name })),
             ]}
             className="sm:w-44"
           />

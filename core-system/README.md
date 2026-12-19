@@ -16,7 +16,7 @@ cd core-system
 python3 -m api
 ~~~
 
-Use Python 3.11 or newer. The default API address is `127.0.0.1:5000`. The standard-library server runs the SQLite profile without third-party packages. Vite can also start the API for local review.
+Use Python 3.11 or newer. The default API address is `127.0.0.1:5000`. The standard-library server runs the SQLite profile without third-party packages. Install [requirements.txt](requirements.txt) to enable profile picture uploads in a direct run. The Docker API includes image processing support.
 
 | Test email | Password | Access |
 | --- | --- | --- |

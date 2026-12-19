@@ -1,0 +1,132 @@
+.communications-messenger {
+  --chat-surface: #fff;
+  --chat-wash: #fbf6fd;
+  --chat-tint: #f0e0f8;
+  --chat-edge: #dfc6ec;
+  --chat-ink: #572472;
+  --chat-action: #642983;
+  --chat-action-end: #803d9c;
+}
+
+.communications-messenger[data-channel="internal"] {
+  --chat-wash: #effaf7;
+  --chat-tint: #d8f3eb;
+  --chat-edge: #b6e1d5;
+  --chat-ink: #09584d;
+  --chat-action: #096359;
+  --chat-action-end: #087569;
+}
+
+:root[data-theme="dark"] .communications-messenger {
+  --chat-surface: #231f2a;
+  --chat-wash: #2e2238;
+  --chat-tint: #442c53;
+  --chat-edge: #644478;
+  --chat-ink: #e7baf9;
+  --chat-action: #703887;
+  --chat-action-end: #8349a0;
+}
+
+:root[data-theme="dark"] .communications-messenger[data-channel="internal"] {
+  --chat-wash: #1e302e;
+  --chat-tint: #233f3a;
+  --chat-edge: #396357;
+  --chat-ink: #a1e6d6;
+  --chat-action: #126052;
+  --chat-action-end: #1a7163;
+}
+
+:root .communications-messenger[data-channel] .chat-toolbar {
+  border-color: var(--chat-edge);
+  background: linear-gradient(102deg, var(--chat-tint), var(--chat-wash) 53%, var(--chat-surface));
+}
+
+:root .communications-messenger[data-channel] .chat-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 42px;
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.625rem;
+  color: var(--chat-ink);
+  font-size: 0.875rem;
+  font-weight: 650;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+:root .communications-messenger[data-channel] .chat-tab:hover {
+  background-color: var(--chat-tint);
+}
+
+:root .communications-messenger[data-channel] .chat-tab[aria-current="page"],
+:root .communications-messenger[data-channel] .chat-primary {
+  background: linear-gradient(115deg, var(--chat-action), var(--chat-action-end));
+  color: #fff;
+}
+
+:root .communications-messenger[data-channel] .chat-primary:enabled:hover {
+  filter: brightness(1.1);
+}
+
+:root .communications-messenger[data-channel] .chat-secondary {
+  background: var(--chat-wash);
+  border-color: var(--chat-edge);
+  color: var(--chat-ink);
+}
+
+:root .communications-messenger[data-channel] .chat-secondary:enabled:hover {
+  background: var(--chat-tint);
+}
+
+:root .communications-messenger[data-channel] .chat-transcript .auth-link {
+  color: var(--chat-ink);
+}
+
+:root .communications-messenger[data-channel] .chat-tab:focus-visible,
+:root .communications-messenger[data-channel] .chat-recipient input:focus-visible,
+:root .communications-messenger[data-channel] .chat-primary:focus-visible {
+  outline: 2px solid var(--chat-ink);
+  outline-offset: 2px;
+}
+
+:root .communications-messenger[data-channel] .chat-inbox,
+:root .communications-messenger[data-channel] .chat-conversation,
+:root .communications-messenger[data-channel] .chat-empty {
+  border-color: var(--chat-edge);
+}
+
+:root .communications-messenger[data-channel] .chat-header {
+  border-color: var(--chat-edge);
+  background: linear-gradient(100deg, var(--chat-tint), var(--chat-wash));
+}
+
+:root .communications-messenger[data-channel] .chat-transcript,
+:root .communications-messenger[data-channel] .chat-empty {
+  background: linear-gradient(150deg, var(--chat-wash), var(--chat-surface) 72%);
+}
+
+:root .communications-messenger[data-channel] .chat-thread[aria-pressed="true"],
+:root .communications-messenger[data-channel] .chat-filter[aria-pressed="true"],
+:root .communications-messenger[data-channel] .chat-recipient [role="option"][aria-selected="true"],
+:root .communications-messenger[data-channel] .chat-sent {
+  background: var(--chat-tint);
+}
+
+:root .communications-messenger[data-channel] .chat-thread[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--chat-ink);
+}
+
+:root .communications-messenger[data-channel] .chat-filter[aria-pressed="true"] {
+  color: var(--chat-ink);
+}
+
+:root .communications-messenger[data-channel] .chat-thread[aria-pressed="false"]:hover,
+:root .communications-messenger[data-channel] .chat-recipient [role="option"][aria-selected="false"]:hover,
+:root .communications-messenger[data-channel] .chat-received {
+  background: var(--chat-wash);
+}
+
+:root .communications-messenger[data-channel] .chat-sent,
+:root .communications-messenger[data-channel] .chat-received {
+  box-shadow: inset 0 0 0 1px var(--chat-edge);
+}

@@ -2,6 +2,146 @@
 
 Entries are newest first. Earlier work was reconstructed on December 18, 2026 from the conversation and working tree. Exact completion times for those entries were unavailable.
 
+## 2026-12-19 09:49 ICT — Correct the Overview and Reports charts
+
+**Request** Improve how the charts represent the underlying data.
+
+**Changes** Added zero-based scales, exact values, and expandable data tables for time charts. The Overview separates Review from In Progress and shows overdue tasks as a separate count. Reports counts unique clients per service, compares completed and remaining work on a common task-count scale, and shows amounts and proportions for invoices issued in the selected period. Filtering by service uses invoice service names, including historical names for the same service.
+
+**Verification** npm lint and build passed. Date aggregation checks covered year boundaries, leap years, future dates, and longer histories. Chromium checked chart totals, filters, empty states, and mobile sizing with controlled data, and preview screenshots were reviewed.
+
+## 2026-12-19 09:37 ICT — Refresh the Communications colors
+
+**Request** Make the Communications colors more lively.
+
+**Changes** Applied plum accents to Client messages and teal accents to Internal messages. The active tab, toolbar, selected conversation, message bubbles, and actions follow each palette in light and dark mode.
+
+**Verification** npm lint and build passed. Chromium verified both palettes, theme colors, search placement, and mobile sizing using sample conversations.
+
+## 2026-12-19 09:34 ICT — Move recipient search beside the message tabs
+
+**Request** Place the Communications search close to Client messages and Internal messages.
+
+**Changes** Moved the staff recipient search and Start conversation action into the same toolbar as the tabs. The search stacks below the tabs on smaller screens and opens its results below the field.
+
+**Verification** npm lint and build passed. Chromium verified placement, keyboard and touch selection, and client links that preselect the recipient.
+
+## 2026-12-19 09:31 ICT — Remove the staff sidebar footer
+
+**Request** Remove the Shalom Solution and CRM Workspace label at the bottom left.
+
+**Changes** Removed the footer from the shared staff navigation and deleted its unused CSS.
+
+**Verification** npm lint and build passed. Chromium verified the footer was gone from the desktop sidebar and mobile drawer.
+
+## 2026-12-19 09:29 ICT — Edit service types from the catalog
+
+**Request** Add an edit action for service types in the Services tab.
+
+**Changes** Administrators and managers can edit the name, cycle, default fee, and document checklist for a built-in or custom service type. Updates keep the service ID and apply to new assignments. Existing engagements retain their terms and checklist templates, and historical labels remain available in related filters.
+
+**Verification** npm lint and build and all eight API tests passed. Chromium verified editing a built-in type and assigning it with the updated defaults. API coverage verifies permission checks, duplicate names, and preservation of earlier client checklists.
+
+## 2026-12-19 09:19 ICT — Tint the task board columns
+
+**Request** Apply the progress color to the container as well.
+
+**Changes** The Tasks & Deadlines board now tints each column background and border with its status color. Task cards keep their own surface for readability.
+
+**Verification** npm lint and build passed. Chromium confirmed four distinct column colors in light and dark mode and the stacked layout on mobile.
+
+## 2026-12-19 09:16 ICT — Add color indicators to Tasks & Deadlines
+
+**Request** Add color indicators to the Tasks & Deadlines tab.
+
+**Changes** The Board and Team List use the same colors for task status, priority, and deadline urgency. Overdue and upcoming deadline labels appear separately from workflow status. The detail buttons identify the saved status, and the task editor previews status and priority colors.
+
+**Verification** npm lint and build passed. Chromium verified both layouts, deadline labels, saved changes, and dark mode against a temporary SQLite API.
+
+## 2026-12-19 09:11 ICT — Add an internal messenger tab
+
+**Request** Provide separate tabs for client and internal communication.
+
+**Changes** Communications now includes Client messages and Internal messages. Active staff can search for coworkers, exchange messages and files in private conversations, and read message history. Internal chat uses separate SQLite and PostgreSQL tables and participant-scoped API routes. Finance staff can use internal chat through the same workspace navigation. Existing client conversations and the interaction log remain accessible.
+
+**Verification** npm lint and build and all seven API tests passed. Chromium verified the tabs, colleague search, messages, replies, attachment downloads, and Finance access. The rebuilt preview API is healthy. A rolled back PostgreSQL transaction verified the internal chat writes and participant checks.
+
+## 2026-12-19 09:04 ICT — Add color indicators to Users & Access
+
+**Request** Apply color indicators to the Users & Access tab.
+
+**Changes** The member list and role cards use the same five role colors. The account status button opens the access editor, where the status selector previews the chosen color. The role permission dialog shows Allowed and Restricted as labeled badges.
+
+**Verification** npm lint and build passed. Chromium verified the five role colors, saved account changes, permission badges, dark mode, and mobile layout against a temporary SQLite API.
+
+## 2026-12-19 08:56 ICT — Color service status controls
+
+**Request** Make status changes visible through button color.
+
+**Changes** The Services table uses the status palette on the edit button. The engagement and milestone selectors preview the chosen status color, and saved rows continue to show the status label.
+
+**Verification** npm lint and build passed. Chromium verified saved color changes, dark mode, and the Agent's read-only engagement status against a temporary SQLite API.
+
+## 2026-12-19 08:47 ICT — Add custom service types
+
+**Request** Let staff add types from the Services tab.
+
+**Changes** Administrators and managers can save a name, cycle, default USD fee, and optional checklist. The SQLite and PostgreSQL schemas store custom types alongside the built-in catalog returned by the staff API. Staff screens and forms load that catalog. Assignments use the default fee and can generate the checklist, which the client can see in their assigned engagement. Public consultation choices continue to use the built-in list.
+
+**Verification** npm lint and build and all six existing API tests passed. Chromium verified catalog creation, reload, and assignment through a temporary SQLite API. Verified client checklist visibility and role restrictions. The rebuilt preview API is healthy, and a rolled back PostgreSQL transaction verified catalog and assignment writes.
+
+## 2026-12-19 08:40 ICT — Show all events beside the staff calendar
+
+**Request** Put the calendar on the left and list all events on the right.
+
+**Changes** Updated `CalendarPage.jsx` to show a chronological list of dated events beside the monthly grid and below it on narrow screens. The list includes completed events by default. Selecting a day narrows the list, and All dates restores it. Updated the empty state translations and fixed the link from a follow-up to its interaction record in `CommunicationsPage.jsx`.
+
+**Verification** npm lint and build passed. Chromium confirmed the desktop and mobile layouts, chronological sorting, filters, date selection, and follow-up links.
+
+## 2026-12-19 08:32 ICT — Add account profile pictures
+
+**Request** Add profile pictures for signed-in users.
+
+**Changes** Added upload, replacement, and removal to Personal profile in both workspaces. The account header uses the image when one is saved and initials otherwise. The settings API validates JPG, PNG, and WebP files up to 5 MB and stores a square WebP without the source metadata in `user_profile_photos`. Both database profiles create the table at startup. Updated the Khmer and Simplified Chinese strings and documented the optional Pillow dependency for direct runs.
+
+**Verification** Rebuilt the preview API. Chromium verified upload, replacement, removal, persistence after reload, and account isolation against PostgreSQL. SQLite checks covered dimensions, metadata, upload size, rollback, and removal. The six existing API tests, npm lint, and npm build passed. The standard-library server also started without Pillow.
+
+## 2026-12-19 08:26 ICT — Add client search to the messenger
+
+**Status** Completed in the npm preview UI.
+
+**Request** Make the messenger’s Client field searchable.
+
+**Changes** Replaced the staff dropdown in `ui/src/pages/portal/PortalMessagesPage.jsx` with a searchable picker that matches client names, codes, and IDs from the signed-in workspace. Added keyboard and touch selection, retained client links that preselect a company, and translated the search and empty state in Khmer and Simplified Chinese.
+
+**Verification** npm lint and build passed. Chromium verified name and code filtering, empty results, selection by keyboard, mouse, and touch, the client portal view, and preselection. The start action sent the selected client ID and opened the resulting thread with simulated chat responses.
+
+## 2026-12-19 — Make the Communications workspace a client messenger
+
+**Status** Completed in the running npm preview UI on port 8081.
+
+**Request** Redesign Communications as an internal client messenger with file uploads.
+
+**Files** Updated `ui/src/pages/CommunicationsPage.jsx` and Khmer and Chinese translations. The existing shared messenger component and chat API already supported file attachments, polling, message history, and client-scoped access.
+
+**Changes** Made the messenger the default Communications view, labeled it Client messenger, and kept interaction tracking available as a secondary tab. The messenger includes a client conversation list, create conversation action, attachment picker, file download, and chat history.
+
+**Verification** npm lint and production build passed. Chromium signed in as the preview Administrator and confirmed the messenger and new conversation action render at `/communications`.
+
+## 2026-12-19 — Clear and reseed the preview database
+
+**Status** Completed against the local preview PostgreSQL database `shalom_crm`.
+
+**Request** Clear the database and install the new sample seed after confirming the system is a preview build.
+
+**Files** Updated `database/seeds/postgresql.sql`, `database/seeds/postgresql-test-accounts.sql`, and the database guide. The portal navigation was narrowed to services, messages, and settings in `ui/src/components/layout/PortalLayout.jsx` and `ui/src/App.jsx`.
+
+**Changes** Truncated all application tables and restarted PostgreSQL identities. Applied the test role accounts, sample CRM data, and role accounts again to create the company membership. The account seed is repeatable and the sample seed assigns tasks to Preview Agent.
+
+**Verification** Confirmed five active accounts across Administrator, Manager, Agent, Finance Employee, and User; six sample clients and services; eight tasks assigned to Preview Agent; and the client portal link to Lotus Trade (Sample). Authenticated successfully with all five preview credentials. API health reports production database mode with cache ready, and the npm UI returns HTTP 200.
+
+**Preview credentials** `admin.preview@shalom.example` / `admin-preview`; `manager.preview@shalom.example` / `manager-preview`; `agent.preview@shalom.example` / `agent-preview`; `finance.preview@shalom.example` / `finance-preview`; `client.preview@shalom.example` / `client-preview`.
+
 ## 2026-12-18 21:34 ICT — Redesign sign-in
 
 **Status** Completed in the running npm UI on port 8081.

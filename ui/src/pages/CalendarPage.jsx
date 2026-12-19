@@ -29,10 +29,11 @@ export default function CalendarPage() {
   const { activeRole, engagements, documents, tasks, communications, invoices } = useCrm();
   const { data, error, reload } = useWorkspaceData(activeRole.permissions.reservationsManage ? '/reservations' : null);
   const today = todayKey();
-  const [selected, setSelected] = useState(today);
+  const [visibleMonth, setVisibleMonth] = useState(() => today.slice(0, 7));
+  const [selected, setSelected] = useState('');
   const [kind, setKind] = useState('');
-  const [showCompleted, setShowCompleted] = useState(false);
-  const [year, month] = selected.split('-').map(Number);
+  const [showCompleted, setShowCompleted] = useState(true);
+  const [year, month] = visibleMonth.split('-').map(Number);
   const first = calendarDate(year, month - 1);
   const firstDay = first.getUTCDay();
   const daysInMonth = calendarDate(year, month, 0).getUTCDate();
@@ -85,11 +86,18 @@ export default function CalendarPage() {
     if (!byDate.has(day)) byDate.set(day, []);
     byDate.get(day).push(event);
   }
-  const selectedEvents = byDate.get(selected) ?? [];
+  const groups = selected
+    ? (byDate.has(selected) ? [[selected, byDate.get(selected)]] : [])
+    : [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b));
+
+  function selectDay(date) {
+    setVisibleMonth(date.slice(0, 7));
+    setSelected(date);
+  }
 
   function moveMonth(offset) {
-    const target = calendarDate(year, month - 1 + offset).toISOString().slice(0, 10);
-    setSelected(target.startsWith(today.slice(0, 7)) ? today : target);
+    setVisibleMonth(calendarDate(year, month - 1 + offset).toISOString().slice(0, 7));
+    setSelected('');
     reload();
   }
 
@@ -104,7 +112,7 @@ export default function CalendarPage() {
             {t("Show completed")}
           </label>
         </div>
-        <SecondaryButton onClick={() => { setSelected(today); reload(); }}>{t("Today")}</SecondaryButton>
+        <SecondaryButton onClick={() => { selectDay(today); reload(); }}>{t("Today")}</SecondaryButton>
       </div>
       {error && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[#FDF4E3] px-4 py-3 text-sm text-[#76480D]" role="status">
@@ -112,7 +120,7 @@ export default function CalendarPage() {
           <button type="button" onClick={reload} className="font-semibold underline">{t("Retry")}</button>
         </div>
       )}
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(16rem,1fr)]">
         <section aria-label={t("Monthly calendar")} className="min-w-0 overflow-hidden rounded-2xl border border-[#ECE9F1] bg-white">
           <div className="flex items-center justify-between border-b border-[#ECE9F1] px-3 py-3 sm:px-5">
             <button type="button" onClick={() => moveMonth(-1)} aria-label={t("Previous month")} className="toolbar-button"><ChevronLeft size={20} /></button>
@@ -136,7 +144,7 @@ export default function CalendarPage() {
                   aria-label={t`${formatDate(date, true, dateLabel(date))} · ${entries.length} events`}
                   aria-pressed={isSelected}
                   aria-current={date === today ? 'date' : undefined}
-                  onClick={() => setSelected(date)}
+                  onClick={() => selectDay(date)}
                   className={`min-w-0 min-h-14 p-1 text-left hover:bg-[#F8F5FB] focus-visible:z-10 sm:min-h-20 sm:p-2 ${isSelected ? 'bg-[#F3ECF8] ring-1 ring-inset ring-[#AB8CBC]' : inMonth ? 'bg-white' : 'bg-[#FAF9FC]'}`}
                 >
                   <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold ${date === today ? 'bg-[#401457] text-white' : inMonth ? 'text-[#2D2638]' : 'text-[#766E84]'}`}>{day}</span>
@@ -149,26 +157,46 @@ export default function CalendarPage() {
             })}
           </div>
         </section>
-        <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5">
-          <h2 className="text-base font-bold text-[#1E1926]" aria-live="polite">{formatDate(selected, true, dateLabel(selected))}</h2>
-          {selectedEvents.length ? (
-            <ul className="mt-3 divide-y divide-[#F1EFF5]">
-              {selectedEvents.map((event) => (
-                <li key={event.id}>
-                  <Link className="flex items-center justify-between gap-2 rounded-lg py-3 hover:bg-[#FAF9FC]" to={event.to}>
-                    <span className="min-w-0">
-                      <span className="flex items-center gap-2 text-xs text-[#665D74]">
-                        <span className={`h-2 w-2 rounded-full ${types.get(event.type)}`} aria-hidden="true" />{t(event.type)}
-                      </span>
-                      <span className="mt-0.5 block break-words text-sm font-semibold text-[#1E1926]">{event.title}</span>
-                      {event.detail && <span className="block break-words text-xs text-[#766E84]">{event.detail}</span>}
-                    </span>
-                    {event.status && <StatusBadge label={event.status} />}
-                  </Link>
-                </li>
+        <section aria-labelledby="calendar-events" className="min-w-0 overflow-hidden rounded-2xl border border-[#ECE9F1] bg-white">
+          <div className="flex min-h-15 flex-wrap items-center justify-between gap-2 border-b border-[#ECE9F1] px-4 py-3 sm:px-5">
+            <h2 id="calendar-events" className="text-base font-bold text-[#1E1926]" aria-live="polite">
+              {selected ? formatDate(selected, true, dateLabel(selected)) : t("All events")}
+            </h2>
+            {selected && (
+              <button type="button" className="auth-link text-sm" onClick={() => setSelected('')}>{t("All dates")}</button>
+            )}
+          </div>
+          {groups.length ? (
+            <div className="lg:max-h-[30rem] lg:overflow-y-auto">
+              {groups.map(([date, entries]) => (
+                <div key={date}>
+                  {!selected && (
+                    <h3 className="bg-[#FAF9FC] px-4 py-2 text-xs font-semibold text-[#665D74] sm:px-5">
+                      <time dateTime={date}>{formatDate(date, true, dateLabel(date))}</time>
+                    </h3>
+                  )}
+                  <ul className="divide-y divide-[#F1EFF5] px-4 sm:px-5">
+                    {entries.map((event) => (
+                      <li key={event.id}>
+                        <Link className="flex flex-wrap items-center justify-between gap-2 rounded-lg py-3 hover:bg-[#FAF9FC]" to={event.to}>
+                          <span className="min-w-0 flex-1 basis-36">
+                            <span className="flex items-center gap-2 text-xs text-[#665D74]">
+                              <span className={`h-2 w-2 shrink-0 rounded-full ${types.get(event.type)}`} aria-hidden="true" />{t(event.type)}
+                            </span>
+                            <span className="mt-0.5 block break-words text-sm font-semibold text-[#1E1926]">{event.title}</span>
+                            {event.detail && <span className="block break-words text-xs text-[#766E84]">{event.detail}</span>}
+                          </span>
+                          {event.status && <StatusBadge label={event.status} />}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
-          ) : <p className="mt-3 text-sm text-[#766E84]">{t("No events for this day.")}</p>}
+            </div>
+          ) : (
+            <p className="p-5 text-sm text-[#766E84]">{t(selected ? "No events for this day." : "No events match your filters.")}</p>
+          )}
         </section>
       </div>
     </div>

@@ -166,6 +166,29 @@ def _chat_route(method, path, query, payload, user):
     return response(404, {"error": "Conversation or page not found."})
 
 
+def _staff_chat_route(method, path, query, payload, user):
+    if not access.allows(user["role"], "internalChat"):
+        return response(403, {"error": "Your role does not have access to this area."})
+    user_id = user["id"]
+    if path == "/api/internal-chat":
+        if method == "GET":
+            return response(200, chat.staff_inbox(user_id))
+        if method == "POST":
+            return _resource_or_missing(chat.open_staff_thread(user_id, payload.get("recipientId")), "thread")
+    match = re.fullmatch(r"/api/internal-chat/([\w-]+)(?:/(messages)(?:/([\w-]+)/attachment)?)?", path)
+    if match:
+        thread_id, messages, message_id = match.groups()
+        if method == "GET" and message_id:
+            file = chat.get_staff_attachment(thread_id, message_id, user_id)
+            return response(200, file) if file else response(404, {"error": "Attachment not found."})
+        if method == "POST" and messages and not message_id:
+            return _resource_or_missing(chat.send_staff_message(thread_id, payload, user), "message")
+        if method == "GET" and not messages:
+            detail = chat.read_staff_thread(thread_id, user_id, _before_cursor(query))
+            return response(200, detail) if detail else response(404, {"error": "Conversation not found."})
+    return response(404, {"error": "Conversation or page not found."})
+
+
 def _route(method: str, path: str, query: dict, payload: dict, token: str, secure: bool) -> tuple:
     if method == "GET" and path in ("/", "/api/health"):
         database_ready = database.healthy()
@@ -212,12 +235,27 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
         return response(200, _access_snapshot(user))
     if path == "/api/chat" or path.startswith("/api/chat/"):
         return _chat_route(method, path, query, payload, user)
+    if path == "/api/internal-chat" or path.startswith("/api/internal-chat/"):
+        return _staff_chat_route(method, path, query, payload, user)
     if not access.allows(role, "clientsView"):
         return response(403, {"error": "Your role does not have access to this area."})
-    if method == "GET" and path == "/api/services":
-        if access.allows(role, "servicesManage"):
-            return response(200, {"services": db.SERVICE_CATALOG})
-        return response(403, {"error": "Your role does not have access to this area."})
+    if path == "/api/services":
+        if method == "GET":
+            if access.allows(role, "servicesManage"):
+                return response(200, {"services": db.list_services()})
+            return response(403, {"error": "Your role does not have access to this area."})
+        if method == "POST":
+            if not access.allows(role, "contractsManage"):
+                return response(403, {"error": "Your role does not allow that change."})
+            db.save_service_type(payload)
+            return response(201, _access_snapshot(user))
+    service_type = re.fullmatch(r"/api/services/([\w-]+)", path)
+    if method == "PATCH" and service_type:
+        if not access.allows(role, "contractsManage"):
+            return response(403, {"error": "Your role does not allow that change."})
+        if not db.save_service_type(payload, service_type[1]):
+            return response(404, {"error": "Record not found."})
+        return response(200, _access_snapshot(user))
     if path == "/api/history" or path == "/api/reservations" or path.startswith("/api/reservations/"):
         permission = "historyView" if path == "/api/history" else "reservationsManage"
         if not access.allows(role, permission):

@@ -8,6 +8,7 @@ const CrmContext = createContext(null);
 const emptyWorkspace = {
   user: null,
   clients: [],
+  services: [],
   engagements: [],
   documents: [],
   tasks: [],
@@ -152,9 +153,15 @@ export function CrmProvider({ children }) {
       openModal,
       closeModal,
       updateOwnSettings: (changes, message) => change('/me/settings', 'PATCH', () => changes, message),
+      updateOwnPhoto: (file) => change('/me/settings', 'PATCH', async () => {
+        if (file && file.size > 5 * 1024 * 1024) throw new Error('Choose a profile picture up to 5 MB.');
+        return { profilePhoto: file ? (await filePayload(file)).fileData : '' };
+      }, file ? 'Profile picture saved.' : 'Profile picture removed.'),
       addClient: (form) => add('clients', form, 'Client registered.'),
       updateClient: (id, form) => update('clients', id, form, 'Client profile updated.'),
       addEngagement: (form) => add('engagements', form, 'Service assigned.'),
+      addServiceType: (form) => add('services', form, 'Service type added.'),
+      updateServiceType: (id, form) => update('services', id, form, 'Service type updated.'),
       updateEngagement: (id, form) => update('engagements', id, form, 'Service updated.'),
       updateEngagementProgress: (id, form) => update('engagements', `${id}/progress`, form, 'Service progress saved.'),
       updateReservation: (id, form) => update('reservations', id, form, 'Reservation updated.'),

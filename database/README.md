@@ -8,6 +8,7 @@ Set the database profile in [core-system/config.toml](../core-system/config.toml
 | [seeds/sqlite.sql](seeds/sqlite.sql) | SQLite test | Sample clients, engagements, documents, tasks, communications, invoices, payments, activity, and local review accounts |
 | [schema/postgresql.sql](schema/postgresql.sql) | PostgreSQL production | CRM tables and constraints for a fresh production database |
 | [seeds/postgresql.sql](seeds/postgresql.sql) | PostgreSQL | Optional fictional CRM records, including clients, service milestones, invoices, and a campaign draft |
+| [seeds/postgresql-test-accounts.sql](seeds/postgresql-test-accounts.sql) | PostgreSQL preview | Separate repeatable logins for all five CRM roles |
 
 ## Build a separate SQLite test database
 
@@ -48,3 +49,5 @@ For local review, apply the optional [employee account seed](seeds/postgresql-te
 ~~~sh
 docker compose exec -T db sh -ec 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' < database/seeds/postgresql-test-account.sql
 ~~~
+
+Apply `seeds/postgresql-test-accounts.sql` before and after the sample records. The first application creates the preview users so the CRM sample records assign tasks to the Agent. The second links the client login to the first sample company. Logins are `admin.preview@shalom.example` / `admin-preview`, `manager.preview@shalom.example` / `manager-preview`, `agent.preview@shalom.example` / `agent-preview`, `finance.preview@shalom.example` / `finance-preview`, and `client.preview@shalom.example` / `client-preview`. These are preview credentials. Sign-in upgrades their legacy password hashes.
