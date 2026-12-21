@@ -104,7 +104,7 @@ export function CountRows({ rows }) {
         {rows.map(({ id, label, total, detail, segments }) => (
           <li key={id}>
             <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-xs font-medium text-[#3E374B]">
-              <span className="min-w-0 break-words">{label}</span>
+              <span className="flex min-w-0 items-center gap-2 break-words">{label}</span>
               <span className="font-semibold tabular-nums">{detail ?? format.format(total)}</span>
             </div>
             <div className="chart-track relative flex h-2.5 overflow-hidden rounded" aria-hidden="true">

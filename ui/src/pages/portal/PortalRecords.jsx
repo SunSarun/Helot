@@ -1,10 +1,16 @@
-import { useEffect, useId, useRef } from 'react';
-import { Archive, ArrowLeft, ArrowRight, CalendarDays, Check, Circle, Clock3, Download, FileText, MessageSquare } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Archive, ArrowLeft, ArrowRight, BriefcaseBusiness, CalendarDays, Check, Circle, Clock3, CreditCard, FileText, FileUp, MessageSquare, Paperclip, Plus, ReceiptText, Upload } from 'lucide-react';
 import { Link, useLocation, useParams } from 'react-router';
-import { KpiCard, PageHeader, PrimaryButton, StatusBadge } from '../../components/ui/Primitives';
+import { KpiCard, PageHeader, PrimaryButton, SecondaryButton, StatusBadge } from '../../components/ui/Primitives';
+import { RequestServiceModal, ServiceRequestList } from './PortalServiceRequests';
 import { useCrm } from '../../context/CrmContext';
-import { dateKey, dateLabel } from '../../lib/dates';
-import { csvValue, portalServiceLink, upcomingPortalEvents } from '../../lib/portalRecords';
+import { InlineUploadProgress } from '../../components/ui/UploadProgress';
+import { dateKey, dateLabel, todayKey } from '../../lib/dates';
+import { formatMoney } from '../../lib/money';
+import { useWorkspaceData } from '../../lib/useWorkspaceData';
+import { AgendaPanel, StatTiles } from '../../components/dashboard/DashboardParts';
+import { greeting } from '../../lib/dashboard';
+import { portalServiceLink, upcomingPortalEvents } from '../../lib/portalRecords';
 import { useLanguage } from '../../locales/language';
 
 export function PortalPanel({ id, title, action, children }) {
@@ -61,8 +67,8 @@ function ServiceCards({ services, empty, compact = false }) {
   return (
     <ul className={`grid gap-3 ${compact ? '' : 'md:grid-cols-2'}`}>
       {services.map((service) => (
-        <li key={service.id}>
-          <Link to={portalServiceLink(service.id)} className="block h-full rounded-xl border border-[#E7E0ED] p-4 hover:border-[#CDB7DA] hover:bg-[#FDFBFE]">
+        <li className="flex items-center gap-3" key={service.id}>
+          <Link to={portalServiceLink(service.id)} className="block flex-1 h-full rounded-xl border border-[#E7E0ED] p-4 hover:border-[#CDB7DA] hover:bg-[#FDFBFE]">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="break-words text-sm font-semibold text-[#3F1458]">{t(service.serviceName)}</p>
@@ -86,6 +92,49 @@ function ServiceCards({ services, empty, compact = false }) {
   );
 }
 
+// The API reports an unreviewed portal upload as submitted. Staff rejection clears it.
+const isSubmitted = (document) => document.status !== 'Received' && Boolean(document.submitted);
+const needsUpload = (document) => document.status !== 'Received' && !document.submitted;
+
+function DocumentUpload({ document }) {
+  const { t } = useLanguage();
+  const { uploadPortalDocument, uploadProgress, saving } = useCrm();
+  const input = useRef(null);
+  const [uploading, setUploading] = useState(false);
+  const percent = uploadProgress?.target === document.id ? uploadProgress.percent : null;
+  const action = uploading
+    ? (percent === null ? t('Uploading…') : percent >= 100 ? t('Finishing upload…') : t`Uploading ${percent}%`)
+    : t(document.submitted ? 'Replace file' : 'Upload file');
+
+  async function upload(event) {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    setUploading(true);
+    try {
+      await uploadPortalDocument(document.id, file);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  return (
+    <div className="flex w-full flex-col items-end gap-1.5 sm:w-auto">
+      <input ref={input} type="file" className="hidden" tabIndex={-1} aria-hidden="true" onChange={upload} />
+      <SecondaryButton
+        onClick={() => input.current?.click()}
+        disabled={saving}
+        aria-label={`${action} · ${t(document.documentName)}`}
+        className="px-3! py-1.5! text-xs!"
+      >
+        <Upload size={14} aria-hidden="true" />
+        {action}
+      </SecondaryButton>
+      <InlineUploadProgress target={document.id} className="w-full sm:w-56" />
+    </div>
+  );
+}
+
 function DocumentList({ documents, empty }) {
   const { t } = useLanguage();
   if (!documents.length) return <EmptyText>{empty}</EmptyText>;
@@ -98,12 +147,19 @@ function DocumentList({ documents, empty }) {
             <div className="min-w-0">
               <p className="break-words text-sm font-semibold">{t(document.documentName)}</p>
               <p className="mt-0.5 text-xs text-[#665D74]">{t(document.serviceName)}</p>
+              {isSubmitted(document) && document.fileName && (
+                <p className="mt-1 inline-flex max-w-full items-center gap-1 text-xs text-[#146C66]">
+                  <Paperclip size={12} className="shrink-0" aria-hidden="true" />
+                  <span className="[overflow-wrap:anywhere]">{document.fileName}</span>
+                </p>
+              )}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs text-[#665D74]">
             {document.status === 'Received' && document.receivedDate && <><span>{t('Received')}</span><PortalDate value={document.receivedDate} /></>}
             {document.status !== 'Received' && document.dueDate && <><span>{t('Due date')}</span><PortalDate value={document.dueDate} /></>}
-            <StatusBadge label={document.status} />
+            {isSubmitted(document) ? <StatusBadge label="Submitted" /> : <StatusBadge label={document.status} />}
+            {document.status !== 'Received' && <DocumentUpload document={document} />}
           </div>
         </li>
       ))}
@@ -111,19 +167,22 @@ function DocumentList({ documents, empty }) {
   );
 }
 
-export function PortalEventList({ events, empty }) {
+export function PortalEventList({ events, empty, showStatus = false }) {
   const { t } = useLanguage();
   if (!events.length) return <EmptyText>{empty}</EmptyText>;
   return (
     <ul className="divide-y divide-[#F1EFF5]">
-      {events.map(({ id, to, title, day, type }) => (
-        <li key={id}>
-          <Link className="flex min-w-0 items-start justify-between gap-3 rounded-lg px-2 py-3 hover:bg-[#F8F5FB]" to={to}>
-            <div className="min-w-0">
+      {events.map(({ id, to, title, day, type, detail, status }) => (
+        <li key={id} className="flex items-center gap-2">
+          <Link className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg px-2 py-3 hover:bg-[#F8F5FB]" to={to}>
+            <div className="min-w-0 flex-1 basis-36">
               <p className="break-words text-sm font-semibold">{t(title)}</p>
-              <p className="mt-0.5 text-xs text-[#665D74]">{t(type)}</p>
+              <p className="mt-0.5 text-xs text-[#665D74]">{t(type)}{detail && ` · ${t(detail)}`}</p>
             </div>
-            <span className="shrink-0 text-xs font-semibold text-[#5E257E]"><PortalDate value={day} /></span>
+            <div className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-xs font-semibold text-[#5E257E]"><PortalDate value={day} /></span>
+              {showStatus && status && <StatusBadge label={status} />}
+            </div>
           </Link>
         </li>
       ))}
@@ -131,38 +190,102 @@ export function PortalEventList({ events, empty }) {
   );
 }
 
+const AGENDA_KINDS = { 'Document deadline': 'document', 'Contract end': 'contract', Consultation: 'meeting' };
+
+// The client Dashboard: what we need from the company, then dates and services.
 export function PortalOverviewPage() {
   const { t } = useLanguage();
   const crm = useCrm();
   const active = crm.engagements.filter((service) => service.status !== 'Completed');
-  const needed = crm.documents.filter((document) => document.status !== 'Received');
-  const upcoming = upcomingPortalEvents(crm);
+  const needed = crm.documents.filter(needsUpload);
+  const submitted = crm.documents.filter(isSubmitted);
   const reservations = crm.reservations || [];
+  const invoices = useWorkspaceData('/portal/invoices').data?.invoices ?? [];
+  const deadlines = useWorkspaceData('/calendar/tax-deadlines').data?.deadlines ?? [];
+  const unpaid = invoices.filter((invoice) => invoice.balance > 0);
+  const overdue = unpaid.filter((invoice) => invoice.isOverdue);
+  const dueCents = unpaid.reduce((sum, invoice) => sum + Math.round(invoice.balance * 100), 0);
+  const asks = needed.length + unpaid.length;
+  const today = todayKey();
+  const agenda = [
+    ...upcomingPortalEvents(crm).map(({ id, day, title, type, detail, to }) => ({
+      id, date: day, title: t(title), detail: [t(type), detail && t(detail)].filter(Boolean).join(' · '), to, kind: AGENDA_KINDS[type] || 'task',
+    })),
+    ...deadlines.filter(({ dueDate }) => dueDate >= today && dueDate <= todayKey(14)).map((item) => ({
+      id: `gov-${item.id}`, date: item.dueDate, title: item.title, detail: t('Government tax deadline'), to: '/portal/calendar', kind: 'government',
+    })),
+  ];
+  const company = crm.clients[0]?.companyName;
+  const amountNote = overdue.length ? { note: t`${overdue.length} overdue`, noteTone: 'alert' }
+    : unpaid.length ? { note: t`${unpaid.length} invoices` } : { note: t('Nothing to pay'), noteTone: 'good' };
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-5 rounded-2xl bg-plum-900 px-5 py-6 text-white sm:px-7">
         <div className="min-w-0">
-          <h1 className="break-words text-2xl font-bold sm:text-3xl">{t`Welcome, ${crm.activeUser.settings.displayName}`}</h1>
-          <p className="mt-2 text-sm text-[#EAD9F3]">{t('Track your tax services, deadlines, and document requests.')}</p>
+          {company && <p className="break-words text-xs font-semibold uppercase tracking-wider text-[#EAD9F3]">{company}</p>}
+          <h1 className="mt-1 break-words text-2xl font-bold sm:text-3xl">{greeting(t, crm.activeUser.settings.displayName)}</h1>
+          <p className="mt-2 text-sm text-[#EAD9F3]">
+            {asks === 1 ? t('We need 1 thing from you.') : asks ? t`We need ${asks} things from you.` : t('Nothing is needed from you right now.')}
+          </p>
         </div>
         <Link to="/portal/messages" className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-plum-900 hover:bg-plum-100">
           <MessageSquare size={16} aria-hidden="true" />{t('Message your team')}
         </Link>
       </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <KpiCard code="SV" label={t('Open services')} value={active.length} />
-        <KpiCard code="DOC" label={t('Documents outstanding')} value={needed.length} iconBg="bg-[#FDF4E3]" iconText="text-[#9A6314]" />
-        <KpiCard code="D" label={t('Upcoming dates')} value={upcoming.length} iconBg="bg-[#E6F4F2]" iconText="text-[#0F6B66]" />
-      </div>
-      <div className="grid items-start gap-5 xl:grid-cols-[1.25fr_1fr]">
-        <PortalPanel title={t('Your services')} action={<PanelLink to="/portal/services">{t('View all')}</PanelLink>}>
-          <ServiceCards services={active.slice(0, 4)} empty={t('You have no open service engagements.')} compact />
+
+      <StatTiles label={t('Key numbers')} items={[
+        { key: 'services', label: t('Services in progress'), value: active.length, to: '/portal/services', icon: BriefcaseBusiness },
+        {
+          key: 'documents', label: t('Documents to send'), value: needed.length, to: '/portal/documents', icon: FileUp,
+          ...(submitted.length ? { note: t`${submitted.length} being checked` } : {}),
+        },
+        { key: 'due', label: t('Amount due'), value: formatMoney(dueCents / 100), to: '/portal/invoices', icon: ReceiptText, ...amountNote },
+      ]} />
+
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        <PortalPanel id="to-do" title={t('What we need from you')} action={needed.length > 5 && <PanelLink to="/portal/documents">{t('All documents')}</PanelLink>}>
+          {asks ? (
+            <div className="space-y-5">
+              {needed.length > 0 && (
+                <div>
+                  <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">{t('Documents to send')}</h3>
+                  <DocumentList documents={needed.slice(0, 5)} />
+                </div>
+              )}
+              {unpaid.length > 0 && (
+                <div>
+                  <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">{t('Invoices to pay')}</h3>
+                  <ul className="divide-y divide-[#F1EFF5]">
+                    {unpaid.map((invoice) => (
+                      <li key={invoice.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <CreditCard size={17} className="mt-0.5 shrink-0 text-[#5E257E]" aria-hidden="true" />
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold tabular-nums">{formatMoney(invoice.balance)}</p>
+                            <p className="mt-0.5 break-words text-xs text-[#665D74]">{invoice.id} · {t(invoice.serviceName)}</p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-[#665D74]">
+                          {invoice.dueFullDate && <><span>{t('Due date')}</span><PortalDate value={invoice.dueFullDate} /></>}
+                          {invoice.isOverdue && <StatusBadge label="Overdue" />}
+                          <Link to="/portal/invoices" className="rounded-lg border border-[#E4E0EC] bg-white px-3 py-1.5 text-xs font-semibold text-[#2D2638] hover:bg-[#F8F7FA]">{t('View invoice')}</Link>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ) : <EmptyText>{t('Nothing is needed from you right now. We will let you know when we need a document.')}</EmptyText>}
         </PortalPanel>
-        <PortalPanel title={t('Upcoming dates')} action={<PanelLink to="/portal/calendar">{t('Open calendar')}</PanelLink>}>
-          <PortalEventList events={upcoming.slice(0, 6)} empty={t('You have no upcoming dates.')} />
-        </PortalPanel>
+        <AgendaPanel title={t('Coming up')} items={agenda} limit={6} action={<PanelLink to="/portal/calendar">{t('Calendar')}</PanelLink>} emptyText={t('You have no upcoming dates.')} />
       </div>
+
+      <PortalPanel title={t('Your services')} action={<PanelLink to="/portal/services">{t('View all')}</PanelLink>}>
+        <ServiceCards services={active.slice(0, 4)} empty={t('You have no open service engagements.')} />
+      </PortalPanel>
+
       {reservations.length > 0 && (
         <PortalPanel id="consultations" title={t('Consultation requests')}>
           <ul className="divide-y divide-[#F1EFF5]">
@@ -178,28 +301,63 @@ export function PortalOverviewPage() {
           </ul>
         </PortalPanel>
       )}
-      {needed.length > 0 && (
-        <PortalPanel title={t('Documents outstanding')} action={<PanelLink to="/portal/services#documents">{t('View checklist')}</PanelLink>}>
-          <DocumentList documents={needed.slice(0, 5)} />
-        </PortalPanel>
-      )}
     </div>
   );
 }
 
 export function PortalServicesPage() {
   const { t } = useLanguage();
-  const { engagements, documents } = useCrm();
+  const { engagements, documents, services, serviceRequests = [] } = useCrm();
+  const [requesting, setRequesting] = useState(false);
   const open = engagements.filter((service) => service.status !== 'Completed');
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t('Your services')} subtitle={t('Review contract dates and follow the milestones for each service.')} />
+      <PageHeader title={t('Your services')} subtitle={t('Contract dates and progress for each service.')}
+        actions={services.length > 0 && (
+          <PrimaryButton onClick={() => setRequesting(true)}><Plus size={16} aria-hidden="true" />{t('Request a service')}</PrimaryButton>
+        )} />
       <PortalPanel title={t('Open services')} action={<PanelLink to="/portal/archive">{t('Completed services')}</PanelLink>}>
         <ServiceCards services={open} empty={t('You have no open service engagements.')} />
       </PortalPanel>
+      {serviceRequests.length > 0 && (
+        <PortalPanel id="requests" title={t('Your service requests')}>
+          <ServiceRequestList />
+        </PortalPanel>
+      )}
+      {requesting && <RequestServiceModal onClose={() => setRequesting(false)} />}
       <PortalPanel id="documents" title={t('Document checklist')} action={<PanelLink to="/portal/messages">{t('Send a file securely')}</PanelLink>}>
         <DocumentList documents={documents} empty={t('There are no document requests.')} />
+      </PortalPanel>
+    </div>
+  );
+}
+
+export function PortalDocumentsPage() {
+  const { t } = useLanguage();
+  const { documents } = useCrm();
+  const outstanding = documents.filter(needsUpload);
+  const submitted = documents.filter(isSubmitted);
+  const received = documents.filter((document) => document.status === 'Received');
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title={t('Documents')} subtitle={t('Send us the documents we need for each service. Files can be up to 1 GB, and we check each one.')} />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <KpiCard code="DOC" label={t('To upload')} value={outstanding.length} iconBg="bg-[#FDF4E3]" iconText="text-[#9A6314]" />
+        <KpiCard code="RV" label={t('Awaiting review')} value={submitted.length} iconBg="bg-[#E6F4F2]" iconText="text-[#0F6B66]" />
+        <KpiCard code="OK" label={t('Received documents')} value={received.length} iconBg="bg-[#E6F4EC]" iconText="text-[#1E6F43]" />
+      </div>
+      <PortalPanel title={t('To upload')} action={<PanelLink to="/portal/messages">{t('Send a file securely')}</PanelLink>}>
+        <DocumentList documents={outstanding} empty={t('There are no documents waiting for you.')} />
+      </PortalPanel>
+      {submitted.length > 0 && (
+        <PortalPanel title={t('Awaiting review')}>
+          <DocumentList documents={submitted} />
+        </PortalPanel>
+      )}
+      <PortalPanel title={t('Received documents')}>
+        <DocumentList documents={received} empty={t('No received documents yet.')} />
       </PortalPanel>
     </div>
   );
@@ -223,7 +381,7 @@ export function PortalServicePage() {
       {backLink}
       <PageHeader title={t(service.serviceName)} subtitle={t(service.cycleLabel)} actions={<StatusBadge label={service.status} />} />
       <div className="grid items-start gap-5 xl:grid-cols-[1.5fr_1fr]">
-        <PortalPanel title={t('Service progress')}>
+        <PortalPanel id="progress" title={t('Service progress')}>
           <ProgressBar service={service} />
           {stages.length ? (
             <ol className="mt-5 divide-y divide-[#F1EFF5]">
@@ -256,7 +414,7 @@ export function PortalServicePage() {
           </dl>
         </PortalPanel>
       </div>
-      <PortalPanel title={t('Document checklist')} action={<PanelLink to="/portal/messages">{t('Send a file securely')}</PanelLink>}>
+      <PortalPanel id="documents" title={t('Document checklist')} action={<PanelLink to="/portal/messages">{t('Send a file securely')}</PanelLink>}>
         <DocumentList documents={checklist} empty={t('There are no document requests for this engagement.')} />
         {generalDocuments && <div className="mt-4"><PanelLink to="/portal/services#documents">{t('View the full checklist')}</PanelLink></div>}
       </PortalPanel>
@@ -272,7 +430,7 @@ export function PortalArchivePage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t('Archive')} subtitle={t('Review completed engagements, received documents, and archived messages.')} />
+      <PageHeader title={t('History')} subtitle={t('Finished services, received documents, and old messages.')} />
       <PortalPanel title={t('Completed services')}>
         <ServiceCards services={completed} empty={t('No completed services yet.')} />
       </PortalPanel>
@@ -281,44 +439,6 @@ export function PortalArchivePage() {
       </PortalPanel>
       <PortalPanel title={t('Archived messages')}>
         <Link to="/portal/messages?tab=archive" className="auth-link text-sm"><Archive size={16} aria-hidden="true" />{t('Open archived messages')}</Link>
-      </PortalPanel>
-    </div>
-  );
-}
-
-export function PortalReportsPage() {
-  const { t } = useLanguage();
-  const { engagements, documents } = useCrm();
-  const stages = engagements.flatMap((service) => service.progress?.stages || []);
-
-  function exportReport() {
-    const headings = ['Record type', 'Service', 'Item', 'Status', 'Due date', 'Progress (%)'];
-    const rows = engagements.flatMap((service) => [
-      [t('Service'), t(service.serviceName), '', t(service.status), dateKey(service.contractEnd), service.progress?.percent],
-      ...(service.progress?.stages || []).map((stage) => [t('Milestone'), t(service.serviceName), t(stage.label), t(stage.status), dateKey(stage.dueDate), '']),
-    ]);
-    rows.push(...documents.map((document) => [t('Document'), t(document.serviceName), t(document.documentName), t(document.status), dateKey(document.dueDate), '']));
-    const csv = [headings.map(t), ...rows].map((row) => row.map(csvValue).join(',')).join('\r\n');
-    const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = 'shalom-service-report.csv';
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  return (
-    <div className="space-y-6">
-      <PageHeader title={t('Reports')} subtitle={t('Review and export a summary of the services and document requests in your portal.')} actions={(
-        <PrimaryButton onClick={exportReport} disabled={!engagements.length && !documents.length}><Download size={16} aria-hidden="true" />{t('Export CSV')}</PrimaryButton>
-      )} />
-      <div className="grid gap-3 sm:grid-cols-3">
-        <KpiCard code="SV" label={t('Service engagements')} value={engagements.length} />
-        <KpiCard code="OK" label={t('Completed milestones')} value={stages.filter((stage) => stage.status === 'Completed').length} iconBg="bg-[#E6F4EC]" iconText="text-[#1E6F43]" />
-        <KpiCard code="DOC" label={t('Received documents')} value={documents.filter((item) => item.status === 'Received').length} iconBg="bg-[#E6F4F2]" iconText="text-[#0F6B66]" />
-      </div>
-      <PortalPanel title={t('Service summary')}>
-        <ServiceCards services={engagements} empty={t('There are no service engagements to report.')} />
       </PortalPanel>
     </div>
   );

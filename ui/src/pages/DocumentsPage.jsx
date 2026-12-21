@@ -1,7 +1,10 @@
+import SelectableList, { RowCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
 import { useState, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { MoreHorizontal, FileText, Upload, Download } from 'lucide-react';
+import { FileText, Upload, Download } from 'lucide-react';
+import DeleteAction from '../components/ui/DeleteAction';
+import RowMenu from '../components/ui/RowMenu';
 import { useCrm } from '../context/CrmContext';
 import { dueWithin } from '../lib/dates';
 import {
@@ -18,13 +21,12 @@ import {
 export default function DocumentsPage() {
   const { t, formatDate } = useLanguage();
   const navigate = useNavigate();
-  const { documents, services, openModal, updateDocument, downloadDocument, saving } = useCrm();
+  const { documents, services, openModal, updateDocument, downloadDocument, deleteRecord, activeRole, saving } = useCrm();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [serviceFilter, setServiceFilter] = useState('ALL');
   const [outstandingOnly, setOutstandingOnly] = useState(false);
-  const [openMenuId, setOpenMenuId] = useState(null);
   const [params, setParams] = useSearchParams();
   const [inspectId, setInspectId] = useState(params.get('record'));
   const inspectDoc = documents.find(({ id }) => id === inspectId);
@@ -70,10 +72,10 @@ export default function DocumentsPage() {
     <div className="space-y-6">
       <PageHeader
         title={t("Documents")}
-        subtitle={t("Collect, review, and track outstanding documents by client and service.")}
+        subtitle={t("Documents to collect from clients, and their uploads to check.")}
         actions={
           <PrimaryButton onClick={() => openModal('uploadDocument')}>
-            {t("Upload Document")}
+            {t("Add document")}
           </PrimaryButton>
         }
       />
@@ -156,7 +158,7 @@ export default function DocumentsPage() {
                 : 'bg-white border-[#E5E1ED] text-[#5A5268] hover:bg-[#F8F7FA]'
             }`}
           >
-            {outstandingOnly ? t("Showing Outstanding Only") : t("Filter Outstanding Only")}
+            {outstandingOnly ? t("Showing missing only") : t("Missing only")}
           </button>
         </div>
         <span className="text-xs font-medium text-[#766E84] shrink-0">
@@ -173,112 +175,88 @@ export default function DocumentsPage() {
           </p>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold tracking-wider text-[#8E869C] uppercase">
-                <th className="py-3.5 px-6">{t("Client")}</th>
-                <th className="py-3.5 px-4">{t("Service")}</th>
-                <th className="py-3.5 px-4">{t("Required Document")}</th>
-                <th className="py-3.5 px-4">{t("Received Date")}</th>
-                <th className="py-3.5 px-4">{t("Status")}</th>
-                <th className="py-3.5 px-6 text-right" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F1EFF5]">
-              {filteredDocs.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-10 text-center text-sm text-[#766E84]">
-                    {t("No document checklist items match your filter.")}
-                  </td>
+        <SelectableList rows={filteredDocs} kind="documents" describe={r => r.clientName + ' · ' + t(r.documentName)}>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold tracking-wider text-[#8E869C] uppercase">
+                  <th scope="col" className="w-9" aria-label={t('Select')} />
+                  <th className="py-3.5 pl-4 pr-3 sm:px-6">{t("Client")}</th>
+                  <th className="hidden lg:table-cell py-3.5 px-4">{t("Service")}</th>
+                  <th className="hidden md:table-cell py-3.5 px-4">{t("Required Document")}</th>
+                  <th className="hidden xl:table-cell py-3.5 px-4">{t("Received Date")}</th>
+                  <th className="hidden sm:table-cell py-3.5 px-4">{t("Status")}</th>
+                  <th className="py-3.5 pl-2 pr-4 sm:px-6 text-right"><span className="sr-only">{t("Actions")}</span></th>
                 </tr>
-              ) : (
-                filteredDocs.map((doc) => (
-                  <tr key={doc.id} className="hover:bg-[#FAF9FC] transition-colors">
-                    <td className="py-4 px-6">
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/clients/${doc.clientId}`)}
-                        className="text-[13.5px] font-semibold text-[#1E1926] hover:text-[#401457] cursor-pointer text-left"
-                      >
-                        {doc.clientName}
-                      </button>
-                    </td>
-                    <td className="py-4 px-4 text-[13px] text-[#5A5268]">
-                      {t(doc.serviceName)}
-                    </td>
-                    <td className="py-4 px-4 text-[13.5px] font-medium text-[#2D2638]">
-                      {doc.documentName}
-                    </td>
-                    <td className="py-4 px-4 text-[13px] text-[#5A5268]">
-                      {formatDate(doc.receivedDate)}
-                    </td>
-                    <td className="py-4 px-4">
-                      <StatusBadge label={doc.status} />
-                    </td>
-                    <td className="py-4 px-6 text-right relative">
-                      <div className="inline-flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setInspectId(doc.id)}
-                          className="text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
-                        >
-                          {t("View")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setOpenMenuId(openMenuId === doc.id ? null : doc.id)
-                          }
-                          className="p-1 rounded-lg text-[#766E84] hover:text-[#1E1926] hover:bg-[#F1EFF5] cursor-pointer"
-                        >
-                          <MoreHorizontal className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                      {openMenuId === doc.id && (
-                        <div className="absolute right-6 top-11 w-44 bg-white rounded-xl border border-[#ECE9F1] shadow-xl py-1.5 z-20 text-left">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              updateDocument(doc.id, { status: 'Received' });
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-3.5 py-2 text-xs font-medium text-[#1E6F43] hover:bg-[#F8F7FA] cursor-pointer"
-                          >
-                            {t("Mark as Received")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              updateDocument(doc.id, { status: 'Pending' });
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-3.5 py-2 text-xs font-medium text-[#9A6314] hover:bg-[#F8F7FA] cursor-pointer"
-                          >
-                            {t("Mark as Pending")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              updateDocument(doc.id, { status: 'Missing' });
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-3.5 py-2 text-xs font-medium text-[#A42843] hover:bg-[#F8F7FA] cursor-pointer"
-                          >
-                            {t("Mark as Missing")}
-                          </button>
-                          <div className="my-1 border-t border-[#F1EFF5]" />
-
-                        </div>
-                      )}
+              </thead>
+              <tbody className="divide-y divide-[#F1EFF5]">
+                {filteredDocs.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-10 text-center text-sm text-[#766E84]">
+                      {t("No document checklist items match your filter.")}
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ) : (
+                  filteredDocs.map((doc) => (
+                    <tr key={doc.id} className="hover:bg-[#FAF9FC] transition-colors">
+                      <td className="w-9 pl-4"><RowCheck row={doc} /></td>
+                      <td className="py-4 pl-4 pr-3 sm:px-6">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/clients/${doc.clientId}`)}
+                          className="text-[13.5px] font-semibold text-[#1E1926] hover:text-[#401457] cursor-pointer text-left"
+                        >
+                          {doc.clientName}
+                        </button>
+                        <p className="text-[13px] font-medium text-[#2D2638] md:hidden">{doc.documentName}</p>
+                        <p className="text-xs text-[#766E84] lg:hidden">{t(doc.serviceName)}</p>
+                        <span className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:hidden">
+                          <StatusBadge label={doc.status} />
+                          {doc.clientSubmitted && doc.status !== 'Received' && <StatusBadge label="Client upload" variant="Submitted" />}
+                        </span>
+                      </td>
+                      <td className="hidden lg:table-cell py-4 px-4 text-[13px] text-[#5A5268]">
+                        {t(doc.serviceName)}
+                      </td>
+                      <td className="hidden md:table-cell py-4 px-4 text-[13.5px] font-medium text-[#2D2638]">
+                        {doc.documentName}
+                      </td>
+                      <td className="hidden xl:table-cell py-4 px-4 text-[13px] text-[#5A5268] whitespace-nowrap">
+                        {formatDate(doc.receivedDate)}
+                      </td>
+                      <td className="hidden sm:table-cell py-4 px-4">
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                          <StatusBadge label={doc.status} />
+                          {doc.clientSubmitted && doc.status !== 'Received' && <StatusBadge label="Client upload" variant="Submitted" />}
+                        </span>
+                      </td>
+                      <td className="py-4 pl-2 pr-4 sm:px-6 text-right">
+                        <div className="inline-flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setInspectId(doc.id)}
+                            className="text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
+                          >
+                            {t("View")}
+                          </button>
+                          <RowMenu label={t`Actions for ${doc.documentName}`} className="p-1">
+                            {[['Received', 'Mark as Received', 'text-[#1E6F43]'], ['Pending', 'Mark as Pending', 'text-[#9A6314]'], ['Missing', 'Mark as Missing', 'text-[#A42843]']]
+                              .map(([status, label, tone]) => (
+                                <button key={status} type="button" onClick={() => updateDocument(doc.id, { status })}
+                                  className={`w-full px-3.5 py-2 text-left text-xs font-medium hover:bg-[#F8F7FA] cursor-pointer ${tone}`}>
+                                  {t(label)}
+                                </button>
+                              ))}
+                          </RowMenu>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </SelectableList>
 
       </div>
 
@@ -342,21 +320,29 @@ export default function DocumentsPage() {
               />
             </label>
 
-            <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              {activeRole?.permissions.recordsDelete && (
+                <DeleteAction inline name={`${inspectDoc.clientName} · ${inspectDoc.documentName}`} className="mr-auto"
+                  onDelete={async () => {
+                    if (!await deleteRecord('documents', inspectDoc.id, 'Document deleted.')) return false;
+                    setInspectId(null);
+                    return true;
+                  }} />
+              )}
               <SecondaryButton
                 onClick={() => updateDocument(inspectDoc.id, { status: 'Missing' })}
               >
-                {t("Mark Missing")}
+                {t("Mark as missing")}
               </SecondaryButton>
               <SecondaryButton
                 onClick={() => updateDocument(inspectDoc.id, { status: 'Pending' })}
               >
-                {t("Mark Pending")}
+                {t("Mark as pending")}
               </SecondaryButton>
               <PrimaryButton
                 onClick={() => updateDocument(inspectDoc.id, { status: 'Received' })}
               >
-                {t("Verify Received")}
+                {t("Mark as received")}
               </PrimaryButton>
             </div>
           </div>

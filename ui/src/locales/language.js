@@ -1,7 +1,6 @@
-import { createContext, useContext } from 'react';
-import khmer from './km.json';
-import chinese from './zh-CN.json';
+import { createContext, useContext, useEffect, useReducer } from 'react';
 import { dateKey, dateLabel } from '../lib/dates';
+import { readProjectStorage } from '../lib/projectStorage';
 
 export const LanguageContext = createContext(null);
 export const languages = [
@@ -10,7 +9,47 @@ export const languages = [
   { code: 'zh-CN', label: '简体中文' },
 ];
 
-const dictionaries = { km: khmer, 'zh-CN': chinese };
+// Each translation downloads the first time it is shown, so an English page carries none of them.
+const loaders = { km: () => import('./km.json'), 'zh-CN': () => import('./zh-CN.json') };
+const dictionaries = {};
+const loading = {};
+
+export function languageReady(language) {
+  return !loaders[language] || Boolean(dictionaries[language]);
+}
+
+export function loadLanguage(language) {
+  if (languageReady(language)) return Promise.resolve();
+  loading[language] ??= loaders[language]().then(
+    (module) => { dictionaries[language] = module.default; },
+    () => { delete loading[language]; }, // A failed download is tried again the next time.
+  );
+  return loading[language];
+}
+
+// True once `language` can be shown; the component renders again when its words arrive.
+export function useLanguageReady(language) {
+  const [, arrived] = useReducer((count) => count + 1, 0);
+  const ready = languageReady(language);
+  useEffect(() => {
+    if (!ready) loadLanguage(language).then(arrived);
+  }, [language, ready]);
+  return ready;
+}
+
+// The language before sign-in: the one this browser last used, else the browser's own.
+export function preferredLanguage() {
+  try {
+    const stored = readProjectStorage(localStorage, 'helot-language', 'shalom-language');
+    if (languages.some(({ code }) => code === stored)) return stored;
+  } catch {
+    // Browser language remains available when storage is disabled.
+  }
+  const browserLanguage = navigator.language?.toLowerCase().split('-')[0];
+  if (browserLanguage === 'zh') return 'zh-CN';
+  if (browserLanguage === 'km') return 'km';
+  return 'en';
+}
 
 export function translator(language) {
   const messages = dictionaries[language] ?? {};
@@ -28,15 +67,12 @@ export function translator(language) {
 
 export function localizedDate(value, language, full = true, fallback = value) {
   const key = dateKey(value);
-  if (language === 'en' || !key) return fallback;
+  const words = dictionaries[language];
+  if (!words || !key) return fallback;
   const [day, month, year] = dateLabel(key).split(' ');
-  if (language === 'zh-CN' && chinese[month]) {
-    return `${full ? `${year}年` : ''}${chinese[month]}${Number(day)}日`;
-  }
-  if (language === 'km' && khmer[month]) {
-    return `${Number(day)} ${khmer[month]}${full ? ` ${year}` : ''}`;
-  }
-  return fallback;
+  if (!words[month]) return fallback;
+  if (language === 'zh-CN') return `${full ? `${year}年` : ''}${words[month]}${Number(day)}日`;
+  return `${Number(day)} ${words[month]}${full ? ` ${year}` : ''}`;
 }
 
 export function useLanguage() {

@@ -87,7 +87,7 @@ export function ServiceProgressModal({ engagement, onClose }) {
   const checklist = documents.filter((item) => item.clientId === engagement.clientId && [engagement.serviceName, engagement.serviceShort].includes(item.serviceName));
 
   return (
-    <Modal open onClose={onClose} title={t("Service progress tracker")} subtitle={`${engagement.clientName} · ${t(engagement.serviceName)}`} maxWidth="max-w-2xl">
+    <Modal open onClose={onClose} title={t("Service progress")} subtitle={`${engagement.clientName} · ${t(engagement.serviceName)}`} maxWidth="max-w-2xl">
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#F8F5FB] p-4">
           <p className="text-sm font-semibold text-[#1E1926]">{t`${completed} of ${stages.length} stages completed`}</p>

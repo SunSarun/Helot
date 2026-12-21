@@ -1,8 +1,12 @@
+import SelectableList, { RowCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
 import { useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
-import { dueWithin } from '../lib/dates';
-import { Bell, LayoutGrid, List } from 'lucide-react';
+import { dateKey, dueWithin } from '../lib/dates';
+import { Bell, GripVertical, LayoutGrid, List } from 'lucide-react';
+import { useTaskDrag } from './useTaskDrag';
+import TaskReportPanel from './TaskReportPanel';
+import TransferMenu from '../components/transfer/TransferMenu';
 import { useCrm } from '../context/CrmContext';
 import {
   PageHeader,
@@ -23,6 +27,23 @@ const COLUMNS = [
   { id: 'Review', label: 'Review', accent: 'text-[#9A6314]' },
   { id: 'Completed', label: 'Completed', accent: 'text-[#1E6F43]' },
 ];
+
+// How many cards each board column shows before "Show more"; remembered per browser.
+const LIMIT_KEY = 'helot-task-board-limit';
+const LIMITS = ['5', '10', '20', '50', 'all'];
+const savedLimit = () => {
+  try {
+    const value = localStorage.getItem(LIMIT_KEY);
+    return LIMITS.includes(value) ? value : '10';
+  } catch {
+    return '10';
+  }
+};
+// Open work shows the nearest deadline first; Completed shows the latest deadline first.
+const byDeadline = (status) => (a, b) => {
+  const order = (dateKey(a.dueFullDate) || '9999-12-31').localeCompare(dateKey(b.dueFullDate) || '9999-12-31');
+  return status === 'Completed' ? -order : order;
+};
 
 function isTaskOverdue(task) {
   return task.isOverdue || task.status === 'Overdue';
@@ -45,9 +66,29 @@ function TaskDeadline({ task, compact = false, className = '' }) {
 
 export default function TasksPage() {
   const { t, formatDate } = useLanguage();
-  const { tasks, activeRole, openModal, updateTask, sendTaskReminder, saving } = useCrm();
+  const { tasks: savedTasks, activeRole, activeUser, openModal, updateTask, moveTask, sendTaskReminder, saving, photoByName } = useCrm();
+  // A dropped card shows in its new column while the server saves the move.
+  const [moving, setMoving] = useState(null);
+  const tasks = useMemo(
+    () => savedTasks.map((task) => (task.id === moving?.id ? { ...task, status: moving.status } : task)),
+    [savedTasks, moving],
+  );
 
   const [viewMode, setViewMode] = useState('board');
+  const [cardLimit, setCardLimit] = useState(savedLimit);
+  const [expanded, setExpanded] = useState(() => new Set());
+  // Cards moved on this page stay visible even when their new column is past its limit.
+  const [moved, setMoved] = useState(() => new Set());
+  const chooseLimit = (value) => {
+    setCardLimit(value);
+    setExpanded(new Set());
+    try { localStorage.setItem(LIMIT_KEY, value); } catch { /* Private browsing keeps the choice for this visit. */ }
+  };
+  const toggleColumn = (id) => setExpanded((previous) => {
+    const next = new Set(previous);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
   const [search, setSearch] = useState('');
   const [assigneeFilter, setAssigneeFilter] = useState('ALL');
   const [overdueOnly, setOverdueOnly] = useState(false);
@@ -59,6 +100,21 @@ export default function TasksPage() {
     if (params.has('record')) setParams({}, { replace: true });
   };
   const canAssign = activeRole.permissions.tasksAssign;
+  const canExport = activeRole.permissions.reportsExport;
+  // Agents can move only their own tasks; people who assign work can move any task.
+  const canMove = (task) => canAssign || task.assignee === activeUser.name;
+  const move = async (id, status) => {
+    if (saving) return;
+    setMoved((previous) => new Set(previous).add(id));
+    setMoving({ id, status });
+    try {
+      await moveTask(id, status);
+    } finally {
+      setMoving(null);
+    }
+  };
+  const { drag, start: startDrag, consumeClick } = useTaskDrag(move);
+  const columnIndex = (status) => COLUMNS.findIndex((col) => col.id === status);
   const assignees = [...new Set(tasks.map((task) => task.assignee))].sort();
 
   const kpis = useMemo(() => {
@@ -86,9 +142,17 @@ export default function TasksPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t("Tasks & Deadlines")}
-        subtitle={t("Assign, prioritize, and track work across service teams.")}
-        actions={canAssign && <PrimaryButton onClick={() => openModal('createTask')}>{t("Create Task")}</PrimaryButton>}
+        title={t("Tasks")}
+        subtitle={t(canAssign
+          ? "Your team’s work and deadlines. Drag a card to change its status."
+          : "Work given to you. Drag a card to change its status.")}
+        actions={(canExport || canAssign) && (
+          <>
+            <TransferMenu kind="tasks" data={filteredTasks} note={t('Exports the rows that match the current search and filters.')}
+              canExport={canExport} canImport={canAssign} />
+            {canAssign && <PrimaryButton onClick={() => openModal('createTask')}>{t("New task")}</PrimaryButton>}
+          </>
+        )}
       />
 
       {/* KPI Row */}
@@ -99,7 +163,7 @@ export default function TasksPage() {
           iconText="text-[#0F6B66]"
           label={t("Open tasks")}
           value={kpis.open}
-          subtext={t("Across all teams")}
+          subtext={t(canAssign ? "Across all teams" : "Assigned to you")}
           subtextColor="text-[#0F6B66]"
         />
         <KpiCard
@@ -138,18 +202,21 @@ export default function TasksPage() {
           <SearchInput
             value={search}
             onChange={setSearch}
-            placeholder={t("Search tasks, clients, or employees...")}
+            placeholder={t(canAssign ? "Search tasks, clients, or employees..." : "Search tasks or clients...")}
             className="sm:w-72"
           />
-          <FilterSelect
-            value={assigneeFilter}
-            onChange={setAssigneeFilter}
-            options={[
-              { value: 'ALL', label: 'All team members' },
-              ...assignees.map((name) => ({ value: name, label: name })),
-            ]}
-            className="sm:w-48"
-          />
+          {/* Agents load only their own tasks, so a team filter would offer one name. */}
+          {canAssign && (
+            <FilterSelect
+              value={assigneeFilter}
+              onChange={setAssigneeFilter}
+              options={[
+                { value: 'ALL', label: 'All team members' },
+                ...assignees.map((name) => ({ value: name, label: name })),
+              ]}
+              className="sm:w-48"
+            />
+          )}
           <button
             type="button"
             aria-pressed={overdueOnly}
@@ -160,11 +227,21 @@ export default function TasksPage() {
                 : 'bg-white border-[#E5E1ED] text-[#5A5268] hover:bg-[#F8F7FA]'
             }`}
           >
-            {overdueOnly ? t("Showing Overdue Only") : t("Overdue Only")}
+            {overdueOnly ? t("Showing overdue only") : t("Overdue only")}
           </button>
         </div>
 
-        <div className="inline-flex items-center rounded-xl bg-[#F5F4F8] p-1 self-start md:self-auto">
+        <div className="flex flex-wrap items-center gap-3 self-start md:self-auto">
+        {viewMode === 'board' && (
+          <FilterSelect
+            label="Cards per column"
+            value={cardLimit}
+            onChange={chooseLimit}
+            options={LIMITS.map((value) => ({ value, label: value === 'all' ? 'Show all cards' : t`Show ${value} per column` }))}
+            className="w-48"
+          />
+        )}
+        <div className="inline-flex items-center rounded-xl bg-[#F5F4F8] p-1">
           <button
             type="button"
             onClick={() => setViewMode('board')}
@@ -185,148 +262,203 @@ export default function TasksPage() {
                 : 'text-[#766E84] hover:text-[#1E1926]'
             }`}
           >
-            <List className="w-3.5 h-3.5" /> {t("Team List")}
+            <List className="w-3.5 h-3.5" /> {t(canAssign ? "Team List" : "List")}
           </button>
+        </div>
         </div>
       </div>
 
-      {/* Kanban Board View */}
-      {viewMode === 'board' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
-          {COLUMNS.map((col) => {
-            const colTasks = filteredTasks.filter((t) => t.status === col.id);
-            return (
-              <section
-                key={col.id}
-                aria-label={t(col.label)}
-                className={`task-board-column min-h-[420px] min-w-0 rounded-2xl border p-3.5 ${col.accent}`}
-              >
-                <div className="flex items-center justify-between px-1 pb-3">
-                  <h3><StatusBadge label={col.label} className="py-1!" /></h3>
-                  <span className="text-xs font-semibold text-[#766E84] tabular-nums">
-                    {colTasks.length}
-                  </span>
-                </div>
-
-                <div className="space-y-3">
-                  {colTasks.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-[#DDD7E8] py-8 text-center text-xs text-[#8E869C]">
-                      {t("No tasks")}
-                    </div>
-                  ) : (
-                    colTasks.map((task) => (
-                      <div
-                        key={task.id}
-                        onClick={() => setSelectedId(task.id)}
-                        tabIndex={0}
-                        role="button"
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            setSelectedId(task.id);
-                          }
-                        }}
-                        className="bg-white rounded-2xl border border-[#ECE9F1] p-4 shadow-[0_1px_2px_rgba(25,12,42,0.03)] hover:border-[#D7CEE4] transition-all cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between gap-2 mb-2.5">
-                          <StatusBadge label={task.priority} />
-                          {task.reminderSentAt && (
-                            <span className="text-[10px] font-semibold text-[#0F6B66]">
-                              {t("Reminded")}
-                            </span>
-                          )}
-                        </div>
-                        <h4 className="text-[13.5px] font-bold text-[#1E1926] leading-snug">
-                          {task.title}
-                        </h4>
-                        <p className="text-xs text-[#766E84] mt-1">{task.clientName}</p>
-
-                        <div className="mt-4 pt-2.5 border-t border-[#F5F3F8] flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <AvatarMonogram
-                              initials={task.assigneeInitials}
-                              bg="bg-[#F3ECF8]"
-                              text="text-[#4F2170]"
-                              size="sm"
-                            />
-                            <span className="text-xs text-[#5A5268] truncate">
-                              {task.assignee}
-                            </span>
-                          </div>
-                          <TaskDeadline task={task} compact className="items-end text-right" />
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </section>
-            );
-          })}
-        </div>
-      ) : (
-        /* Team List View */
-        <div className="bg-white rounded-2xl border border-[#ECE9F1] shadow-[0_1px_2px_rgba(25,12,42,0.03)] overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold tracking-wider text-[#8E869C] uppercase">
-                  <th className="py-3.5 px-6">{t("Task")}</th>
-                  <th className="py-3.5 px-4">{t("Client")}</th>
-                  <th className="py-3.5 px-4">{t("Assigned Employee")}</th>
-                  <th className="py-3.5 px-4">{t("Deadline")}</th>
-                  <th className="py-3.5 px-4">{t("Priority")}</th>
-                  <th className="py-3.5 px-4">{t("Status")}</th>
-                  <th className="py-3.5 px-6 text-right">{t("Actions")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F1EFF5] text-sm">
-                {filteredTasks.map((task) => (
-                  <tr
-                    key={task.id}
-                    onClick={() => setSelectedId(task.id)}
-                    className="hover:bg-[#FAF9FC] cursor-pointer"
-                  >
-                    <td className="py-3.5 px-6">
-                      <p className="font-semibold text-[#1E1926]">{task.title}</p>
-                      <p className="text-xs text-[#766E84]">{task.serviceName}</p>
-                    </td>
-                    <td className="py-3.5 px-4 text-xs text-[#3E374B]">{task.clientName}</td>
-                    <td className="py-3.5 px-4">
-                      <div className="flex items-center gap-2">
-                        <AvatarMonogram
-                          initials={task.assigneeInitials}
-                          size="sm"
-                        />
-                        <span className="text-xs text-[#3E374B]">{task.assignee}</span>
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4"><TaskDeadline task={task} /></td>
-                    <td className="py-3.5 px-4"><StatusBadge label={task.priority} /></td>
-                    <td className="py-3.5 px-4">
-                      <StatusBadge label={task.status} actionLabel={task.title} onClick={(event) => {
-                        event.stopPropagation();
-                        setSelectedId(task.id);
-                      }} />
-                    </td>
-                    <td
-                      className="py-3.5 px-6 text-right"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {canAssign && task.status !== 'Completed' && <button
-                        type="button"
-                        onClick={() => sendTaskReminder(task.id)}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
-                      >
-                        <Bell className="w-3.5 h-3.5" /> {t("Remind")}
-                      </button>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <SelectableList rows={filteredTasks} kind="tasks" describe={r => [r.title, r.clientName, t(r.status)].filter(Boolean).join(' · ')}>
+        {/* Kanban Board View */}
+        <p id="task-move-hint" className="sr-only">
+          {t("Drag the card to another column, or press Shift with the left or right arrow key to move it.")}
+        </p>
+        {drag && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed z-50 rotate-2 rounded-2xl border border-[#D7CEE4] bg-white p-4 shadow-[0_18px_40px_rgba(25,12,42,0.22)]"
+            style={{ left: drag.x - drag.offsetX, top: drag.y - drag.offsetY, width: drag.width }}
+          >
+            <p className="text-[13.5px] font-bold text-[#1E1926] leading-snug">{drag.title}</p>
+            <p className="text-xs text-[#766E84] mt-1">{drag.clientName}</p>
+            {drag.over && drag.over !== drag.status && (
+              <p className="mt-2 text-[11px] font-semibold text-[#4F2170]">{t`Move to ${t(drag.over)}`}</p>
+            )}
           </div>
-        </div>
-      )}
+        )}
+        {viewMode === 'board' ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
+            {COLUMNS.map((col) => {
+              const colTasks = filteredTasks.filter((t) => t.status === col.id).sort(byDeadline(col.id));
+              const showAll = cardLimit === 'all' || expanded.has(col.id);
+              const shown = showAll ? colTasks : colTasks.filter((task, index) => index < Number(cardLimit) || moved.has(task.id));
+              const hidden = colTasks.length - shown.length;
+              return (
+                <section
+                  key={col.id}
+                  aria-label={t(col.label)}
+                  data-task-column={col.id}
+                  className={`task-board-column min-h-[420px] min-w-0 rounded-2xl border p-3.5 transition-shadow ${col.accent} ${
+                    drag && drag.over === col.id && drag.status !== col.id ? 'task-board-drop ring-2 ring-[#6A3A8C]' : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between px-1 pb-3">
+                    <h3><StatusBadge label={col.label} className="py-1!" /></h3>
+                    <span className="text-xs font-semibold text-[#766E84] tabular-nums">
+                      {hidden > 0 ? t`${shown.length} of ${colTasks.length}` : colTasks.length}
+                    </span>
+                  </div>
+
+                  <div className="space-y-3">
+                    {colTasks.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-[#DDD7E8] py-8 text-center text-xs text-[#8E869C]">
+                        {drag && drag.status !== col.id ? t("Drop a task here") : t("No tasks")}
+                      </div>
+                    ) : (
+                      shown.map((task) => (
+                        <div
+                          key={task.id}
+                          onClick={() => { if (!consumeClick()) setSelectedId(task.id); }}
+                          onPointerDown={canMove(task) ? (event) => startDrag(event, task) : undefined}
+                          onContextMenu={canMove(task) ? (event) => { if (event.nativeEvent.pointerType !== 'mouse') event.preventDefault(); } : undefined}
+                          tabIndex={0}
+                          role="button"
+                          aria-describedby={canMove(task) ? 'task-move-hint' : undefined}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              setSelectedId(task.id);
+                            }
+                            const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+                            if (step && event.shiftKey && canMove(task)) {
+                              event.preventDefault();
+                              const next = COLUMNS[columnIndex(task.status) + step];
+                              if (next) move(task.id, next.id);
+                            }
+                          }}
+                          className={`task-card bg-white rounded-2xl border border-[#ECE9F1] p-4 shadow-[0_1px_2px_rgba(25,12,42,0.03)] hover:border-[#D7CEE4] transition-all select-none ${
+                            canMove(task) ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                          } ${drag?.id === task.id ? 'opacity-40' : ''} ${moving?.id === task.id ? 'animate-pulse' : ''}`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-2.5">
+                            <span className="flex items-center gap-1.5">
+                              <RowCheck row={task} />
+                              {canMove(task) && <GripVertical className="w-3.5 h-3.5 text-[#8E869C]" aria-hidden="true" />}
+                              <StatusBadge label={task.priority} />
+                            </span>
+                            {task.reminderSentAt && (
+                              <span className="text-[10px] font-semibold text-[#0F6B66]">
+                                {t("Reminded")}
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="text-[13.5px] font-bold text-[#1E1926] leading-snug">
+                            {task.title}
+                          </h4>
+                          <p className="text-xs text-[#766E84] mt-1">{task.clientName}</p>
+
+                          <div className="mt-4 pt-2.5 border-t border-[#F5F3F8] flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <AvatarMonogram
+                                initials={task.assigneeInitials}
+                                src={photoByName[task.assignee]}
+                                bg="bg-[#F3ECF8]"
+                                text="text-[#4F2170]"
+                                size="sm"
+                              />
+                              <span className="text-xs text-[#5A5268] truncate">
+                                {task.assignee}
+                              </span>
+                            </div>
+                            <TaskDeadline task={task} compact className="items-end text-right" />
+                          </div>
+                        </div>
+                      ))
+                    )}
+                    {(hidden > 0 || (expanded.has(col.id) && colTasks.length > Number(cardLimit))) && (
+                      <button
+                        type="button"
+                        onClick={() => toggleColumn(col.id)}
+                        aria-expanded={showAll}
+                        className="w-full rounded-xl border border-dashed border-[#D7CEE4] py-2.5 text-xs font-semibold text-[#4F2170] hover:bg-white/70 cursor-pointer"
+                      >
+                        {hidden > 0 ? t`Show ${hidden} more` : t('Show fewer')}
+                      </button>
+                    )}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        ) : (
+          /* Team List View */
+          <div className="bg-white rounded-2xl border border-[#ECE9F1] shadow-[0_1px_2px_rgba(25,12,42,0.03)] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold tracking-wider text-[#8E869C] uppercase">
+                    <th scope="col" className="w-9" aria-label={t('Select')} />
+                    <th className="py-3.5 pl-4 pr-3 sm:px-6">{t("Task")}</th>
+                    <th className="hidden md:table-cell py-3.5 px-4">{t("Client")}</th>
+                    {canAssign && <th className="hidden lg:table-cell py-3.5 px-4">{t("Assigned Employee")}</th>}
+                    <th className="py-3.5 px-3 sm:px-4">{t("Deadline")}</th>
+                    <th className="hidden lg:table-cell py-3.5 px-4">{t("Priority")}</th>
+                    <th className="py-3.5 pl-3 pr-4 sm:px-4">{t("Status")}</th>
+                    {canAssign && <th className="hidden sm:table-cell py-3.5 px-6 text-right">{t("Actions")}</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1EFF5] text-sm">
+                  {filteredTasks.map((task) => (
+                    <tr
+                      key={task.id}
+                      onClick={() => setSelectedId(task.id)}
+                      className="hover:bg-[#FAF9FC] cursor-pointer"
+                    >
+                      <td className="w-9 pl-4"><RowCheck row={task} /></td>
+                      <td className="py-3.5 pl-4 pr-3 sm:px-6">
+                        <p className="font-semibold text-[#1E1926]">{task.title}</p>
+                        <p className="text-xs text-[#766E84]">{task.serviceName}</p>
+                        <p className="text-xs text-[#766E84] md:hidden">{task.clientName}</p>
+                      </td>
+                      <td className="hidden md:table-cell py-3.5 px-4 text-xs text-[#3E374B]">{task.clientName}</td>
+                      {canAssign && <td className="hidden lg:table-cell py-3.5 px-4">
+                        <div className="flex items-center gap-2">
+                          <AvatarMonogram
+                            initials={task.assigneeInitials}
+                                src={photoByName[task.assignee]}
+                            size="sm"
+                          />
+                          <span className="text-xs text-[#3E374B]">{task.assignee}</span>
+                        </div>
+                      </td>}
+                      <td className="py-3.5 px-3 sm:px-4"><TaskDeadline task={task} /></td>
+                      <td className="hidden lg:table-cell py-3.5 px-4"><StatusBadge label={task.priority} /></td>
+                      <td className="py-3.5 pl-3 pr-4 sm:px-4">
+                        <StatusBadge label={task.status} actionLabel={task.title} onClick={(event) => {
+                          event.stopPropagation();
+                          setSelectedId(task.id);
+                        }} />
+                      </td>
+                      {canAssign && <td
+                        className="hidden sm:table-cell py-3.5 px-6 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {task.status !== 'Completed' && <button
+                          type="button"
+                          onClick={() => sendTaskReminder(task.id)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
+                        >
+                          <Bell className="w-3.5 h-3.5" /> {t("Remind")}
+                        </button>}
+                      </td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </SelectableList>
 
       {/* Task Detail Modal */}
       <Modal
@@ -370,7 +502,7 @@ export default function TasksPage() {
             </div>
 
             <div>
-              <p className="text-xs font-semibold text-[#1E1926] mb-2">{t("Update Task Status")}</p>
+              <p className="text-xs font-semibold text-[#1E1926] mb-2">{t("Change status")}</p>
               <div className="flex flex-wrap gap-2">
                 {COLUMNS.map((col) => (
                   <StatusChoice
@@ -383,6 +515,8 @@ export default function TasksPage() {
                 ))}
               </div>
             </div>
+
+            {selectedTask.status === 'Completed' && selectedTask.clientId && canMove(selectedTask) && <TaskReportPanel key={selectedTask.id} task={selectedTask} />}
 
             <div className="flex flex-wrap gap-2 justify-end items-center pt-3 border-t border-[#ECE9F1]">
               {canAssign && selectedTask.status !== 'Completed' && (

@@ -4,20 +4,22 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from http.cookies import SimpleCookie
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from crm import access, cache, chat, database
+from crm import access, billing_documents, cache, chat, client_delivery, company_members, consultation_messages, contact_messages, database, deletion, drive, export_documents, files, imports, photos, primary_contacts, profile_requests, receipt_links, service_requests, stalwart_settings, tax_calendar, telegram, telegram_app, telegram_bot, telegram_chat
 from crm import repository as db
-from crm.config import DATABASE
 from crm.database import INTEGRITY_ERRORS
+from crm.environment import getenv
 
 from . import campaign_routes
 
 LOGGER = logging.getLogger(__name__)
-COOKIE_NAME = "shalom_session"
+# Company details, colleagues and the primary contact in the portal belong to the company admin.
+ONLY_COMPANY_ADMIN = "Only your company admin can do this."
+COOKIE_NAME = "helot_session"
+LEGACY_COOKIE_NAME = "shalom_session"
 MODULES = {
     "clients": "clientsView",
     "engagements": "servicesManage",
@@ -36,15 +38,20 @@ WRITE_MODULES = {
 }
 
 
-def _cookie(token: str, age: int, secure: bool) -> str:
-    value = f"{COOKIE_NAME}={token}; Max-Age={age}; Path=/; HttpOnly; SameSite=Lax"
-    return f"{value}; Secure" if secure or os.getenv("SHALOM_SECURE_COOKIE") == "1" else value
+def _cookie(token: str, age: int, secure: bool, embedded: bool = False) -> str:
+    value = f"{COOKIE_NAME}={token}; Max-Age={age}; Path=/; HttpOnly"
+    if not (secure or getenv("HELOT_SECURE_COOKIE") == "1"):
+        return f"{value}; SameSite=Lax"
+    # Telegram Web opens Mini Apps in an iframe. A partitioned SameSite=None cookie keeps that session
+    # inside Telegram's frame. Writes still need a JSON body, which other sites cannot send without CORS.
+    return f"{value}; SameSite=None; Secure; Partitioned" if embedded else f"{value}; SameSite=Lax; Secure"
 
 
 def _session_token(raw_cookie: str) -> str:
     cookies = SimpleCookie()
     cookies.load(raw_cookie)
-    return cookies[COOKIE_NAME].value if COOKIE_NAME in cookies else ""
+    name = COOKIE_NAME if COOKIE_NAME in cookies else LEGACY_COOKIE_NAME
+    return cookies[name].value if name in cookies else ""
 
 
 def _agent_assignment_name(user: dict) -> str | None:
@@ -89,9 +96,24 @@ def _access_snapshot(user: dict) -> dict:
     }
     if role == access.MANAGER:
         result["users"] = [
-            {key: member[key] for key in ("id", "name", "status", "department")}
+            {key: member[key] for key in ("id", "name", "status", "department", "photo")}
             for member in snapshot["users"] if member["role"] != access.USER
         ]
+    # Staff pictures by account name, for task assignees, service agents and the activity feed.
+    result["staffPhotos"] = {
+        member["name"]: member["photo"]
+        for member in snapshot["users"] if member["role"] != access.USER and member["photo"]
+    }
+    # Portal accounts of the companies this person can see, for the client Users tab.
+    result["portalAccounts"] = [
+        {
+            "id": member["id"], "initials": member["initials"], "name": member["name"], "email": member["email"],
+            "status": member["status"], "lastLogin": member["lastLogin"], "clientId": member["customerClientId"],
+            "photo": member["photo"], "companyAdmin": member["companyAdmin"],
+        }
+        for member in snapshot["users"]
+        if member["role"] == access.USER and member["customerClientId"] in client_ids
+    ]
     for module in ("engagements", "documents", "tasks", "communications", "invoices"):
         records = snapshot[module] if access.allows(role, MODULES[module]) else []
         if not full_access:
@@ -103,6 +125,21 @@ def _access_snapshot(user: dict) -> dict:
         if module == "engagements" and not access.allows(role, "contractsManage"):
             records = [{**record, "fee": ""} for record in records]
         result[module] = records
+    # Requests from the portal go to the people who can assign services.
+    result["serviceRequests"] = [
+        item for item in snapshot.get("serviceRequests", [])
+        if access.allows(role, "contractsManage") and (full_access or item["clientId"] in client_ids)
+    ]
+    # Company detail changes from the portal go to the people who can edit client profiles.
+    result["profileRequests"] = [
+        item for item in snapshot.get("profileRequests", [])
+        if access.allows(role, "clientsEdit") and (full_access or item["clientId"] in client_ids)
+    ]
+    # Completed services waiting to be billed, for the people who issue bills.
+    result["unbilledServices"] = [
+        item for item in snapshot.get("unbilledServices", [])
+        if access.allows(role, "billingManage") and (full_access or item["clientId"] in client_ids)
+    ]
     if access.allows(role, "userAdmin"):
         result["rolePermissions"] = {name: access.permissions(name) for name in access.ROLE_PERMISSIONS}
     if access.allows(role, "historyView") and not access.allows(role, "billingManage"):
@@ -129,6 +166,138 @@ def _before_cursor(query: dict) -> int | None:
     return int(before)
 
 
+def _file(file, missing):
+    """A stored file, streamed by the server layer (api/server.py) as a forced download."""
+    return (200, file, {"Cache-Control": "private, no-store"}) if file else response(404, {"error": missing})
+
+
+# Receipts opened from a shared link: never indexed, and the link never leaks to another site.
+PUBLIC_HEADERS = {"X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer"}
+# The invoice PDF, or a receipt PDF and its share link (/link, /link/stop), after the documents path.
+BILLING_DOCUMENT = r"/(?:document|receipts/([\w-]+)(?:/(link)(?:/(stop))?)?)"
+
+
+def _billing_document(method, client_id, invoice_id, payment_id, link, stop, user):
+    """An invoice or receipt PDF, or a receipt's share link, for one of the company's issued invoices.
+
+    The portal reaches this for its own company and billing staff for clients they can see.
+    """
+    record = client_delivery.billing_record(client_id, invoice_id, payment_id)
+    if not record:
+        return response(404, {"error": "Record not found."})
+    invoice, payment, client = record
+    if not link:
+        if method != "GET":
+            return response(404, {"error": "Record or page not found."})
+        document = billing_documents.receipt_file(invoice, payment, client) if payment else billing_documents.invoice_file(invoice, client)
+        return _file(document, "Record not found.")
+    if method == "GET" and not stop:
+        return response(200, {"link": receipt_links.current(payment["id"], user)})
+    if method == "POST" and not stop:
+        return response(200, {"link": receipt_links.share(payment["id"], client_id, payment["receiptNumber"], user)})
+    if method == "POST":
+        receipt_links.stop(payment["id"], client_id, payment["receiptNumber"], user)
+        return response(200, {"link": None})
+    return response(404, {"error": "Record or page not found."})
+
+
+def _shared_receipt(method, token, pdf):
+    """A receipt opened from a share link, without signing in: its details, or the PDF."""
+    link = receipt_links.opened(token) if method == "GET" else None
+    record = link and client_delivery.billing_record(link["client_id"], link["invoice_id"], link["payment_id"])
+    if not record:
+        return response(404, {"error": "This receipt link is not available. It may have expired or been turned off."}, PUBLIC_HEADERS)
+    invoice, payment, client = record
+    if pdf:
+        return 200, billing_documents.receipt_file(invoice, payment, client), {"Cache-Control": "private, no-store", **PUBLIC_HEADERS}
+    return response(200, receipt_links.public_receipt(invoice, payment, client, link), PUBLIC_HEADERS)
+
+
+def upload(stream, length: int, content_type: str, encoded_name: str, cookie: str) -> tuple:
+    """POST /api/uploads: stream one raw file (up to 1 GiB) to disk and return its upload ID.
+
+    The body is the file itself (application/octet-stream) and X-File-Name carries the
+    URL-encoded name. That custom header also means a cross-site page cannot send this
+    request without a CORS preflight, which the API never grants.
+    """
+    try:
+        user = db.session_user(_session_token(cookie))
+        if not user:
+            return response(401, {"error": "Sign in to access the workspace."})
+        if content_type.split(";", 1)[0].strip() != "application/octet-stream" or not encoded_name:
+            return response(415, {"error": "Send the file as application/octet-stream with its name."})
+        if not 0 < length <= files.MAX_UPLOAD_BYTES:
+            return response(413, {"error": "Files must be between 1 byte and 1 GB."})
+        return response(201, files.receive(database.get_connection, stream, length, unquote(encoded_name), user["id"]))
+    except ValueError as exc:
+        return response(400, {"error": str(exc)})
+    except OSError:
+        LOGGER.exception("Upload could not be stored")
+        return response(500, {"error": "The file could not be saved on the server."})
+
+
+def _drive_viewer(user) -> drive.Viewer:
+    """Who is browsing Files: a portal account's company, or the clients a staff member works with."""
+    role = access.normalize_role(user["role"])
+    if role == access.USER:
+        return drive.Viewer(user["id"], user["name"], role, db.customer_client_id(user["id"]))
+    clients = _visible_clients(user, db.list_clients(), _agent_assignment_name(user)) if access.allows(role, "clientsView") else []
+    return drive.Viewer(user["id"], user["name"], role, client_ids=frozenset(client["id"] for client in clients),
+                        sees_documents=access.allows(role, "confidentialDocs"),
+                        sees_messages=access.allows(role, "communicationsManage"))
+
+
+def _drive_sent(method, client_id, kind, file_id, user):
+    """Download a file a client sent (Files → a client's folder → Sent by the client)."""
+    viewer = _drive_viewer(user)
+    if not viewer.staff:
+        return response(403, {"error": "Your role does not have access to this area."})
+    if method != "GET":
+        return response(404, {"error": "Record or page not found."})
+    return _file(drive.sent_file(viewer, client_id, kind, file_id), "File not found.")
+
+
+def _drive(method, kind, item_id, action, query, payload, user):
+    """Files: My files, team folders, client folders and shared items (crm/drive.py). Portal accounts
+    only view their company's folder and what is shared with their company."""
+    viewer = _drive_viewer(user)
+    if not viewer.staff and not viewer.client_id:
+        return response(403, {"error": "Your role does not have access to this area."})
+    missing = response(404, {"error": "File or folder not found."})
+    try:
+        if kind is None:
+            if method != "GET":
+                return response(404, {"error": "Record or page not found."})
+            place, folder = query.get("place", [""])[0], query.get("folder", [""])[0]
+            listing = drive.browse(viewer, place, folder)
+            return response(200, listing) if listing else missing
+        if kind == "items" and item_id and action == "download" and method == "GET":
+            return _file(drive.download(viewer, item_id), "File not found.")
+        if not viewer.staff:
+            return response(403, {"error": "Your role does not allow that change."})
+        if kind == "share-targets" and not item_id and method == "GET":
+            clients = _visible_clients(user, db.list_clients(), _agent_assignment_name(user))
+            return response(200, drive.share_targets(viewer, clients))
+        if kind == "folders" and not item_id and method == "POST":
+            return response(201, drive.create_folder(viewer, payload))
+        if kind == "files" and not item_id and method == "POST":
+            return response(201, drive.add_file(viewer, payload))
+        if kind == "items" and item_id:
+            if action is None and method == "PATCH":
+                return response(200, drive.rename(viewer, item_id, payload))
+            if action == "delete" and method == "POST":
+                return response(200, drive.delete(viewer, item_id))
+            if action == "shares" and method == "GET":
+                return response(200, drive.get_shares(viewer, item_id))
+            if action == "shares" and method == "PUT":
+                return response(200, drive.set_shares(viewer, item_id, payload, set(viewer.client_ids)))
+        return response(404, {"error": "Record or page not found."})
+    except drive.NotFound:
+        return missing
+    except drive.Forbidden as exc:
+        return response(403, {"error": str(exc)})
+
+
 def _resource_or_missing(resource, key):
     return response(200, {key: resource}) if resource is not None else response(404, {"error": "Record not found."})
 
@@ -147,19 +316,28 @@ def _chat_route(method, path, query, payload, user):
 
     if path == "/api/chat":
         if method == "GET":
-            return response(200, {"threads": chat.list_threads(client_ids)})
+            return response(200, {"threads": chat.list_threads(client_ids, user["id"])})
         if method == "POST":
-            return _resource_or_missing(chat.open_thread(payload.get("clientId"), client_ids), "thread")
-    match = re.fullmatch(r"/api/chat/([\w-]+)(?:/(messages)(?:/([\w-]+)/attachment)?)?", path)
+            return _resource_or_missing(chat.open_thread(
+                payload.get("clientId"), client_ids, subject=payload.get("subject"), fresh=payload.get("new") is True, user=user,
+            ), "thread")
+    draft = re.fullmatch(r"/api/chat/([\w-]+)/draft", path)
+    if draft and method == "PUT":
+        saved = chat.save_draft(draft[1], client_ids, payload, user)
+        return response(200, saved) if saved is not None else response(404, {"error": "Conversation not found."})
+    match = re.fullmatch(r"/api/chat/([\w-]+)(?:/(messages)(?:/([\w-]+)/(attachment|delete))?)?", path)
     if match:
-        thread_id, messages, message_id = match.groups()
-        if method == "GET" and message_id:
+        thread_id, messages, message_id, action = match.groups()
+        if method == "POST" and action == "delete":
+            deleted = chat.delete_message(thread_id, message_id, client_ids, user)
+            return response(200, {"deleted": True}) if deleted else response(404, {"error": "Message not found."})
+        if method == "GET" and action == "attachment":
             file = chat.get_attachment(thread_id, message_id, client_ids)
-            return response(200, file) if file else response(404, {"error": "Attachment not found."})
+            return _file(file, "Attachment not found.")
         if method == "POST" and messages and not message_id:
             return _resource_or_missing(chat.send_message(thread_id, client_ids, payload, user), "message")
         if method == "GET" and not messages:
-            detail = chat.read_thread(thread_id, client_ids, _before_cursor(query))
+            detail = chat.read_thread(thread_id, client_ids, _before_cursor(query), user["id"])
             return response(200, detail) if detail else response(404, {"error": "Conversation not found."})
         if method == "PATCH" and not messages and access.allows(role, "communicationsManage"):
             return _resource_or_missing(chat.update_archive(thread_id, client_ids, payload.get("archived"), user), "thread")
@@ -167,26 +345,174 @@ def _chat_route(method, path, query, payload, user):
 
 
 def _staff_chat_route(method, path, query, payload, user):
+    # Staff message staff; portal users message colleagues from their own company.
+    company = None
     if not access.allows(user["role"], "internalChat"):
-        return response(403, {"error": "Your role does not have access to this area."})
+        company = db.customer_client_id(user["id"]) if access.allows(user["role"], "portalAccess") else ""
+        if not company:
+            return response(403, {"error": "Your role does not have access to this area."})
     user_id = user["id"]
     if path == "/api/internal-chat":
         if method == "GET":
-            return response(200, chat.staff_inbox(user_id))
+            return response(200, chat.staff_inbox(user_id, company))
         if method == "POST":
-            return _resource_or_missing(chat.open_staff_thread(user_id, payload.get("recipientId")), "thread")
-    match = re.fullmatch(r"/api/internal-chat/([\w-]+)(?:/(messages)(?:/([\w-]+)/attachment)?)?", path)
+            return _resource_or_missing(chat.open_staff_thread(
+                user_id, payload.get("recipientId"), company, subject=payload.get("subject"), fresh=payload.get("new") is True,
+            ), "thread")
+    draft = re.fullmatch(r"/api/internal-chat/([\w-]+)/draft", path)
+    if draft and method == "PUT":
+        saved = chat.save_staff_draft(draft[1], payload, user)
+        return response(200, saved) if saved is not None else response(404, {"error": "Conversation not found."})
+    match = re.fullmatch(r"/api/internal-chat/([\w-]+)(?:/(messages)(?:/([\w-]+)/(attachment|delete))?)?", path)
     if match:
-        thread_id, messages, message_id = match.groups()
-        if method == "GET" and message_id:
+        thread_id, messages, message_id, action = match.groups()
+        if method == "POST" and action == "delete":
+            deleted = chat.delete_staff_message(thread_id, message_id, user)
+            return response(200, {"deleted": True}) if deleted else response(404, {"error": "Message not found."})
+        if method == "GET" and action == "attachment":
             file = chat.get_staff_attachment(thread_id, message_id, user_id)
-            return response(200, file) if file else response(404, {"error": "Attachment not found."})
+            return _file(file, "Attachment not found.")
         if method == "POST" and messages and not message_id:
-            return _resource_or_missing(chat.send_staff_message(thread_id, payload, user), "message")
+            return _resource_or_missing(chat.send_staff_message(thread_id, payload, user, company), "message")
         if method == "GET" and not messages:
-            detail = chat.read_staff_thread(thread_id, user_id, _before_cursor(query))
+            detail = chat.read_staff_thread(thread_id, user_id, _before_cursor(query), company)
             return response(200, detail) if detail else response(404, {"error": "Conversation not found."})
+        # Staff end and reopen their own conversations; colleague chats in the portal stay open.
+        if method == "PATCH" and not messages and company is None:
+            return _resource_or_missing(chat.update_staff_archive(thread_id, payload.get("archived"), user), "thread")
     return response(404, {"error": "Conversation or page not found."})
+
+
+def _portal_document_upload(method, document_id, payload, user):
+    if not access.allows(user["role"], "portalAccess"):
+        return response(403, {"error": "Your role does not have access to this area."})
+    if method != "POST":
+        return response(404, {"error": "Record or page not found."})
+    visible = _access_snapshot(user)
+    # Customers may only upload against checklist items shown in their own portal.
+    if not visible["clients"] or not any(item["id"] == document_id for item in visible["documents"]):
+        return response(404, {"error": "Record not found."})
+    if not db.submit_customer_document(document_id, visible["clients"][0]["id"], payload):
+        return response(404, {"error": "Record not found."})
+    return response(200, _access_snapshot(user))
+
+
+def _portal_service_request(method, request_id, action, payload, user):
+    if not access.allows(user["role"], "portalAccess"):
+        return response(403, {"error": "Your role does not have access to this area."})
+    client_id = db.customer_client_id(user["id"])
+    if method != "POST" or not client_id or bool(request_id) != bool(action):
+        return response(404, {"error": "Record or page not found."})
+    if request_id:
+        done = (service_requests.cancel if action == "cancel" else deletion.delete_service_request)(user, client_id, request_id)
+        if not done:
+            return response(404, {"error": "Record not found."})
+    else:
+        service_requests.submit(user, client_id, payload, db.list_services(), db._record_activity)
+    return response(200 if request_id else 201, _access_snapshot(user))
+
+
+def _logo_payload(payload):
+    if not isinstance(payload.get("logo"), str):
+        raise ValueError("Invalid request fields.")
+    return payload["logo"]
+
+
+def _photo(method, kind, record_id, user):
+    """GET /api/photos/{users|clients}/{id}: a picture the signed-in person may see.
+
+    Staff pictures are visible to everyone signed in. A portal account's picture and a
+    company logo follow company access: staff who can open that client, or people of
+    that company in the portal.
+    """
+    if method != "GET":
+        return response(404, {"error": "Record or page not found."})
+    role = user["role"]
+    company = db.customer_client_id(user["id"]) if access.allows(role, "portalAccess") else None
+
+    def can_see(client_id):
+        if company is not None:
+            return bool(client_id) and client_id == company
+        if not access.allows(role, "clientsView"):
+            return False
+        return access.allows(role, "clientsAll") or client_id in {
+            client["id"] for client in _visible_clients(user, db.list_clients(), _agent_assignment_name(user))
+        }
+
+    image = photos.file_for(kind, record_id, can_see)
+    if image is None:
+        return response(404, {"error": "Picture not found."})
+    return 200, files.FileBody(f"{kind[:-1]}-{record_id}.webp", content=image), {"Cache-Control": "private, max-age=86400"}
+
+
+def _portal_company(method, action, payload, user):
+    if not access.allows(user["role"], "portalAccess"):
+        return response(403, {"error": "Your role does not have access to this area."})
+    client_id = db.customer_client_id(user["id"])
+    if method != ("POST" if action else "PATCH") or not client_id:
+        return response(404, {"error": "Record or page not found."})
+    if not db.is_company_admin(client_id, user["id"]):
+        return response(403, {"error": ONLY_COMPANY_ADMIN})
+    if action == "logo":
+        db.update_client_logo(client_id, _logo_payload(payload), user["name"])
+        return response(200, _access_snapshot(user))
+    if action:
+        if not profile_requests.cancel(user, client_id):
+            return response(404, {"error": "Record not found."})
+        return response(200, _access_snapshot(user))
+    profile_requests.submit(user, client_id, payload, db._record_activity, db.apply_client_update)
+    return response(200, _access_snapshot(user))
+
+
+def _portal_colleagues(method, member_id, action, payload, user):
+    """Portal Settings → Colleagues: everyone at the company sees the list; its admin changes it."""
+    if not access.allows(user["role"], "portalAccess"):
+        return response(403, {"error": "Your role does not have access to this area."})
+    client_id = db.customer_client_id(user["id"])
+    if not client_id:
+        return response(404, {"error": "Record or page not found."})
+    try:
+        if not member_id and method == "GET":
+            return response(200, company_members.members(client_id, user))
+        if not member_id and method == "POST":
+            return response(201, company_members.invite(client_id, user, payload))
+        if member_id and action == "invitation" and method == "POST":
+            return response(200, {"token": company_members.renew(client_id, user, member_id)})
+        if member_id and not action and method == "PATCH":
+            return response(200, company_members.set_status(client_id, user, member_id, payload.get("status")))
+    except company_members.NotAdmin:
+        return response(403, {"error": ONLY_COMPANY_ADMIN})
+    except LookupError:
+        return response(404, {"error": "Record not found."})
+    return response(404, {"error": "Record or page not found."})
+
+
+def _staff_profile_request(method, request_id, action, payload, user):
+    if method != "POST":
+        return response(404, {"error": "Record or page not found."})
+    if not access.allows(user["role"], "clientsEdit"):
+        return response(403, {"error": "Your role does not allow that change."})
+    request = profile_requests.find(request_id)
+    visible = {client["id"] for client in _visible_clients(user, db.list_clients(), _agent_assignment_name(user))}
+    if not request or request["clientId"] not in visible:
+        return response(404, {"error": "Record not found."})
+    if not profile_requests.decide(request_id, action == "approve", payload, user["name"], db._record_activity, db.apply_client_update):
+        return response(404, {"error": "Record not found."})
+    return response(200, _access_snapshot(user))
+
+
+def _staff_service_request(method, request_id, payload, user):
+    if method != "POST":
+        return response(404, {"error": "Record or page not found."})
+    if not access.allows(user["role"], "contractsManage"):
+        return response(403, {"error": "Your role does not allow that change."})
+    request = service_requests.find(request_id)
+    visible = {client["id"] for client in _visible_clients(user, db.list_clients(), _agent_assignment_name(user))}
+    if not request or request["clientId"] not in visible:
+        return response(404, {"error": "Record not found."})
+    if not service_requests.decline(request_id, payload, user["name"], db._record_activity):
+        return response(404, {"error": "Record not found."})
+    return response(200, _access_snapshot(user))
 
 
 def _route(method: str, path: str, query: dict, payload: dict, token: str, secure: bool) -> tuple:
@@ -194,8 +520,8 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
         database_ready = database.healthy()
         return response(200 if database_ready else 503, {
             "status": "ok" if database_ready else "unavailable",
-            "service": "shalom-crm",
-            "databaseMode": DATABASE.mode,
+            "service": "helot-crm",
+            "databaseMode": "production",
             "cacheStatus": cache.status(),
         })
 
@@ -211,12 +537,32 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
             "Set-Cookie": _cookie(new_token, db.SESSION_AGE, secure),
         })
 
+    if method == "POST" and path in ("/api/telegram/app/session", "/api/telegram/app/link"):
+        if path.endswith("/session"):
+            user, result = telegram_app.sign_in(payload.get("initData"), token)
+            if user is None:
+                return response(200, {"linked": False, "firstName": result["firstName"]})
+            new_token = result
+        else:
+            login = telegram_app.link(payload.get("initData"), payload.get("email", ""), payload.get("password", ""), token)
+            if not login:
+                return response(401, {"error": "Invalid email or password."})
+            user, new_token = login
+        return response(200, {**_access_snapshot(user), "linked": True}, {
+            "Set-Cookie": _cookie(new_token, db.SESSION_AGE, secure, embedded=True),
+        })
+
     if method == "POST" and path == "/api/auth/logout":
         db.delete_session(token)
         return response(200, {}, {"Set-Cookie": _cookie("", 0, secure)})
 
     if method == "POST" and path == "/api/reservations":
-        return response(201, {"reservation": db.create_reservation(payload)})
+        reservation = db.create_reservation(payload)
+        return response(201, {"reservation": reservation, "telegramLink": _booking_telegram_link(reservation)})
+
+    shared_receipt = re.fullmatch(r"/api/public/receipts/([^/]+)(/pdf)?", path)
+    if shared_receipt:
+        return _shared_receipt(method, shared_receipt[1], bool(shared_receipt[2]))
 
     if method == "PATCH" and path == "/api/me/settings":
         if token:
@@ -230,15 +576,279 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
         return response(401, {"error": "Sign in to access the workspace."})
     role = user["role"]
     payload["actor"] = user["name"]
+    # Uploads are attached only by the account that sent them (crm/files.claim).
+    payload["uploaderId"] = user["id"]
+
+    if method == "POST" and path == "/api/telegram/app/unlink":
+        telegram_app.unlink(user["id"])
+        db.delete_session(token)
+        return response(200, {}, {"Set-Cookie": _cookie("", 0, secure, embedded=True)})
+
+    if path in ("/api/admin/telegram/app", "/api/admin/telegram/app/disconnect"):
+        if not access.allows(role, "userAdmin"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        if method == "GET" and path == "/api/admin/telegram/app":
+            return response(200, telegram_app.get_settings())
+        if method == "PUT" and path == "/api/admin/telegram/app":
+            return response(200, telegram_app.save_settings(payload))
+        if method == "POST" and path.endswith("/disconnect"):
+            return response(200, telegram_app.clear_settings())
+        return response(404, {"error": "Record or page not found."})
+
+    if path in ("/api/admin/telegram", "/api/admin/telegram/check", "/api/admin/telegram/disconnect"):
+        if not access.allows(role, "userAdmin"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        if method == "GET" and path == "/api/admin/telegram":
+            return response(200, {**telegram.get_settings(), "bot": telegram_bot.status()})
+        if method == "PUT" and path == "/api/admin/telegram":
+            status, result = telegram.save_token(payload)
+            if status == 200:
+                telegram_bot.remember_bot(result["botId"], result.get("username") or "")
+            return response(status, result)
+        if method == "POST" and path.endswith("/check"):
+            status, result = telegram.check_connection()
+            return response(status, result)
+        if method == "POST" and path.endswith("/disconnect"):
+            result = telegram.clear_token()
+            if not result["tokenConfigured"]:
+                telegram_bot.forget_bot()
+            return response(200, result)
+        return response(404, {"error": "Record or page not found."})
+
+    email_route = re.fullmatch(r"/api/admin/email/stalwart(?:/(check|disconnect))?", path)
+    if email_route:
+        if not access.allows(role, "userAdmin"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        action = email_route.group(1)
+        settings = stalwart_settings
+        if method == "GET" and action is None:
+            return response(200, settings.get_settings())
+        if method == "PUT" and action is None:
+            return response(200, settings.save_settings(payload))
+        if method == "POST" and action == "check":
+            status, result = settings.check_connection()
+            return response(status, result)
+        if method == "POST" and action == "disconnect":
+            return response(200, settings.clear_settings())
+        return response(404, {"error": "Record or page not found."})
 
     if method == "GET" and path == "/api/bootstrap":
         return response(200, _access_snapshot(user))
+
+    portal_billing = re.fullmatch(r"/api/portal/invoices/([\w-]+)" + BILLING_DOCUMENT, path)
+    if portal_billing:
+        if not access.allows(role, "portalAccess"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        client_id = db.customer_client_id(user["id"])
+        if not client_id:
+            return response(404, {"error": "Record not found."})
+        return _billing_document(method, client_id, portal_billing[1], *portal_billing.groups()[1:], user)
+
+    portal_delivery = re.fullmatch(r"/api/portal/(reports|invoices)(?:/([\w-]+)/(attachment|pay)(?:/([\w-]+))?)?", path)
+    if portal_delivery:
+        if not access.allows(role, "portalAccess"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        client_id = db.customer_client_id(user["id"])
+        if not client_id:
+            return response(404, {"error": "Record not found."})
+        resource, record_id, action, payment_id = portal_delivery.groups()
+        if resource == "reports":
+            if method == "GET" and not record_id:
+                return response(200, {"reports": client_delivery.list_reports(client_id)})
+            if method == "GET" and action == "attachment" and not payment_id:
+                return _file(client_delivery.report_attachment(record_id, {client_id}), "File not found.")
+        else:
+            preview = getenv("HELOT_PREVIEW_PAYMENTS") == "1"
+            if method == "POST" and action == "pay" and not payment_id:
+                if not preview:
+                    return response(403, {"error": "Preview payments are disabled."})
+                if payload.get("confirmPreview") is not True:
+                    raise ValueError("Confirm that this is a preview payment. No money will be charged.")
+                paid = db.record_payment(record_id, {
+                    "actor": user["name"], "paymentType": payload.get("paymentType", "Full"),
+                    "amount": payload.get("amount"), "requestId": payload.get("requestId", ""), "method": "Preview payment",
+                }, client_id=client_id, user_id=user["id"])
+                if paid is None:
+                    return response(404, {"error": "Record not found."})
+                return response(200, {"invoices": client_delivery.list_invoices(client_id), "previewPaymentsEnabled": preview})
+            if method == "GET" and not record_id:
+                return response(200, {"invoices": client_delivery.list_invoices(client_id), "previewPaymentsEnabled": preview})
+        return response(404, {"error": "Record or page not found."})
+
+    task_report = re.fullmatch(r"/api/tasks/([\w-]+)/report", path)
+    staff_report_file = re.fullmatch(r"/api/task-reports/([\w-]+)/attachment", path)
+    if task_report or staff_report_file:
+        if not access.allows(role, "tasksManage"):
+            return response(403, {"error": "Your role does not allow that change."})
+        visible = _access_snapshot(user)
+        client_ids = {client["id"] for client in visible["clients"]}
+        if staff_report_file and method == "GET":
+            return _file(client_delivery.report_attachment(staff_report_file[1], client_ids), "File not found.")
+        if task_report:
+            task = next((task for task in visible["tasks"] if task["id"] == task_report[1]), None)
+            if not task or not task["clientId"]:
+                return response(404, {"error": "Record not found."})
+            managing = access.allows(role, "tasksAssign")
+            if not managing and (task["assignee"] != user["name"] or not db.has_unique_staff_name(user["name"])):
+                return response(403, {"error": "Only the assigned agent or a task manager can share this report."})
+            if method == "GET":
+                return response(200, {"report": client_delivery.task_report(task_report[1])})
+            if method == "POST":
+                report = client_delivery.publish_report(task_report[1], payload, user, client_ids, None if managing else user["name"])
+                return _resource_or_missing(report, "report")
+        return response(404, {"error": "Record or page not found."})
     if path == "/api/chat" or path.startswith("/api/chat/"):
         return _chat_route(method, path, query, payload, user)
     if path == "/api/internal-chat" or path.startswith("/api/internal-chat/"):
         return _staff_chat_route(method, path, query, payload, user)
+    portal_document = re.fullmatch(r"/api/portal/documents/([\w-]+)", path)
+    if portal_document:
+        return _portal_document_upload(method, portal_document[1], payload, user)
+    # Published GDT due dates are public, so the client portal calendar shows them too.
+    if method == "GET" and path == "/api/calendar/tax-deadlines":
+        if access.allows(role, "clientsView") or access.allows(role, "portalAccess"):
+            return response(200, tax_calendar.list_deadlines())
+        return response(403, {"error": "Your role does not have access to this area."})
+    portal_files = re.fullmatch(r"/api/portal/files(?:/(document|message)/([\w-]+)(/delete)?)?", path)
+    if portal_files:
+        if not access.allows(role, "portalAccess"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        client_id = db.customer_client_id(user["id"])
+        if method != ("POST" if portal_files[3] else "GET") or not client_id:
+            return response(404, {"error": "Record or page not found."})
+        if portal_files[3]:
+            kind, file_id = portal_files[1], portal_files[2]
+            done = (deletion.delete_customer_upload(user, client_id, file_id) if kind == "document"
+                    else chat.delete_customer_message(client_id, file_id, user))
+            if not done:
+                return response(404, {"error": "File not found."})
+        if not portal_files[1] or portal_files[3]:
+            return response(200, {"files": db.list_customer_files(client_id, user["id"])})
+        return _file(db.get_customer_file(client_id, portal_files[1], portal_files[2]), "File not found.")
+    photo = re.fullmatch(r"/api/photos/(users|clients)/([\w-]+)", path)
+    if photo:
+        return _photo(method, photo[1], photo[2], user)
+    drive_sent = re.fullmatch(r"/api/drive/sent/([\w-]+)/(document|message)/([\w-]+)", path)
+    if drive_sent:
+        return _drive_sent(method, drive_sent[1], drive_sent[2], drive_sent[3], user)
+    drive_route = re.fullmatch(r"/api/drive(?:/(items|folders|files|share-targets)(?:/([\w-]+)(?:/(download|delete|shares))?)?)?", path)
+    if drive_route:
+        return _drive(method, drive_route[1], drive_route[2], drive_route[3], query, payload, user)
+    primary = re.fullmatch(r"/api/(?:clients/([\w-]+)|portal/company)/primary-contact", path)
+    if primary:
+        portal = primary[1] is None
+        if not access.allows(role, "portalAccess" if portal else "clientsEdit"):
+            return response(403, {"error": "Your role does not allow that change."})
+        if portal:
+            client_id = db.customer_client_id(user["id"])
+            if client_id and not db.is_company_admin(client_id, user["id"]):
+                return response(403, {"error": ONLY_COMPANY_ADMIN})
+        else:
+            visible = {c["id"] for c in _visible_clients(user, db.list_clients(), _agent_assignment_name(user))}
+            client_id = primary[1] if primary[1] in visible else None
+        if client_id:
+            if method == "GET":
+                people = primary_contacts.choices(client_id, portal, user)
+                if people is not None:
+                    return response(200, people)
+            if method == "POST" and primary_contacts.switch(client_id, payload, user, portal):
+                return response(200, _access_snapshot(user))
+        return response(404, {"error": "Record not found."})
+    settings = re.fullmatch(r"/api/settings/receipt-links(?:/([\w-]+)/(stop|preview))?", path)
+    if settings:
+        billing = access.allows(role, "billingManage")
+        if not billing and not access.allows(role, "portalAccess"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        staff_clients = [c["id"] for c in _visible_clients(user, db.list_clients())] if billing else []
+        if billing and "clientId" in query:
+            staff_clients = [cid for cid in staff_clients if cid == query["clientId"][0]]
+        if settings[2] == "preview":
+            if method != "GET":
+                return response(404, {"error": "Record or page not found."})
+            link = receipt_links.management(staff_clients, user, settings[1])
+            record = link and client_delivery.billing_record(link["client_id"], link["invoice_id"], link["payment_id"])
+            if not record:
+                return response(404, {"error": "Record not found."})
+            return response(200, receipt_links.public_receipt(*record, link))
+        if settings[1]:
+            if method != "POST" or not receipt_links.stop_by_id(settings[1], staff_clients, user):
+                return response(404, {"error": "Record not found."})
+        elif method == "PUT":
+            if not billing:
+                return response(403, {"error": "Your role does not allow that change."})
+            receipt_links.save_policy(payload)
+        elif method != "GET":
+            return response(404, {"error": "Record or page not found."})
+        return response(200, receipt_links.management(staff_clients, user))
+    portal_company = re.fullmatch(r"/api/portal/company(?:/(cancel-request|logo))?", path)
+    if portal_company:
+        return _portal_company(method, portal_company[1], payload, user)
+    colleagues = re.fullmatch(r"/api/portal/colleagues(?:/([\w-]+)(?:/(invitation))?)?", path)
+    if colleagues:
+        return _portal_colleagues(method, colleagues[1], colleagues[2], payload, user)
+    portal_request = re.fullmatch(r"/api/portal/service-requests(?:/([\w-]+)/(cancel|delete))?", path)
+    if portal_request:
+        return _portal_service_request(method, portal_request[1], portal_request[2], payload, user)
     if not access.allows(role, "clientsView"):
         return response(403, {"error": "Your role does not have access to this area."})
+    import_route = re.fullmatch(r"/api/imports/(clients|contacts|engagements|tasks)", path)
+    if import_route:
+        # Spreadsheet import: check the rows, or with `commit` add the ready ones in one transaction.
+        if method != "POST":
+            return response(404, {"error": "Record or page not found."})
+        if not access.allows(role, imports.PERMISSIONS[import_route[1]]):
+            return response(403, {"error": "Your role does not allow that change."})
+        visible = {client["id"] for client in _visible_clients(user, db.list_clients(), _agent_assignment_name(user))}
+        return response(200, imports.run(import_route[1], payload, user["name"], visible))
+    if path == "/api/exports/pdf":
+        # The rows and columns chosen in the export window, printed as a PDF table.
+        if method != "POST":
+            return response(404, {"error": "Record or page not found."})
+        if not access.allows(role, "reportsExport"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        try:
+            return _file(export_documents.export_pdf(payload), "Record not found.")
+        except export_documents.ExportError as error:
+            return response(400, {"error": str(error)})
+    staff_billing = re.fullmatch(r"/api/invoices/([\w-]+)" + BILLING_DOCUMENT, path)
+    if staff_billing:
+        if not access.allows(role, "billingManage"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        client_id = client_delivery.invoice_client(staff_billing[1])
+        visible = {client["id"] for client in _visible_clients(user, db.list_clients(), _agent_assignment_name(user))}
+        if client_id not in visible:
+            return response(404, {"error": "Record not found."})
+        return _billing_document(method, client_id, staff_billing[1], *staff_billing.groups()[1:], user)
+    client_payment = re.fullmatch(r"/api/clients/([\w-]+)/payments", path)
+    if client_payment:
+        # One payment across a company's open invoices (Billing → combined invoice).
+        if method != "POST":
+            return response(404, {"error": "Record or page not found."})
+        if not access.allows(role, "billingManage"):
+            return response(403, {"error": "Your role does not allow that change."})
+        client_id = client_payment.group(1)
+        visible = _access_snapshot(user)
+        if client_id not in {item["id"] for item in visible["clients"]}:
+            return response(404, {"error": "Client not found."})
+        if db.record_client_payment(client_id, payload) is None:
+            return response(404, {"error": "Record not found."})
+        return response(200, _access_snapshot(user))
+    client_logo = re.fullmatch(r"/api/clients/([\w-]+)/logo", path)
+    if client_logo:
+        if method != "POST":
+            return response(404, {"error": "Record or page not found."})
+        if not access.allows(role, "clientsEdit"):
+            return response(403, {"error": "Your role does not allow that change."})
+        visible = {client["id"] for client in _visible_clients(user, db.list_clients(), _agent_assignment_name(user))}
+        if client_logo[1] not in visible or not db.update_client_logo(client_logo[1], _logo_payload(payload), user["name"]):
+            return response(404, {"error": "Client not found."})
+        return response(200, _access_snapshot(user))
+    profile_request = re.fullmatch(r"/api/profile-requests/([\w-]+)/(approve|decline)", path)
+    if profile_request:
+        return _staff_profile_request(method, profile_request[1], profile_request[2], payload, user)
+    staff_request = re.fullmatch(r"/api/service-requests/([\w-]+)/decline", path)
+    if staff_request:
+        return _staff_service_request(method, staff_request[1], payload, user)
     if path == "/api/services":
         if method == "GET":
             if access.allows(role, "servicesManage"):
@@ -267,6 +877,69 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
         reservation = re.fullmatch(r"/api/reservations/([\w-]+)", path)
         if method == "PATCH" and reservation:
             return _resource_or_missing(db.update_reservation(reservation[1], payload), "reservation")
+        # Updates for the person who booked: channels and sent history, send, and a send's result.
+        booking_update = re.fullmatch(r"/api/reservations/([\w-]+)/messages(?:/([A-Za-z0-9_-]{16,80}))?", path)
+        if booking_update:
+            reservation_id, request_id = booking_update.groups()
+            if method == "GET":
+                result = (consultation_messages.status(reservation_id, request_id, user) if request_id
+                          else consultation_messages.options(reservation_id))
+                return _resource_or_missing(result, "message" if request_id else "options")
+            if method == "POST" and not request_id:
+                return _resource_or_missing(consultation_messages.send(reservation_id, payload, user), "message")
+            return response(404, {"error": "Record or page not found."})
+        invite = re.fullmatch(r"/api/reservations/([\w-]+)/telegram-link", path)
+        if method == "POST" and invite:
+            clients = _visible_clients(user, db.list_clients(), _agent_assignment_name(user))
+            return _resource_or_missing(consultation_messages.invite_link(invite[1], clients), "invite")
+    if re.match(r"/api/telegram(?:/|$)", path):
+        return response(*campaign_routes.telegram_route(
+            method, path, payload,
+            lambda: _visible_clients(user, db.list_clients(), _agent_assignment_name(user)),
+            access.allows(role, "campaignsManage") or access.allows(role, "contactsManage"),
+        ))
+
+    removed = re.fullmatch(r"/api/(contacts|campaigns)/([\w-]+)/delete", path)
+    if removed:
+        permission = "contactsManage" if removed[1] == "contacts" else "campaignsManage"
+        if method != "POST":
+            return response(404, {"error": "Record or page not found."})
+        if not access.allows(role, permission) or not access.allows(role, "recordsDelete"):
+            return response(403, {"error": "Your role does not allow that change."})
+        if removed[1] == "contacts":
+            visible_ids = {client["id"] for client in _visible_clients(user, db.list_clients(), _agent_assignment_name(user))}
+            done = deletion.delete_contact(removed[2], visible_ids, user["name"])
+        else:
+            done = deletion.delete_campaign(removed[2], user["name"])
+        return response(200, {"deleted": True}) if done else response(404, {"error": "Record not found."})
+
+    bot_chat = re.fullmatch(r"/api/telegram-chat(?:/([0-9]+))?", path)
+    if bot_chat:
+        if not access.allows(role, "communicationsManage"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        clients = None
+        if not access.allows(role, "clientsAll"):
+            clients = [c["id"] for c in _visible_clients(user, db.list_clients(), _agent_assignment_name(user))]
+        if method == "GET":
+            result = telegram_chat.inbox(clients, bot_chat[1])
+            if result is not None:
+                return response(200, result)
+        if method == "POST" and bot_chat[1]:
+            return _resource_or_missing(telegram_chat.send(clients, bot_chat[1], user, payload), "message")
+        return response(404, {"error": "Record not found."})
+    contact_message = re.fullmatch(r"/api/contacts/([\w-]+)/messages(?:/([A-Za-z0-9_-]{16,80}))?", path)
+    if contact_message:
+        if not (access.allows(role, "communicationsManage") or access.allows(role, "billingManage")):
+            return response(403, {"error": "Your role does not allow that change."})
+        clients = _visible_clients(user, db.list_clients(), _agent_assignment_name(user))
+        contact_id, request_id = contact_message.groups()
+        if method == "GET":
+            result = contact_messages.status(contact_id, request_id, user, clients) if request_id else contact_messages.options(contact_id, clients)
+            return _resource_or_missing(result, "message" if request_id else "options")
+        if method == "POST" and not request_id:
+            return _resource_or_missing(contact_messages.send(contact_id, payload, user, clients), "message")
+        return response(404, {"error": "Record or page not found."})
+
     if re.match(r"/api/(?:contacts|campaigns)(?:/|$)", path):
         permission = "contactsManage" if path.startswith("/api/contacts") else "campaignsManage"
         return response(*campaign_routes.route(
@@ -288,9 +961,28 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
         return response(404, {"error": "Record not found."})
     if method == "GET" and not action:
         return response(200, {module: visible[module]} if not record_id else {module.rstrip("s"): record})
+    if method == "POST" and record_id and action == "delete":
+        if module == "users":
+            if not access.allows(role, "userAdmin"):
+                return response(403, {"error": "Your role does not allow that change."})
+            if record_id == user["id"]:
+                raise ValueError("You cannot delete your own account.")
+            done = deletion.delete_user(record_id, user["name"])
+        elif module in deletion.STAFF_RECORDS:
+            if not access.allows(role, "recordsDelete"):
+                return response(403, {"error": "Your role does not allow that change."})
+            done = deletion.delete_record(module, record_id, user["name"])
+        elif module == "invoices":
+            if not access.allows(role, "billingManage"):
+                return response(403, {"error": "Your role does not allow that change."})
+            if record and record["status"] != "Draft":
+                raise ValueError("Invoices are financial records and cannot be deleted.")
+            done = deletion.discard_draft_invoice(record_id, user["name"])
+        else:
+            raise ValueError("Invoices are financial records and cannot be deleted.")
+        return response(200, _access_snapshot(user)) if done else response(404, {"error": "Record not found."})
     if method == "GET" and module == "documents" and action == "attachment":
-        file = db.get_attachment(record_id)
-        return response(200, file) if file else response(404, {"error": "This record has no stored attachment."})
+        return _file(db.get_attachment(record_id), "This record has no stored attachment.")
     if method == "PATCH" and module == "engagements" and record_id and action == "progress":
         if db.update_engagement_progress(record_id, payload):
             return response(200, _access_snapshot(user))
@@ -303,7 +995,7 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
     own_task_update = method in {"PATCH", "PUT"} and module == "tasks" and record and not action
     limited_task_editor = own_task_update and not access.allows(role, "tasksAssign")
     if method in {"POST", "PATCH", "PUT"} and not access.allows(role, WRITE_MODULES[module]):
-        if not limited_task_editor or payload.keys() - {"actor", "status", "notes"}:
+        if not limited_task_editor or payload.keys() - {"actor", "uploaderId", "status", "notes"}:
             return response(403, {"error": "Your role does not allow that change."})
 
     choices = {
@@ -339,7 +1031,12 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
             create(payload)
             return response(201, _access_snapshot(user))
         if module == "invoices" and action == "payments":
-            db.record_payment(record_id, payload)
+            if db.record_payment(record_id, payload) is None:
+                return response(404, {"error": "Record not found."})
+            return response(200, _access_snapshot(user))
+        if module == "invoices" and action == "issue":
+            if db.issue_invoice(record_id, payload) is None:
+                return response(404, {"error": "Record not found."})
             return response(200, _access_snapshot(user))
         if module == "tasks" and action == "remind":
             if record["status"] == "Completed":
@@ -373,6 +1070,20 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
     return response(404, {"error": "Record or page not found."})
 
 
+def _booking_telegram_link(reservation):
+    """The "Get updates on Telegram" link for someone who just booked, or ''.
+
+    The booking is already saved, so a Telegram problem never fails it.
+    """
+    if not reservation.get("clientId"):
+        return ""
+    try:
+        return telegram_bot.booking_link(f"primary-{reservation['clientId']}")
+    except Exception:
+        LOGGER.warning("Could not prepare the Telegram link for a consultation booking.")
+        return ""
+
+
 def dispatch(method: str, path: str, content_type: str, raw: bytes, cookie: str, secure: bool) -> tuple:
     try:
         if method not in ("GET", "HEAD") and content_type.split(";", 1)[0] != "application/json":
@@ -382,6 +1093,8 @@ def dispatch(method: str, path: str, content_type: str, raw: bytes, cookie: str,
             return response(400, {"error": "The request must contain a JSON object."})
         url = urlsplit(path)
         return _route(method, url.path, parse_qs(url.query, max_num_fields=20), payload, _session_token(cookie), secure)
+    except receipt_links.SharingDisabled as exc:
+        return response(403, {"error": str(exc)})
     except (ValueError, TypeError, AttributeError) as exc:
         message = str(exc) if isinstance(exc, ValueError) else "Invalid request fields."
         return response(400, {"error": message})

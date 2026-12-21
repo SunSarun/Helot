@@ -3,12 +3,10 @@
 from functools import lru_cache
 from hashlib import sha256
 import json
-import os
 
-from .config import DATABASE
+from .environment import getenv
 
-
-REDIS_URL = os.getenv("SHALOM_REDIS_URL", "").strip() if DATABASE.mode == "production" else ""
+REDIS_URL = getenv("HELOT_REDIS_URL", "").strip()
 WORKSPACE_TTL = 30
 MAX_WORKSPACE_BYTES = 2 * 1024 * 1024
 
@@ -22,7 +20,7 @@ if REDIS_URL:
 @lru_cache(maxsize=1)
 def _client():
     return Redis.from_url(
-        REDIS_URL, password=os.getenv("SHALOM_REDIS_PASSWORD") or None,
+        REDIS_URL, password=getenv("HELOT_REDIS_PASSWORD") or None,
         socket_connect_timeout=0.25, socket_timeout=0.25,
         retry=Retry(NoBackoff(), 0),
     )
@@ -48,7 +46,7 @@ def read_workspace(connection, day: str) -> tuple[str | None, dict | None]:
                pg_current_snapshot()::text AS snapshot
     """).fetchone()
     digest = sha256(json.dumps([version, day], sort_keys=True).encode()).hexdigest()
-    key = f"shalom:workspace:v2:{digest}"
+    key = f"helot:workspace:v4:{digest}"
     try:
         data = _client().get(key)
     except (RedisError, ValueError):

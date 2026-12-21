@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ACCESS_ROLES } from '../data/accessRoles';
-import { downloadFile, filePayload } from '../lib/crmFiles';
-import { requestWorkspace as request } from '../lib/workspaceApi';
+import { downloadFile, filePayload, inlineFilePayload } from '../lib/crmFiles';
+import { lockChanges, requestWorkspace as request } from '../lib/workspaceApi';
+import { isTelegramApp } from '../lib/telegramWebApp';
 import { useBackendStatus } from './useBackendStatus';
 
 const CrmContext = createContext(null);
@@ -14,19 +15,37 @@ const emptyWorkspace = {
   tasks: [],
   communications: [],
   invoices: [],
+  unbilledServices: [],
   users: [],
+  portalAccounts: [],
   rolePermissions: {},
   activities: [],
   reservations: [],
+  serviceRequests: [],
+  profileRequests: [],
+  staffPhotos: {},
+  company: null,
+  profileRequest: null,
 };
 
 export function CrmProvider({ children }) {
   const [workspace, setWorkspace] = useState(emptyWorkspace);
   const [connection, setConnection] = useState('loading');
-  const { backendStatus, checkBackend } = useBackendStatus();
+  const backend = useBackendStatus();
+  const { backendStatus, checkBackend, logConnection, checkCount } = backend;
   const [toasts, setToasts] = useState([]);
   const [modalState, setModalState] = useState({ type: null, payload: null });
   const [saving, setSaving] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
+  // Upload spots on screen that show their own progress bar (see InlineUploadProgress).
+  const [inlineUploads, setInlineUploads] = useState([]);
+  const showUploadAt = useCallback((target) => {
+    setInlineUploads((list) => [...list, target]);
+    return () => setInlineUploads((list) => {
+      const index = list.indexOf(target);
+      return index < 0 ? list : [...list.slice(0, index), ...list.slice(index + 1)];
+    });
+  }, []);
   const mutation = useRef(false);
   const revision = useRef(0);
   const timers = useRef(new Map());
@@ -66,16 +85,39 @@ export function CrmProvider({ children }) {
         clearSession();
         setConnection('ready');
       } else {
+        // The server answered health checks but could not load the workspace.
+        logConnection({
+          source: 'workspace', ok: false, status: error.status || 0,
+          reason: error.name === 'TimeoutError' ? 'timeout' : error.status ? 'http' : 'network',
+        });
         setConnection('unavailable');
       }
     }
-  }, [clearSession]);
+  }, [clearSession, logConnection]);
 
   useEffect(() => {
     const recovered = previousBackendStatus.current === 'offline' && backendStatus === 'online';
     previousBackendStatus.current = backendStatus;
     if (recovered) refresh();
   }, [backendStatus, refresh]);
+
+  // Signed in but cut off from the server: the workspace stays on screen, so nothing typed is
+  // lost, but every change is refused (see lockChanges) until the connection is back.
+  // Before anyone signs in, App shows the 503 page instead.
+  const changesLocked = Boolean(workspace.user) && (backendStatus === 'offline' || connection === 'unavailable');
+  const wasLocked = useRef(false);
+  useLayoutEffect(() => {
+    lockChanges(changesLocked);
+    if (wasLocked.current && !changesLocked && workspace.user) notify('Connection restored. You can make changes again.');
+    wasLocked.current = changesLocked;
+  }, [changesLocked, workspace.user, notify]);
+
+  // While the workspace failed to load, try again after each health check that passes.
+  const connectionRef = useRef(connection);
+  useEffect(() => { connectionRef.current = connection; }, [connection]);
+  useEffect(() => {
+    if (checkCount && connectionRef.current === 'unavailable' && backendStatus === 'online') refresh();
+  }, [checkCount, backendStatus, refresh]);
 
   useEffect(() => {
     const id = setTimeout(refresh, 0);
@@ -120,7 +162,10 @@ export function CrmProvider({ children }) {
       return result;
     } catch (error) {
       if (error.status === 401) clearSession();
-      if (error instanceof TypeError) setConnection('unavailable');
+      if (error instanceof TypeError) {
+        setConnection('unavailable');
+        checkBackend();
+      }
       notify(error instanceof TypeError ? 'The workspace is unavailable. Try again shortly.' : error.message, 'error');
       return null;
     } finally {
@@ -129,8 +174,25 @@ export function CrmProvider({ children }) {
     }
   };
 
+  // Streams a picked file before the request that attaches it. `target` names the record or
+  // form the file belongs to, so that spot can show its own progress bar too.
+  const upload = async (file, target = '') => {
+    if (!file) return {};
+    setUploadProgress({ name: file.name, percent: 0, target });
+    try {
+      return await filePayload(file, (share) => setUploadProgress({ name: file.name, percent: Math.round(share * 100), target }));
+    } finally {
+      setUploadProgress(null);
+    }
+  };
+
   const add = (module, data, message) => change(`/${module}`, 'POST', () => data, message);
   const update = (module, id, data, message) => change(`/${module}/${id}`, 'PATCH', () => data, message);
+  // Company logos and pictures are resized on the server; this only keeps uploads reasonable.
+  const logoPayload = async (file) => {
+    if (file && file.size > 5 * 1024 * 1024) throw new Error('Choose a logo up to 5 MB.');
+    return { logo: file ? (await inlineFilePayload(file)).fileData : '' };
+  };
   const activeUser = workspace.user;
   const role = ACCESS_ROLES.find((item) => item.name === activeUser?.role);
   const activeRole = role && { ...role, permissions: activeUser.permissions ?? {} };
@@ -138,12 +200,27 @@ export function CrmProvider({ children }) {
   return (
     <CrmContext.Provider value={{
       ...workspace,
+      // Drafts made from completed tasks wait for Finance and stay out of every total.
+      invoices: workspace.invoices.filter((item) => item.status !== 'Draft'),
+      draftInvoices: workspace.invoices.filter((item) => item.status === 'Draft'),
+      // Completed services not billed yet (billing roles only; the portal never receives them).
+      unbilledServices: workspace.unbilledServices || [],
       activeUser,
       activeRole,
       staffUsers: workspace.users.filter((user) => user.role !== 'User'),
+      // Portal accounts of the clients this person can see (staff only; the portal never receives them).
+      portalAccounts: workspace.portalAccounts || [],
+      // Company detail changes waiting for review (staff who edit client profiles only).
+      profileRequests: workspace.profileRequests || [],
+      // Pictures by account name for task assignees, service agents and activity entries:
+      // staff from staffPhotos, plus the portal accounts this person can see.
+      photoByName: {
+        ...Object.fromEntries((workspace.portalAccounts || []).filter((item) => item.photo).map((item) => [item.name, item.photo])),
+        ...(workspace.staffPhotos || {}),
+      },
       connection,
-      backendStatus,
-      checkBackend,
+      changesLocked,
+      ...backend,
       refresh,
       saving,
       toasts,
@@ -155,7 +232,7 @@ export function CrmProvider({ children }) {
       updateOwnSettings: (changes, message) => change('/me/settings', 'PATCH', () => changes, message),
       updateOwnPhoto: (file) => change('/me/settings', 'PATCH', async () => {
         if (file && file.size > 5 * 1024 * 1024) throw new Error('Choose a profile picture up to 5 MB.');
-        return { profilePhoto: file ? (await filePayload(file)).fileData : '' };
+        return { profilePhoto: file ? (await inlineFilePayload(file)).fileData : '' };
       }, file ? 'Profile picture saved.' : 'Profile picture removed.'),
       addClient: (form) => add('clients', form, 'Client registered.'),
       updateClient: (id, form) => update('clients', id, form, 'Client profile updated.'),
@@ -164,28 +241,55 @@ export function CrmProvider({ children }) {
       updateServiceType: (id, form) => update('services', id, form, 'Service type updated.'),
       updateEngagement: (id, form) => update('engagements', id, form, 'Service updated.'),
       updateEngagementProgress: (id, form) => update('engagements', `${id}/progress`, form, 'Service progress saved.'),
-      updateReservation: (id, form) => update('reservations', id, form, 'Reservation updated.'),
+      // Pass message null to save quietly, when an update to the client follows.
+      updateReservation: (id, form, message = 'Consultation saved.') => update('reservations', id, form, message),
+      requestService: (form) => add('portal/service-requests', form, 'Request sent. Our team will reply soon.'),
+      cancelServiceRequest: (id) => add(`portal/service-requests/${encodeURIComponent(id)}/cancel`, {}, 'Request cancelled.'),
+      updateClientLogo: (id, file) => change(`/clients/${encodeURIComponent(id)}/logo`, 'POST', () => logoPayload(file),
+        file ? 'Company logo saved.' : 'Company logo removed.'),
+      updateCompanyLogo: (file) => change('/portal/company/logo', 'POST', () => logoPayload(file),
+        file ? 'Company logo saved.' : 'Company logo removed.'),
+      switchPrimaryContact: (path, person) => change(path, 'POST', () => person, 'Primary contact changed.'),
+      // Portal: the company admin hands the role to an active colleague, who becomes the primary contact.
+      makeCompanyAdmin: (userId) => change('/portal/company/primary-contact', 'POST', () => ({ userId }),
+        'The admin role was handed over. You are now a user.'),
+      updateCompanyProfile: (changes, message) => change('/portal/company', 'PATCH', () => changes, message),
+      cancelProfileRequest: () => add('portal/company/cancel-request', {}, 'Change request withdrawn.'),
+      approveProfileRequest: (id) => add(`profile-requests/${encodeURIComponent(id)}/approve`, {}, 'Company details updated.'),
+      declineProfileRequest: (id, response) => add(`profile-requests/${encodeURIComponent(id)}/decline`, { response }, 'Request declined.'),
+      // Deleting only marks the record deleted on the server; the new snapshot no longer lists it.
+      deleteRecord: (module, id, message) => add(`${module}/${encodeURIComponent(id)}/delete`, {}, message),
+      deleteServiceRequest: (id) => add(`portal/service-requests/${encodeURIComponent(id)}/delete`, {}, 'Request deleted.'),
+      declineServiceRequest: (id, response) => add(`service-requests/${encodeURIComponent(id)}/decline`, { response }, 'Request declined.'),
       addDocument: ({ file, ...form }) => change('/documents', 'POST', async () => ({
-        ...form, ...await filePayload(file),
+        ...form, ...await upload(file, 'document-form'),
       }), 'Document saved.'),
       updateDocument: (id, { file, ...form }) => change(`/documents/${id}`, 'PATCH', async () => ({
-        ...form, ...await filePayload(file),
+        ...form, ...await upload(file, 'document-form'),
       }), 'Document updated.'),
-      downloadDocument: async (id) => {
-        try {
-          downloadFile(await request(`/documents/${id}/attachment`));
-        } catch (error) {
-          notify(error.message, 'error');
-        }
-      },
+      // Files: streams one file and returns its upload ID; progress shows where `target` is on screen.
+      driveUpload: (file) => upload(file, 'drive'),
+      uploadPortalDocument: (id, file) => change(`/portal/documents/${encodeURIComponent(id)}`, 'POST', () => upload(file, id),
+        'Document uploaded. Our team will review it shortly.'),
+      uploadProgress,
+      inlineUploads,
+      showUploadAt,
+      downloadDocument: (id) => downloadFile(`/documents/${encodeURIComponent(id)}/attachment`),
       addTask: (form) => add('tasks', form, 'Task assigned.'),
       updateTask: (id, form) => update('tasks', id, form, 'Task updated.'),
+      moveTask: (id, status) => update('tasks', id, { status }, status === 'Completed' ? 'Task completed.' : 'Task updated.'),
       sendTaskReminder: (id) => add(`tasks/${id}/remind`, {}, 'Reminder added to the assignee’s workspace.'),
-      addCommunication: (form) => add('communications', form, 'Interaction logged.'),
+      addCommunication: (form) => add('communications', form, 'Note saved.'),
       setFollowUpReminder: (id, reminderEnabled) => update('communications', id, { reminderEnabled }, reminderEnabled ? 'Follow-up reminder enabled.' : 'Follow-up reminder turned off.'),
       completeFollowUp: (id) => update('communications', id, { statusType: 'completed' }, 'Follow-up completed.'),
-      addInvoice: (form) => add('invoices', form, 'Invoice created.'),
-      recordPayment: (id, amount, method, date) => add(`invoices/${id}/payments`, { amount, method, date }, 'Payment recorded.'),
+      addInvoice: (form) => add('invoices', form, 'Invoice issued.'),
+      issueInvoice: (id, form) => add(`invoices/${encodeURIComponent(id)}/issue`, form, 'Invoice issued.'),
+      discardDraftInvoice: (id) => add(`invoices/${encodeURIComponent(id)}/delete`, {}, 'Draft invoice discarded.'),
+      recordPayment: (id, payment) => add(`invoices/${encodeURIComponent(id)}/payments`, payment,
+        payment.paymentType === 'Full' ? 'Full payment recorded. The invoice is paid.' : 'Partial payment recorded.'),
+      // One payment across a company's open invoices; the server pays the oldest due first.
+      recordClientPayment: (clientId, payment) => add(`clients/${encodeURIComponent(clientId)}/payments`, payment,
+        payment.paymentType === 'Full' ? 'Payment recorded. All combined invoices are paid.' : 'Partial payment recorded. It went to the oldest invoices first.'),
       inviteUser: async (form) => {
         const result = await add('users', form, 'Invitation created.');
         if (result) await refresh();
@@ -195,14 +299,35 @@ export function CrmProvider({ children }) {
       updateUser: (id, form) => update('users', id, form, 'Member access updated.'),
       loginWithCredentials: (email, password) => authenticate('/auth/login', { email, password }),
       acceptInvitation: (token, password) => authenticate('/auth/accept', { token, password }),
-      signOut: async () => {
-        if (await change('/auth/logout', 'POST')) clearSession();
+      // Telegram Mini App: a linked Telegram account opens a session without a password.
+      telegramSignIn: async (initData) => {
+        revision.current += 1;
+        const result = await request('/telegram/app/session', 'POST', { initData });
+        revision.current += 1;
+        if (!result.linked) return { linked: false, firstName: result.firstName };
+        setWorkspace(result);
+        setConnection('ready');
+        return { linked: true, user: result.user };
       },
-      submitReservation: async (form) => (await request('/reservations', 'POST', form)).reservation,
+      telegramLink: (initData, email, password) => authenticate('/telegram/app/link', { initData, email, password }),
+      // In the Telegram app, signing out also unlinks Telegram, so the next person on this phone needs the password.
+      signOut: async () => {
+        if (await change(isTelegramApp() ? '/telegram/app/unlink' : '/auth/logout', 'POST')) clearSession();
+      },
+      // telegramLink, when set, lets the person get updates on Telegram by pressing Start.
+      submitReservation: async (form) => {
+        const result = await request('/reservations', 'POST', form);
+        return { ...result.reservation, telegramLink: result.telegramLink || '' };
+      },
     }}>
       {children}
     </CrmContext.Provider>
   );
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useChangesLocked() {
+  return useContext(CrmContext)?.changesLocked ?? false;
 }
 
 // eslint-disable-next-line react-refresh/only-export-components

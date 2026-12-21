@@ -1,15 +1,32 @@
+import QuickPreferences from './QuickPreferences';
 import { useEffect, useRef, useState } from 'react';
-import { BriefcaseBusiness, CircleAlert, LayoutDashboard, LogOut, Menu, MessagesSquare, Settings, X } from 'lucide-react';
+import { BriefcaseBusiness, CalendarDays, ChevronDown, CircleAlert, FileText, FileUp, FolderOpen, LayoutDashboard, LogOut, Menu, MessagesSquare, ReceiptText, Settings, X } from 'lucide-react';
 import { Link, NavLink, useLocation } from 'react-router';
+import { UploadProgress } from '../ui/UploadProgress';
 import { useCrm } from '../../context/CrmContext';
 import { useLanguage } from '../../locales/language';
 import { AvatarMonogram } from '../ui/Primitives';
+import { initialsOf } from '../../lib/avatars';
+import { TelegramTabBar } from './TelegramTabBar';
+import { ConnectionNotice } from './ConnectionNotice';
 
-const navigation = [
-  { to: '/portal', label: 'Overview', icon: LayoutDashboard, end: true },
+const telegramTabs = [
+  { to: '/portal', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/portal/services', label: 'Services', icon: BriefcaseBusiness },
+  { to: '/portal/documents', label: 'Documents', icon: FileUp },
   { to: '/portal/messages', label: 'Messages', icon: MessagesSquare },
-  { to: '/portal/settings', label: 'Settings', icon: Settings },
+];
+
+// Most used first. Settings and Sign out are in the account menu at the top right.
+const navigation = [
+  { to: '/portal', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/portal/services', label: 'Services', icon: BriefcaseBusiness },
+  { to: '/portal/documents', label: 'Documents', icon: FileUp },
+  { to: '/portal/messages', label: 'Messages', icon: MessagesSquare },
+  { to: '/portal/calendar', label: 'Calendar', icon: CalendarDays },
+  { to: '/portal/invoices', label: 'Invoices', icon: ReceiptText },
+  { to: '/portal/reports', label: 'Reports', icon: FileText },
+  { to: '/portal/files', label: 'Files', icon: FolderOpen },
 ];
 
 function PortalNavigation({ onClose }) {
@@ -40,8 +57,22 @@ export function PortalLayout({ children }) {
   const { activeUser, clients, signOut, saving, toasts, dismissToast } = useCrm();
   const { pathname, hash } = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const menuButton = useRef(null);
   const drawer = useRef(null);
+  const account = useRef(null);
+
+  useEffect(() => {
+    if (!accountOpen) return;
+    const closeOutside = (event) => { if (!account.current?.contains(event.target)) setAccountOpen(false); };
+    const closeOnEscape = (event) => { if (event.key === 'Escape') setAccountOpen(false); };
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [accountOpen]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -75,22 +106,37 @@ export function PortalLayout({ children }) {
         <header className="workspace-toolbar">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button ref={menuButton} type="button" className="toolbar-button workspace-mobile-toggle" aria-label={t('Open navigation')} aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}><Menu size={20} /></button>
-            <Link to="/portal" className="truncate text-sm font-semibold text-[#372A43]">{clients[0]?.companyName || t('Client portal')}</Link>
+            <Link to="/portal" className="flex min-w-0 items-center gap-2 text-sm font-semibold text-[#372A43]">
+              {clients[0]?.logo && <AvatarMonogram initials={initialsOf(clients[0].companyName)} src={clients[0].logo} size="sm" />}
+              <span className="truncate">{clients[0]?.companyName || t('Client portal')}</span>
+            </Link>
           </div>
-          <div className="flex shrink-0 items-center gap-2 sm:gap-4">
-            <div className="flex items-center gap-2">
+          <QuickPreferences />
+          <div className="relative shrink-0" ref={account}>
+            <button type="button" className="flex items-center gap-2 rounded-lg p-1 hover:bg-[#F3EFF7]" aria-expanded={accountOpen} aria-label={t('Account menu')} onClick={() => setAccountOpen(!accountOpen)}>
               <AvatarMonogram initials={activeUser.initials} src={activeUser.settings.profilePhoto} size="circle" />
-              <div className="hidden lg:block">
-                <p className="max-w-40 truncate text-sm font-semibold">{activeUser.settings.displayName}</p>
-                <p className="max-w-40 truncate text-xs text-[#665D74]">{activeUser.email}</p>
+              <span className="hidden sm:block max-w-44 truncate text-left text-sm font-semibold">{activeUser.settings.displayName}</span>
+              <ChevronDown size={14} className="hidden sm:block text-[#665D74]" aria-hidden="true" />
+            </button>
+            {accountOpen && (
+              <div className="workspace-popover right-0 w-56">
+                <p className="truncate px-3 pt-2 text-sm font-semibold">{activeUser.settings.displayName}</p>
+                <p className="truncate px-3 pb-3 text-xs text-[#665D74]">{activeUser.email}</p>
+                <Link to="/portal/settings" className="workspace-result justify-start!" onClick={() => setAccountOpen(false)}><Settings size={16} aria-hidden="true" /> {t('Settings')}</Link>
+                <button type="button" className="workspace-result justify-start! disabled:opacity-50" disabled={saving} onClick={async () => {
+                  setAccountOpen(false);
+                  await signOut();
+                }}><LogOut size={16} aria-hidden="true" /> {t('Sign out')}</button>
               </div>
-            </div>
-            <button type="button" className="toolbar-button disabled:opacity-50" aria-label={t('Sign out')} title={t('Sign out')} onClick={signOut} disabled={saving}><LogOut size={18} /></button>
+            )}
           </div>
         </header>
         <main id="workspace-main" className="workspace-main" tabIndex={-1}>{children}</main>
       </div>
-      <div className="fixed bottom-4 right-4 z-[70] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
+      <TelegramTabBar items={telegramTabs} />
+      <div className="workspace-toasts fixed bottom-4 right-4 z-[70] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
+        <ConnectionNotice />
+        <UploadProgress />
         {toasts.map((toast) => (
           <div key={toast.id} className="flex items-center gap-3 rounded-xl bg-[#261B30] px-4 py-3 text-sm text-white shadow-lg">
             {toast.tone === 'error' && <CircleAlert size={18} className="shrink-0 text-rose-300" aria-hidden="true" />}

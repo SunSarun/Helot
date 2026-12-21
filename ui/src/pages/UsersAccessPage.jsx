@@ -1,3 +1,4 @@
+import SelectableList, { RowCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
 import { useState, useMemo } from 'react';
 import { Pencil, Shield } from 'lucide-react';
@@ -9,6 +10,7 @@ import {
   SecondaryButton,
   KpiCard,
   SearchInput,
+  FilterSelect,
   StatusBadge,
   AvatarMonogram,
   Modal,
@@ -29,9 +31,10 @@ const PERMISSION_LABELS = [
   { key: 'reservationsManage', label: 'Manage reservations' },
   { key: 'campaignsManage', label: 'Manage campaigns' },
   { key: 'historyView', label: 'View activity history' },
+  { key: 'recordsDelete', label: 'Delete records' },
   { key: 'billingManage', label: 'Create Invoices & Record Payments' },
   { key: 'reportsExport', label: 'Export Analytics Reports' },
-  { key: 'userAdmin', label: 'Manage Users & Access Roles' },
+  { key: 'userAdmin', label: 'Manage user accounts and roles' },
   { key: 'portalAccess', label: 'Access Client Portal' },
 ];
 
@@ -41,7 +44,12 @@ export default function UsersAccessPage() {
   const clientNames = new Map(clients.map((client) => [client.id, client.companyName]));
 
   const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('ALL');
   const [selectedRole, setSelectedRole] = useState(null);
+  const roleOptions = [
+    { value: 'ALL', label: t`All roles (${users.length})` },
+    ...ACCESS_ROLES.map(({ name }) => ({ value: name, label: `${t(name)} (${users.filter((u) => u.role === name).length})` })),
+  ];
 
   const kpis = useMemo(() => {
     const total = users.length;
@@ -54,29 +62,29 @@ export default function UsersAccessPage() {
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return users.filter(
-      (u) =>
+      (u) => (roleFilter === 'ALL' || u.role === roleFilter) && (
         !q ||
         u.name.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
         u.role.toLowerCase().includes(q) ||
         u.department.toLowerCase().includes(q) ||
         t(u.role).toLowerCase().includes(q) ||
-        t(u.department).toLowerCase().includes(q)
+        t(u.department).toLowerCase().includes(q))
     );
-  }, [users, search, t]);
+  }, [users, search, roleFilter, t]);
 
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t("Users & Access")}
-        subtitle={t("Manage workspace members, roles, and permissions to client information.")}
+        title={t("User accounts")}
+        subtitle={t("Who can sign in, their role, and which clients they can see.")}
         actions={
           <div className="flex flex-wrap gap-2">
             <SecondaryButton onClick={() => openModal('inviteUser', { role: 'User' })}>
-              {t('Invite Customer')}
+              {t('Invite client')}
             </SecondaryButton>
-            <PrimaryButton onClick={() => openModal('inviteUser')}>{t("Invite Staff")}</PrimaryButton>
+            <PrimaryButton onClick={() => openModal('inviteUser')}>{t("Invite staff")}</PrimaryButton>
           </div>
         }
       />
@@ -123,61 +131,73 @@ export default function UsersAccessPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Workspace Members */}
         <div className="lg:col-span-7 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
               <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Workspace members")}</h2>
               <p className="text-xs text-[#766E84] mt-0.5">
                 {t("People with access to Shalom Solution CRM")}
               </p>
             </div>
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder={t("Search members")}
-              className="sm:w-52"
-            />
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+              <FilterSelect label="Filter by role" value={roleFilter} onChange={setRoleFilter} options={roleOptions} className="sm:w-48" />
+              <SearchInput
+                value={search}
+                onChange={setSearch}
+                placeholder={t("Search members")}
+                className="sm:w-52"
+              />
+            </div>
           </div>
 
-          <div className="divide-y divide-[#F1EFF5]">
-            {filteredUsers.map((user) => {
-              const role = ACCESS_ROLES.find(({ name }) => name === user.role);
-              const ownAccount = user.id === activeUser.id;
-              const editLabel = t`Edit access for ${user.name}`;
-              const editAccess = () => openModal('editMember', user);
-              return (
-                <div key={user.id} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-                  <div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
-                    <AvatarMonogram initials={user.initials} bg={role?.badgeBg} text={role?.badgeText} size="circle" />
-                    <div className="min-w-0">
-                      <p className="truncate text-[13.5px] font-bold text-[#1E1926]">{user.name}</p>
-                      <p className="truncate text-xs text-[#8E869C]">{user.email}</p>
+          {filteredUsers.length === 0 && (
+            <p className="rounded-xl bg-[#F8F7FA] p-4 text-sm text-[#766E84]">{t('No members match these filters.')}</p>
+          )}
+          <SelectableList rows={filteredUsers} kind="users" describe={r => r.name + ' · ' + r.email}>
+            <div className="divide-y divide-[#F1EFF5]">
+              {filteredUsers.map((user) => {
+                const role = ACCESS_ROLES.find(({ name }) => name === user.role);
+                const ownAccount = user.id === activeUser.id;
+                const editLabel = t`Edit access for ${user.name}`;
+                const editAccess = () => openModal('editMember', user);
+                return (
+                  <div key={user.id} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+                    <div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
+                      <RowCheck row={user} />
+                      <AvatarMonogram initials={user.initials} src={user.photo} bg={role?.badgeBg} text={role?.badgeText} size="circle" />
+                      <div className="min-w-0">
+                        <p className="truncate text-[13.5px] font-bold text-[#1E1926]">{user.name}</p>
+                        <p className="truncate text-xs text-[#8E869C]">{user.email}</p>
+                      </div>
+                    </div>
+
+                    <div className="min-w-0 basis-32">
+                      <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${role?.badgeBg ?? 'bg-[#F1EFF5]'} ${role?.badgeText ?? 'text-[#625A70]'}`}>
+                        {t(user.role)}
+                      </span>
+                      <p className="mt-0.5 text-[11px] text-[#8E869C]">
+                        {clientNames.get(user.customerClientId) || t(user.department)}
+                        {user.companyAdmin && ` · ${t('Company admin')}`}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      {ownAccount ? (
+                        <>
+                          <StatusBadge label={user.status} />
+                          <button type="button" aria-label={editLabel} aria-haspopup="dialog" onClick={editAccess}
+                            className="rounded-lg p-2 text-[#665D74] hover:bg-[#F1EFF5]">
+                            <Pencil size={15} aria-hidden="true" />
+                          </button>
+                        </>
+                      ) : (
+                        <StatusBadge label={user.status} actionLabel={editLabel} onClick={editAccess} />
+                      )}
                     </div>
                   </div>
-
-                  <div className="min-w-0 basis-32">
-                    <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${role?.badgeBg ?? 'bg-[#F1EFF5]'} ${role?.badgeText ?? 'text-[#625A70]'}`}>
-                      {t(user.role)}
-                    </span>
-                    <p className="mt-0.5 text-[11px] text-[#8E869C]">{clientNames.get(user.customerClientId) || t(user.department)}</p>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1">
-                    {ownAccount ? (
-                      <>
-                        <StatusBadge label={user.status} />
-                        <button type="button" aria-label={editLabel} aria-haspopup="dialog" onClick={editAccess}
-                          className="rounded-lg p-2 text-[#665D74] hover:bg-[#F1EFF5]">
-                          <Pencil size={15} aria-hidden="true" />
-                        </button>
-                      </>
-                    ) : (
-                      <StatusBadge label={user.status} actionLabel={editLabel} onClick={editAccess} />
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          </SelectableList>
 
           <div className="pt-4 mt-2 border-t border-[#F1EFF5] text-[11px] text-[#8E869C]">
             {t("Role-based access controls protect confidential client registration and tax records across departments.")}

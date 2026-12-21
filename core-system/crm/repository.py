@@ -11,15 +11,15 @@ import re
 import secrets
 import time
 from contextlib import nullcontext
-from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
-from io import BytesIO
+from datetime import date, datetime, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 from typing import Any, Mapping
 
-from . import access, cache
-from .database import ROW_ORDER, SQLITE, get_connection, lock_writes
+from . import access, cache, files, photos, profile_requests, service_requests
+from .database import get_connection, lock_writes
+from .billing_allocations import decorate_invoice
 
 SERVICE_CATALOG = [
     {
@@ -158,6 +158,7 @@ SERVICE_CATALOG = [
 ]
 
 def _legacy_password_hash(password: str) -> str:
+    # This fixed prefix is part of historical stored passwords, not the project name.
     return hashlib.sha256(f"shalom-crm::{password}".encode("utf-8")).hexdigest()
 
 
@@ -291,6 +292,7 @@ def _row_to_engagement(r: Mapping[str, Any], saved_stages=()) -> dict[str, Any]:
         "serviceShort": r["service_short"],
         "cycleLabel": r["cycle_label"],
         "owner": r["owner"],
+        "owners": _engagement_owners(r),
         "contractStart": r["contract_start"],
         "contractEnd": r["contract_end"],
         "expiringSoon": bool(r["status"] != "Completed" and (end := parse_date(r["contract_end"])) and today() <= end <= today() + timedelta(days=30)),
@@ -304,7 +306,7 @@ def _row_to_engagement(r: Mapping[str, Any], saved_stages=()) -> dict[str, Any]:
 
 
 def _engagements(conn, client_id=None):
-    where = "WHERE client_id = ?" if client_id else ""
+    where = "WHERE e.deleted_at IS NULL" + (" AND e.client_id = ?" if client_id else "")
     params = (client_id,) if client_id else ()
     stage_rows = conn.execute(f"""
         SELECT s.* FROM engagement_stages s JOIN engagements e ON e.id = s.engagement_id {where}
@@ -314,7 +316,7 @@ def _engagements(conn, client_id=None):
         stages.setdefault(stage["engagement_id"], []).append(stage)
     return [
         _row_to_engagement(row, stages.get(row["id"], ()))
-        for row in conn.execute(f"SELECT * FROM engagements {where} ORDER BY {ROW_ORDER} DESC", params)
+        for row in conn.execute(f"SELECT * FROM engagements e {where} ORDER BY created_seq DESC", params)
     ]
 
 
@@ -402,6 +404,7 @@ def _row_to_activity(r: Mapping[str, Any]) -> dict[str, Any]:
         "target": r["target"],
         "time": r["time"],
         "clientId": r["client_id"],
+        "actor": r.get("actor") or "",
     }
 
 
@@ -416,8 +419,8 @@ def _record_activity(
     first_name = (actor or "Dara").split()[0]
     conn.execute(
         """
-        INSERT INTO activities (id, initials, avatar_bg, avatar_text, text, target, time, client_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO activities (id, initials, avatar_bg, avatar_text, text, target, time, client_id, actor)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             act_id,
@@ -428,6 +431,7 @@ def _record_activity(
             target,
             full_date(),
             client_id,
+            actor or "",
         ),
     )
 
@@ -542,23 +546,44 @@ def get_bootstrap() -> dict[str, Any]:
         cache_key, cached = cache.read_workspace(conn, day.isoformat())
         if cached is not None:
             return cached
-        clients = [_row_to_client(r) for r in conn.execute(f"SELECT * FROM clients ORDER BY {ROW_ORDER} DESC")]
-        engagements = _engagements(conn)
+        clients = [_row_to_client(r) for r in conn.execute(
+            "SELECT * FROM clients WHERE deleted_at IS NULL ORDER BY created_seq DESC"
+        )]
+        # Records of a deleted client are hidden with it. Tasks may have no client.
+        live = {client["id"] for client in clients} | {""}
+        engagements = [item for item in _engagements(conn) if item["clientId"] in live]
         documents = [
-            {**_row_to_document(r), "hasAttachment": bool(r["has_attachment"])}
-            for r in conn.execute(f"""
-                SELECT d.*, f.document_id IS NOT NULL AS has_attachment
+            {**_row_to_document(r), "hasAttachment": bool(r["has_attachment"]), "clientSubmitted": bool(r["client_submitted"])}
+            for r in conn.execute("""
+                SELECT d.*, f.document_id IS NOT NULL AS has_attachment,
+                       s.document_id IS NOT NULL AS client_submitted
                 FROM documents d LEFT JOIN document_files f ON f.document_id = d.id
-                ORDER BY d.{ROW_ORDER} DESC
+                LEFT JOIN document_submissions s ON s.document_id = d.id
+                WHERE d.deleted_at IS NULL
+                ORDER BY d.created_seq DESC
             """)
+            if r["client_id"] in live
         ]
-        tasks = [_row_to_task(r) for r in conn.execute(f"SELECT * FROM tasks ORDER BY {ROW_ORDER} DESC")]
-        communications = [_row_to_comm(r) for r in conn.execute(f"SELECT * FROM communications ORDER BY {ROW_ORDER} DESC")]
+        tasks = [_row_to_task(r) for r in conn.execute(
+            "SELECT * FROM tasks WHERE deleted_at IS NULL ORDER BY created_seq DESC"
+        ) if (r["client_id"] or "") in live]
+        communications = [_row_to_comm(r) for r in conn.execute(
+            "SELECT * FROM communications WHERE deleted_at IS NULL ORDER BY created_seq DESC"
+        ) if r["client_id"] in live]
+        logos = photos.client_versions(conn)
+        for client in clients:
+            client["logo"] = photos.url("clients", client["id"], logos.get(client["id"]))
+        portraits = photos.user_versions(conn)
         users = [
-            {**_row_to_user(r), "customerClientId": r["customer_client_id"] or ""}
-            for r in conn.execute(f"""
-                SELECT u.*, m.client_id AS customer_client_id FROM users u
-                LEFT JOIN portal_memberships m ON m.user_id = u.id ORDER BY u.{ROW_ORDER} ASC
+            {**_row_to_user(r), "customerClientId": r["customer_client_id"] or "",
+             "photo": photos.url("users", r["id"], portraits.get(r["id"])),
+             "companyAdmin": bool(r["company_admin"])}
+            for r in conn.execute("""
+                SELECT u.*, m.client_id AS customer_client_id, k.id IS NOT NULL AS company_admin FROM users u
+                LEFT JOIN portal_memberships m ON m.user_id = u.id
+                LEFT JOIN clients c ON c.id = m.client_id
+                LEFT JOIN client_contacts k ON k.id = c.primary_contact_id AND k.portal_user_id = u.id AND k.deleted_at IS NULL
+                WHERE u.deleted_at IS NULL ORDER BY u.created_seq ASC
             """)
         ]
         activities = [
@@ -566,8 +591,14 @@ def get_bootstrap() -> dict[str, Any]:
             for r in conn.execute("SELECT * FROM activities ORDER BY created_seq DESC LIMIT 12")
         ]
 
-        inv_rows = conn.execute(f"SELECT * FROM invoices ORDER BY {ROW_ORDER} DESC").fetchall()
-        pay_rows = conn.execute(f"SELECT * FROM payments ORDER BY {ROW_ORDER} DESC").fetchall()
+        inv_rows = conn.execute("SELECT * FROM invoices WHERE deleted_at IS NULL ORDER BY created_seq DESC").fetchall()
+        task_titles = {task["id"]: task["title"] for task in tasks}
+        lines_by_inv: dict[str, list[dict[str, Any]]] = {}
+        for line in conn.execute("SELECT * FROM invoice_lines ORDER BY invoice_id, position"):
+            lines_by_inv.setdefault(line["invoice_id"], []).append({
+                "id": line["id"], "description": line["description"], "amount": float(line["amount"]), "engagementId": line["engagement_id"],
+            })
+        pay_rows = conn.execute("SELECT * FROM payments ORDER BY created_seq DESC").fetchall()
         pay_by_inv: dict[str, list[dict[str, Any]]] = {}
         for p in pay_rows:
             pay_by_inv.setdefault(p["invoice_id"], []).append(
@@ -577,6 +608,10 @@ def get_bootstrap() -> dict[str, Any]:
                     "amount": float(p["amount"]),
                     "method": p["method"],
                     "reference": p["reference"],
+                    "paymentType": p["payment_type"],
+                    "receiptNumber": f"RCT-{p['id'].removeprefix('PAY-')}",
+                    "isPreview": bool(p["is_preview"]),
+                    "batchId": p["batch_id"],
                 }
             )
         invoices = [
@@ -593,11 +628,21 @@ def get_bootstrap() -> dict[str, Any]:
                 "paidAmount": float(inv["paid_amount"]),
                 "balance": float(inv["balance"]),
                 "status": ("Partial" if inv["paid_amount"] else "Unpaid") if inv["status"] == "Overdue" else inv["status"],
-                "isOverdue": bool(inv["balance"] > 0 and (due := parse_date(inv["due_full_date"])) and due < today()),
+                "isOverdue": bool(inv["status"] != "Draft" and inv["balance"] > 0 and (due := parse_date(inv["due_full_date"])) and due < today()),
                 "payments": pay_by_inv.get(inv["id"], []),
+                "taskId": inv["task_id"],
+                "taskTitle": task_titles.get(inv["task_id"], ""),
+                # Invoices from before line items show their service as the single line.
+                "lines": lines_by_inv.get(inv["id"]) or [{"description": inv["service_name"], "amount": float(inv["total"]), "engagementId": ""}],
+                "subtotal": float(inv["subtotal"] if inv["subtotal"] is not None else inv["total"]),
+                "vatRate": float(inv["vat_rate"]),
+                "vatAmount": float(inv["vat_amount"]),
             }
             for inv in inv_rows
+            if inv["client_id"] in live
         ]
+
+        invoices = [decorate_invoice(invoice) for invoice in invoices]
 
         workspace = {
             "clients": clients,
@@ -607,8 +652,11 @@ def get_bootstrap() -> dict[str, Any]:
             "tasks": tasks,
             "communications": communications,
             "invoices": invoices,
+            "unbilledServices": _unbilled_services(conn, live),
             "users": users,
             "activities": activities,
+            "serviceRequests": service_requests.list_requests(conn),
+            "profileRequests": profile_requests.list_pending(conn),
         }
     if cache_key and today() == day:
         cache.store_workspace(cache_key, workspace)
@@ -622,7 +670,8 @@ def list_activity_history(*, include_billing: bool, before: int | None) -> dict[
         conditions.append("created_seq < ?")
         params.append(before)
     if not include_billing:
-        conditions.append("lower(text) NOT LIKE '%payment%' AND lower(text) NOT LIKE '%invoice%'")
+        conditions.append("lower(text) NOT LIKE ? AND lower(text) NOT LIKE ?")
+        params.extend(("%payment%", "%invoice%"))
     where = "WHERE " + " AND ".join(conditions) if conditions else ""
     with get_connection() as conn:
         rows = conn.execute(f"SELECT * FROM activities {where} ORDER BY created_seq DESC LIMIT 101", params).fetchall()
@@ -632,9 +681,11 @@ def list_activity_history(*, include_billing: bool, before: int | None) -> dict[
     }
 
 
-def list_clients() -> list[dict[str, Any]]:
-    with get_connection() as conn:
-        return [_row_to_client(r) for r in conn.execute(f"SELECT * FROM clients ORDER BY {ROW_ORDER} DESC")]
+def list_clients(connection=None) -> list[dict[str, Any]]:
+    with (nullcontext(connection) if connection is not None else get_connection()) as conn:
+        return [_row_to_client(r) for r in conn.execute(
+            "SELECT * FROM clients WHERE deleted_at IS NULL ORDER BY created_seq DESC"
+        )]
 
 
 def has_unique_staff_name(name: str) -> bool:
@@ -645,13 +696,8 @@ def has_unique_staff_name(name: str) -> bool:
         return row["total"] == 1
 
 
-def get_client(client_id: str) -> dict[str, Any] | None:
-    with get_connection() as conn:
-        row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
-        return _row_to_client(row) if row else None
-
-
-def create_client(payload: dict[str, Any], connection=None) -> dict[str, Any]:
+def create_client(payload: dict[str, Any], connection=None, *, start_service: bool = True) -> dict[str, Any]:
+    """Add a client. With `start_service` (the form always) it also starts the initial service and its checklist."""
     with (nullcontext(connection) if connection else get_connection()) as conn:
         if not connection:
             lock_writes(conn, "clients")
@@ -714,6 +760,9 @@ def create_client(payload: dict[str, Any], connection=None) -> dict[str, Any]:
 
         ts = uuid4().hex
         eng_id = f"ENG-{ts}"
+        if not start_service:
+            _record_activity(conn, payload.get("actor") or "Dara R.", "added a new client", company_name, cid)
+            return _row_to_client(conn.execute("SELECT * FROM clients WHERE id = ?", (cid,)).fetchone())
         conn.execute(
             "INSERT INTO engagements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
@@ -759,49 +808,10 @@ def create_client(payload: dict[str, Any], connection=None) -> dict[str, Any]:
 
 
 def update_client(client_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
-    field_map = {
-        "companyName": "company_name",
-        "registrationNumber": "registration_number",
-        "businessType": "business_type",
-        "industry": "industry",
-        "taxVatTin": "tax_vat_tin",
-        "contactPerson": "contact_person",
-        "phone": "phone",
-        "email": "email",
-        "companyEmail": "company_email",
-        "address": "address",
-        "primaryService": "primary_service",
-        "status": "status",
-        "assignedManager": "assigned_manager",
-        "notes": "notes",
-    }
     with get_connection() as conn:
-        existing = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
-        if not existing:
+        row = apply_client_update(conn, client_id, updates)
+        if row is None:
             return None
-
-        sets = ["last_activity = ?"]
-        vals: list[Any] = [full_date()]
-        for k, col in field_map.items():
-            if k in updates and updates[k] is not None:
-                sets.append(f"{col} = ?")
-                vals.append(updates[k])
-        if "companyName" in updates and updates["companyName"]:
-            ini = _initials(updates["companyName"])
-            sets.extend(["initials = ?", "profile_initials = ?"])
-            vals.extend([ini, ini])
-
-        vals.append(client_id)
-        conn.execute(f"UPDATE clients SET {', '.join(sets)} WHERE id = ?", vals)
-        row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
-        if row["company_name"] != existing["company_name"]:
-            for table in ("engagements", "documents", "tasks", "communications", "invoices"):
-                conn.execute(f"UPDATE {table} SET client_name = ? WHERE client_id = ?", (row["company_name"], client_id))
-            for user in conn.execute("SELECT id, assigned_clients FROM users").fetchall():
-                assignments = [name.strip() for name in user["assigned_clients"].split(",")]
-                if existing["company_name"] in assignments:
-                    ids = [client_id if name == existing["company_name"] else name for name in assignments]
-                    conn.execute("UPDATE users SET assigned_clients = ? WHERE id = ?", (", ".join(ids), user["id"]))
         _record_activity(
             conn,
             updates.get("actor") or "Dara R.",
@@ -812,9 +822,59 @@ def update_client(client_id: str, updates: dict[str, Any]) -> dict[str, Any] | N
         return _row_to_client(row)
 
 
-def create_engagement(payload: dict[str, Any]) -> dict[str, Any]:
-    with get_connection() as conn:
-        client = conn.execute("SELECT * FROM clients WHERE id = ?", (payload.get("clientId"),)).fetchone()
+CLIENT_COLUMNS = {
+    "companyName": "company_name",
+    "registrationNumber": "registration_number",
+    "businessType": "business_type",
+    "industry": "industry",
+    "taxVatTin": "tax_vat_tin",
+    "contactPerson": "contact_person",
+    "phone": "phone",
+    "email": "email",
+    "companyEmail": "company_email",
+    "address": "address",
+    "primaryService": "primary_service",
+    "status": "status",
+    "assignedManager": "assigned_manager",
+    "notes": "notes",
+}
+
+
+def apply_client_update(conn, client_id: str, updates: dict[str, Any]):
+    """Write client fields inside the caller's transaction and carry a new company name to its records."""
+    existing = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+    if not existing:
+        return None
+
+    sets = ["last_activity = ?"]
+    vals: list[Any] = [full_date()]
+    for k, col in CLIENT_COLUMNS.items():
+        if k in updates and updates[k] is not None:
+            sets.append(f"{col} = ?")
+            vals.append(updates[k])
+    if "companyName" in updates and updates["companyName"]:
+        ini = _initials(updates["companyName"])
+        sets.extend(["initials = ?", "profile_initials = ?"])
+        vals.extend([ini, ini])
+
+    vals.append(client_id)
+    conn.execute(f"UPDATE clients SET {', '.join(sets)} WHERE id = ?", vals)
+    row = conn.execute("SELECT * FROM clients WHERE id = ?", (client_id,)).fetchone()
+    if row["company_name"] != existing["company_name"]:
+        for table in ("engagements", "documents", "tasks", "communications", "invoices"):
+            conn.execute(f"UPDATE {table} SET client_name = ? WHERE client_id = ?", (row["company_name"], client_id))
+        for user in conn.execute("SELECT id, assigned_clients FROM users").fetchall():
+            assignments = [name.strip() for name in user["assigned_clients"].split(",")]
+            if existing["company_name"] in assignments:
+                ids = [client_id if name == existing["company_name"] else name for name in assignments]
+                conn.execute("UPDATE users SET assigned_clients = ? WHERE id = ?", (", ".join(ids), user["id"]))
+    return row
+
+
+def create_engagement(payload: dict[str, Any], connection=None, *, stamp_completion: bool = True) -> dict[str, Any]:
+    """Assign a service. Without `stamp_completion`, a service added as Completed stays out of Ready to bill."""
+    with (nullcontext(connection) if connection else get_connection()) as conn:
+        client = conn.execute("SELECT * FROM clients WHERE id = ? AND deleted_at IS NULL", (payload.get("clientId"),)).fetchone()
         if not client:
             raise ValueError("Client not found")
         service_id = payload.get("serviceId", SERVICE_CATALOG[0]["id"])
@@ -823,14 +883,19 @@ def create_engagement(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Choose a valid service type.")
         ts = uuid4().hex
         eng_id = f"ENG-{ts}"
-        owner = payload.get("owner") or client["assigned_manager"] or payload["actor"]
+        if "owners" in payload:
+            owners = _owner_names(conn, payload["owners"])
+        else:
+            owners = [payload.get("owner") or client["assigned_manager"] or payload["actor"]]
         start = dated(payload.get("contractStart"), today())
         end = dated(payload.get("contractEnd"), start + timedelta(days=365))
         if end < start:
             raise ValueError("Contract end must be on or after the start date.")
 
         conn.execute(
-            "INSERT INTO engagements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO engagements (id, client_id, client_name, service_id, service_name, service_short, "
+            "cycle_label, owner, owners, contract_start, contract_end, expiring_soon, status, fee) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 eng_id,
                 client["id"],
@@ -839,7 +904,8 @@ def create_engagement(payload: dict[str, Any]) -> dict[str, Any]:
                 srv["name"],
                 srv["shortName"],
                 srv["frequencyLabel"],
-                owner,
+                ", ".join(owners),
+                json.dumps(owners),
                 full_date(start),
                 full_date(end),
                 1 if payload.get("expiringSoon") else 0,
@@ -848,6 +914,11 @@ def create_engagement(payload: dict[str, Any]) -> dict[str, Any]:
             ),
         )
 
+        if payload.get("requestId"):
+            service_requests.approve(conn, payload["requestId"], client["id"], eng_id,
+                                     payload.get("actor") or "", payload.get("requestResponse") or "")
+        if (payload.get("status") or "Active") == "Completed" and stamp_completion:
+            _stamp_completion(conn, eng_id)
         _snapshot_service_checklist(conn, srv, eng_id)
         if payload.get("generateChecklist", True):
             for idx, doc_title in enumerate(srv["requiredDocs"]):
@@ -901,23 +972,71 @@ def update_engagement(eng_id: str, updates: dict[str, Any]) -> dict[str, Any] | 
             elif row["status"] == "Completed":
                 for stage in stages:
                     _save_stage(conn, eng_id, stage, "Not Started" if stage["id"] == "delivery" else "Completed")
+        owners = _engagement_owners(row)
+        if "owners" in updates:
+            owners = _owner_names(conn, updates["owners"], keep=owners)
+        elif updates.get("owner"):
+            owners = [updates["owner"]]
         conn.execute(
-            "UPDATE engagements SET status = ?, owner = ?, contract_start = ?, contract_end = ?, fee = ? WHERE id = ?",
-            (status, updates.get("owner", row["owner"]),
+            "UPDATE engagements SET status = ?, owner = ?, owners = ?, contract_start = ?, contract_end = ?, fee = ? WHERE id = ?",
+            (status, ", ".join(owners), json.dumps(owners),
              full_date(start), full_date(end) if end else "—", updates.get("fee", row["fee"]), eng_id),
         )
+        if status == "Completed" and row["status"] != "Completed":
+            _stamp_completion(conn, eng_id)
         row = conn.execute("SELECT * FROM engagements WHERE id = ?", (eng_id,)).fetchone()
         _record_activity(conn, updates["actor"], "updated a service engagement", row["service_name"], row["client_id"])
         return _row_to_engagement(row, _saved_stages(conn, eng_id))
 
 
+MAX_ENGAGEMENT_OWNERS = 10
+
+
+def _engagement_owners(row) -> list[str]:
+    saved = row.get("owners") or ""
+    if saved:
+        try:
+            names = json.loads(saved)
+        except ValueError:
+            names = None
+        if isinstance(names, list) and all(isinstance(name, str) for name in names) and names:
+            return names
+    return [row["owner"]] if row["owner"] else []
+
+
+def _owner_names(conn, value, keep=()) -> list[str]:
+    """Validate an owner list: active staff names, or names that already own the record."""
+    if not isinstance(value, list):
+        raise ValueError("Choose at least one agent.")
+    names = []
+    for item in value:
+        name = item.strip() if isinstance(item, str) else ""
+        if not name:
+            raise ValueError("Choose at least one agent.")
+        if name not in names:
+            names.append(name)
+    if not names:
+        raise ValueError("Choose at least one agent.")
+    if len(names) > MAX_ENGAGEMENT_OWNERS:
+        raise ValueError("A service can have at most 10 agents.")
+    staff = {
+        row["name"] for row in conn.execute(
+            "SELECT name FROM users WHERE status = 'Active' AND role NOT IN ('User', 'Customer')"
+        ).fetchall()
+    }
+    if any(name not in staff and name not in keep for name in names):
+        raise ValueError("Choose agents from the active staff list.")
+    return names
+
+
+def _stamp_completion(conn, engagement_id: str) -> None:
+    """Marks a new completion of a service. Each completion can be billed once."""
+    stamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    conn.execute("UPDATE engagements SET completed_on = ? WHERE id = ?", (stamp, engagement_id))
+
+
 def _lock_engagement(conn, engagement_id):
-    query = "SELECT * FROM engagements WHERE id = ?"
-    if SQLITE:
-        lock_writes(conn, "engagements")
-    else:
-        query += " FOR NO KEY UPDATE"
-    return conn.execute(query, (engagement_id,)).fetchone()
+    return conn.execute("SELECT * FROM engagements WHERE id = ? FOR NO KEY UPDATE", (engagement_id,)).fetchone()
 
 
 def _saved_stages(conn, engagement_id):
@@ -983,54 +1102,69 @@ def update_engagement_progress(eng_id: str, updates: dict[str, Any]) -> bool:
                     if other_stage["id"] != stage["id"]:
                         _save_stage(conn, eng_id, other_stage, other_stage["status"])
             conn.execute("UPDATE engagements SET status = ? WHERE id = ?", (engagement_status, eng_id))
+            if engagement_status == "Completed":
+                _stamp_completion(conn, eng_id)
         conn.execute("UPDATE clients SET last_activity = ? WHERE id = ?", (full_date(), row["client_id"]))
         _record_activity(conn, updates["actor"], "updated a service milestone", f"{row['service_name']} · {stage['label']}", row["client_id"])
         return True
 
 
-def _attachment(payload: dict[str, Any]) -> tuple[str, bytes] | None:
+def _attachment(payload: dict[str, Any]) -> files.Attachment | None:
+    """The file a request names: ``uploadId`` from POST /api/uploads, or small base64 ``fileData``.
+
+    ``uploaderId`` is set by the API from the session, so an upload is attached only by its sender.
+    """
+    upload_id = payload.get("uploadId")
+    if upload_id:
+        if not isinstance(upload_id, str) or not re.fullmatch(r"UPL-[0-9a-f]{32}", upload_id):
+            raise ValueError("The uploaded file was not found. Upload it again.")
+        return files.Attachment(upload_id=upload_id, uploader=str(payload.get("uploaderId") or ""))
     if "fileData" not in payload:
         return None
-    name = str(payload.get("fileName") or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
-    if not name or len(name) > 255 or any(ord(char) < 32 for char in name):
-        raise ValueError("Choose a file with a valid filename.")
+    name = files.clean_name(payload.get("fileName"))
     try:
         content = base64.b64decode(payload["fileData"], validate=True)
     except (ValueError, TypeError, binascii.Error):
         raise ValueError("The attachment could not be read.") from None
     if not 0 < len(content) <= MAX_FILE_BYTES:
         raise ValueError("Attachments must be between 1 byte and 10 MB.")
-    return name, content
+    return files.Attachment(name=name, content=content)
 
 
-def _store_attachment(conn, document_id: str, attachment: tuple[str, bytes] | None):
+_file_size = files.size_label
+
+
+def _store_attachment(conn, document_id: str, attachment: files.Attachment | None, customer_uploaded_at: str = ""):
     if attachment:
-        name, content = attachment
-        size = f"{len(content) / 1024**2:.1f} MB" if len(content) >= 1024**2 else f"{max(1, round(len(content) / 1024))} KB"
-        conn.execute("UPDATE documents SET file_name = ?, file_size = ? WHERE id = ?", (name, size, document_id))
+        stored = files.claim(conn, attachment)
+        conn.execute(
+            "UPDATE documents SET file_name = ?, file_size = ?, customer_uploaded_at = ? WHERE id = ?",
+            (stored.name, _file_size(stored.size), customer_uploaded_at, document_id),
+        )
+        # The file itself is on disk; content stays empty. A replaced file keeps its own disk copy.
         conn.execute(
             """
-            INSERT INTO document_files (document_id, content) VALUES (?, ?)
-            ON CONFLICT (document_id) DO UPDATE SET content = excluded.content
+            INSERT INTO document_files (document_id, content, storage_key, byte_size) VALUES (?, '', ?, ?)
+            ON CONFLICT (document_id) DO UPDATE
+            SET content = excluded.content, storage_key = excluded.storage_key, byte_size = excluded.byte_size
             """,
-            (document_id, content),
+            (document_id, stored.key, stored.size),
         )
 
 
 def get_attachment(document_id: str):
     with get_connection() as conn:
         row = conn.execute("""
-            SELECT d.file_name, f.content FROM document_files f
+            SELECT d.file_name, f.content, f.storage_key FROM document_files f
             JOIN documents d ON d.id = f.document_id WHERE d.id = ?
         """, (document_id,)).fetchone()
-        if row:
-            return {"fileName": row["file_name"], "fileData": base64.b64encode(row["content"]).decode("ascii")}
+        return files.body(row["file_name"], row["storage_key"], row["content"]) if row else None
 
 
 def create_document(payload: dict[str, Any]) -> dict[str, Any]:
     attachment = _attachment(payload)
     with get_connection() as conn:
-        client = conn.execute("SELECT * FROM clients WHERE id = ?", (payload.get("clientId"),)).fetchone()
+        client = conn.execute("SELECT * FROM clients WHERE id = ? AND deleted_at IS NULL", (payload.get("clientId"),)).fetchone()
         if not client:
             raise ValueError("Client not found")
         doc_name = (payload.get("documentName") or "").strip()
@@ -1083,8 +1217,12 @@ def update_document(doc_id: str, updates: dict[str, Any]) -> dict[str, Any] | No
             if next_status == "Received"
             else "—"
         )
+        # Verifying an existing file keeps its uploader, such as a portal customer.
+        keeps_uploader = not attachment and existing["file_name"] and existing["uploaded_by"]
         next_uploaded_by = (
-            updates.get("uploadedBy") or updates.get("actor") or existing["uploaded_by"] or "Dara R."
+            updates.get("uploadedBy")
+            or (existing["uploaded_by"] if keeps_uploader else updates.get("actor"))
+            or existing["uploaded_by"] or "Dara R."
             if next_status == "Received"
             else existing["uploaded_by"]
         )
@@ -1104,6 +1242,9 @@ def update_document(doc_id: str, updates: dict[str, Any]) -> dict[str, Any] | No
             ),
         )
         _store_attachment(conn, doc_id, attachment)
+        if attachment or updates.get("status") in {"Received", "Missing"}:
+            # Staff reviewed the customer's upload or replaced the file themselves.
+            conn.execute("DELETE FROM document_submissions WHERE document_id = ?", (doc_id,))
         if updates.get("status") == "Received":
             _record_activity(
                 conn,
@@ -1116,9 +1257,63 @@ def update_document(doc_id: str, updates: dict[str, Any]) -> dict[str, Any] | No
         return _row_to_document(row)
 
 
-def create_task(payload: dict[str, Any]) -> dict[str, Any]:
+def submit_customer_document(doc_id: str, client_id: str, payload: dict[str, Any]) -> bool:
+    """Store a file a portal customer uploaded for one of their checklist items.
+
+    The item returns to Pending so staff review the file before marking it Received.
+    """
+    attachment = _attachment(payload)
+    if not attachment:
+        raise ValueError("Choose a file to upload.")
+    actor = payload.get("actor") or "Client"
     with get_connection() as conn:
-        client = conn.execute("SELECT * FROM clients WHERE id = ?", (payload.get("clientId"),)).fetchone()
+        # Hold the documents lock so a concurrent staff verification cannot be overwritten.
+        lock_writes(conn, "documents")
+        existing = conn.execute(
+            "SELECT * FROM documents WHERE id = ? AND client_id = ?", (doc_id, client_id)
+        ).fetchone()
+        if not existing:
+            return False
+        updated = conn.execute(
+            """
+            UPDATE documents SET status = 'Pending', received_date = '—', uploaded_by = ?
+            WHERE id = ? AND client_id = ? AND status <> 'Received'
+            """,
+            (actor, doc_id, client_id),
+        )
+        if not updated.rowcount:
+            raise ValueError("This document has already been received. Message your team to send a new version.")
+        _store_attachment(conn, doc_id, attachment, datetime.now(ZoneInfo("UTC")).isoformat(timespec="milliseconds"))
+        conn.execute(
+            """
+            INSERT INTO document_submissions (document_id, submitted_at) VALUES (?, ?)
+            ON CONFLICT (document_id) DO UPDATE SET submitted_at = excluded.submitted_at
+            """,
+            (doc_id, full_date()),
+        )
+        conn.execute("UPDATE clients SET last_activity = ? WHERE id = ?", (full_date(), client_id))
+        _record_activity(
+            conn,
+            actor,
+            "uploaded a requested document",
+            f"{existing['client_name']} · {existing['document_name']}",
+            client_id,
+        )
+        return True
+
+
+def _fee_value(text: Any) -> Decimal:
+    """Reads an engagement fee such as "$1,200" or "450.50"; anything else counts as no fee."""
+    try:
+        amount = Decimal(str(text).replace("$", "").replace(",", "").strip())
+    except (ArithmeticError, ValueError):
+        return Decimal(0)
+    return amount.quantize(Decimal("0.01")) if amount.is_finite() and 0 < amount <= 100_000_000 else Decimal(0)
+
+
+def create_task(payload: dict[str, Any], connection=None) -> dict[str, Any]:
+    with (nullcontext(connection) if connection else get_connection()) as conn:
+        client = conn.execute("SELECT * FROM clients WHERE id = ? AND deleted_at IS NULL", (payload.get("clientId"),)).fetchone()
         title = (payload.get("title") or "").strip()
         if not title:
             raise ValueError("title is required")
@@ -1158,12 +1353,7 @@ def create_task(payload: dict[str, Any]) -> dict[str, Any]:
 
 def update_task(task_id: str, updates: dict[str, Any], *, expected_assignee: str | None = None) -> dict[str, Any] | None:
     with get_connection() as conn:
-        query = "SELECT * FROM tasks WHERE id = ?"
-        if SQLITE:
-            lock_writes(conn, "tasks")
-        else:
-            query += " FOR NO KEY UPDATE"
-        existing = conn.execute(query, (task_id,)).fetchone()
+        existing = conn.execute("SELECT * FROM tasks WHERE id = ? FOR NO KEY UPDATE", (task_id,)).fetchone()
         if not existing or (expected_assignee is not None and expected_assignee != existing["assignee"]):
             return None
 
@@ -1215,7 +1405,7 @@ def update_task(task_id: str, updates: dict[str, Any], *, expected_assignee: str
 
 def create_communication(payload: dict[str, Any], connection=None) -> dict[str, Any]:
     with (nullcontext(connection) if connection else get_connection()) as conn:
-        client = conn.execute("SELECT * FROM clients WHERE id = ?", (payload.get("clientId"),)).fetchone()
+        client = conn.execute("SELECT * FROM clients WHERE id = ? AND deleted_at IS NULL", (payload.get("clientId"),)).fetchone()
         if not client:
             raise ValueError("Client not found")
         summary = (payload.get("summary") or "").strip()
@@ -1291,73 +1481,229 @@ def update_communication(comm_id: str, updates: dict[str, Any]) -> dict[str, Any
         return _row_to_comm(row)
 
 
+VAT_RATE = Decimal("10")
+MAX_INVOICE_LINES = 50
+
+
+def _completion_label(stamp: str) -> str:
+    try:
+        return full_date(datetime.fromisoformat(stamp).astimezone(TZ).date())
+    except ValueError:
+        return ""
+
+
+def _unbilled_services(conn, live: set[str]) -> list[dict[str, Any]]:
+    """Completed services whose latest completion is not on a live invoice line yet."""
+    rows = conn.execute(
+        """
+        SELECT e.id, e.client_id, e.client_name, e.service_name, e.cycle_label, e.fee, e.completed_on,
+               (SELECT string_agg(DISTINCT l.invoice_id, ', ') FROM invoice_lines l
+                WHERE l.engagement_id = e.id) AS billed_before
+        FROM engagements e
+        WHERE e.status = 'Completed' AND e.completed_on <> '' AND e.deleted_at IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM invoice_lines l
+              WHERE l.engagement_id = e.id AND l.completion_key = e.completed_on
+          )
+        ORDER BY e.completed_on
+        """
+    ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "clientId": row["client_id"],
+            "clientName": row["client_name"],
+            "serviceName": row["service_name"],
+            "cycleLabel": row["cycle_label"],
+            "fee": float(_fee_value(row["fee"])),
+            "completedOn": row["completed_on"],
+            "completedDate": _completion_label(row["completed_on"]),
+            "billedBefore": row["billed_before"] or "",
+        }
+        for row in rows
+        if row["client_id"] in live
+    ]
+
+
+def _line_amount(value: Any, label: str) -> Decimal:
+    try:
+        return Decimal(cents(value)) / 100
+    except ValueError:
+        # The message is a fixed sentence so the web app can translate it.
+        raise ValueError("Enter a positive amount with up to two decimals for each line.") from None
+
+
+def _invoice_lines(conn, client: Mapping[str, Any], payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """The lines of a new bill: completed services of this client, plus optional extra lines."""
+    raw = payload.get("lines")
+    if raw is None:
+        # Older clients send one amount for one service.
+        name = (payload.get("serviceName") or client["primary_service"] or "Services").strip()
+        return [{"description": name, "service": name, "amount": _line_amount(payload.get("total"), name),
+                 "engagement_id": "", "completion_key": ""}]
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_INVOICE_LINES:
+        raise ValueError("Add between 1 and 50 lines to the bill.")
+    lines, seen = [], set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("Add between 1 and 50 lines to the bill.")
+        engagement_id = item.get("engagementId") or ""
+        if engagement_id:
+            if engagement_id in seen:
+                raise ValueError("Each service can appear only once on a bill.")
+            seen.add(engagement_id)
+            service = conn.execute(
+                "SELECT * FROM engagements WHERE id = ? AND client_id = ? AND deleted_at IS NULL FOR NO KEY UPDATE",
+                (engagement_id, client["id"]),
+            ).fetchone()
+            if not service or service["status"] != "Completed" or not service["completed_on"]:
+                raise ValueError("Only this client's completed services can be billed.")
+            if conn.execute(
+                "SELECT 1 FROM invoice_lines WHERE engagement_id = ? AND completion_key = ?",
+                (engagement_id, service["completed_on"]),
+            ).fetchone():
+                raise ValueError("This service was already billed. Refresh to see what is left to bill.")
+            amount = _line_amount(item.get("amount", _fee_value(service["fee"])), service["service_name"])
+            completed = _completion_label(service["completed_on"])
+            lines.append({
+                "description": f"{service['service_name']} — completed {completed}" if completed else service["service_name"],
+                "service": service["service_name"], "amount": amount,
+                "engagement_id": engagement_id, "completion_key": service["completed_on"],
+            })
+        else:
+            description = item.get("description")
+            if not isinstance(description, str) or not 1 <= len(description.strip()) <= 200 or any(ord(c) < 32 for c in description):
+                raise ValueError("Describe each extra line in up to 200 characters.")
+            description = " ".join(description.split())
+            lines.append({"description": description, "service": "", "amount": _line_amount(item.get("amount"), description),
+                          "engagement_id": "", "completion_key": ""})
+    return lines
+
+
 def create_invoice(payload: dict[str, Any]) -> dict[str, Any]:
+    """Issues a bill. Lines sum to the subtotal; optional VAT (10%) is added on top."""
     with get_connection() as conn:
         lock_writes(conn, "invoices")
-        client = conn.execute("SELECT * FROM clients WHERE id = ?", (payload.get("clientId"),)).fetchone()
+        client = conn.execute("SELECT * FROM clients WHERE id = ? AND deleted_at IS NULL", (payload.get("clientId"),)).fetchone()
         if not client:
             raise ValueError("Client not found")
-        total = cents(payload.get("total")) / 100
+        lines = _invoice_lines(conn, client, payload)
+        subtotal = sum((line["amount"] for line in lines), Decimal(0))
+        vat_rate = VAT_RATE if payload.get("vat") is True else Decimal(0)
+        vat_amount = (subtotal * vat_rate / 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        total = subtotal + vat_amount
+        if total > 100_000_000:
+            raise ValueError("The bill total is too large.")
+        due = dated(payload.get("dueDate"), today() + timedelta(days=15))
+        if due < today():
+            raise ValueError("Choose a due date from today onward.")
         prefix = f"INV-{today().year}-"
         latest = conn.execute(
             "SELECT MAX(CAST(substr(id, ?) AS INTEGER)) AS number FROM invoices WHERE id LIKE ?",
             (len(prefix) + 1, prefix + "%"),
         ).fetchone()["number"]
         inv_id = f"{prefix}{(latest or 0) + 1:03d}"
-        due = dated(payload.get("dueDate"), today() + timedelta(days=15))
-
+        services = list(dict.fromkeys(line["service"] for line in lines if line["service"]))
+        service_name = (", ".join(services) or lines[0]["description"])[:200]
         conn.execute(
-            "INSERT INTO invoices VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                inv_id,
-                client["id"],
-                client["company_name"],
-                payload.get("serviceName") or client["primary_service"],
-                today().strftime("%d %b"),
-                full_date(),
-                due.strftime("%d %b"),
-                full_date(due),
-                total,
-                0,
-                total,
-                "Unpaid",
-            ),
+            """
+            INSERT INTO invoices (id, client_id, client_name, service_name, issued_date, issued_full_date,
+                                  due_date, due_full_date, total, paid_amount, balance, status,
+                                  subtotal, vat_rate, vat_amount)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'Unpaid', ?, ?, ?)
+            """,
+            (inv_id, client["id"], client["company_name"], service_name, today().strftime("%d %b"), full_date(),
+             due.strftime("%d %b"), full_date(due), total, total, subtotal, vat_rate, vat_amount),
         )
-        _record_activity(
-            conn,
-            payload.get("actor") or "Dara R.",
-            f"issued invoice {inv_id}",
-            client["company_name"],
-            client["id"],
-        )
-        inv = conn.execute("SELECT * FROM invoices WHERE id = ?", (inv_id,)).fetchone()
-        return {
-            "id": inv["id"],
-            "clientId": inv["client_id"],
-            "clientName": inv["client_name"],
-            "serviceName": inv["service_name"],
-            "issuedDate": inv["issued_date"],
-            "issuedFullDate": inv["issued_full_date"],
-            "dueDate": inv["due_date"],
-            "dueFullDate": inv["due_full_date"],
-            "total": float(inv["total"]),
-            "paidAmount": float(inv["paid_amount"]),
-            "balance": float(inv["balance"]),
-            "status": inv["status"],
-            "payments": [],
-        }
+        for position, line in enumerate(lines, 1):
+            conn.execute(
+                """
+                INSERT INTO invoice_lines (id, invoice_id, position, description, amount, engagement_id, completion_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (f"LIN-{uuid4().hex}", inv_id, position, line["description"], line["amount"],
+                 line["engagement_id"], line["completion_key"]),
+            )
+        _record_activity(conn, payload.get("actor") or "Dara R.", f"issued invoice {inv_id}", client["company_name"], client["id"])
+        return {"id": inv_id, "total": float(total)}
 
 
-def record_payment(invoice_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+def issue_invoice(invoice_id: str, payload: dict[str, Any]) -> str | None:
+    """Turns a reviewed draft into an unpaid invoice with the next invoice number."""
     with get_connection() as conn:
         lock_writes(conn, "invoices")
-        inv = conn.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
+        inv = conn.execute(
+            "SELECT * FROM invoices WHERE id = ? AND deleted_at IS NULL FOR UPDATE", (invoice_id,)
+        ).fetchone()
         if not inv:
             return None
-        amount = cents(payload.get("amount"))
+        if inv["status"] != "Draft":
+            raise ValueError("This invoice was already issued.")
+        try:
+            total = cents(payload.get("total")) / 100
+        except ValueError:
+            raise ValueError("Enter an amount greater than zero.") from None
+        due = dated(payload.get("dueDate"), today() + timedelta(days=15))
+        if due < today():
+            raise ValueError("Choose a due date from today onward.")
+        prefix = f"INV-{today().year}-"
+        latest = conn.execute(
+            "SELECT MAX(CAST(substr(id, ?) AS INTEGER)) AS number FROM invoices WHERE id LIKE ?",
+            (len(prefix) + 1, prefix + "%"),
+        ).fetchone()["number"]
+        number = f"{prefix}{(latest or 0) + 1:03d}"
+        conn.execute(
+            """
+            UPDATE invoices
+            SET id = ?, issued_date = ?, issued_full_date = ?, due_date = ?, due_full_date = ?,
+                total = ?, paid_amount = 0, balance = ?, status = 'Unpaid'
+            WHERE id = ?
+            """,
+            (number, today().strftime("%d %b"), full_date(), due.strftime("%d %b"), full_date(due),
+             total, total, invoice_id),
+        )
+        _record_activity(conn, payload.get("actor") or "Dara R.", f"issued invoice {number}", inv["client_name"], inv["client_id"])
+        return number
+
+
+def record_payment(invoice_id: str, payload: dict[str, Any], *, client_id: str | None = None, user_id: str = "") -> dict[str, Any] | None:
+    with get_connection() as conn:
+        lock_writes(conn, "invoices")
+        inv = conn.execute("SELECT * FROM invoices WHERE id = ? AND deleted_at IS NULL", (invoice_id,)).fetchone()
+        if not inv or (client_id is not None and inv["client_id"] != client_id):
+            return None
+        if inv["status"] == "Draft":
+            raise ValueError("Issue this draft invoice before recording a payment.")
+        payment_type = payload.get("paymentType") or ""
+        if payment_type not in ("", "Full", "Partial") or (client_id is not None and payment_type not in ("Full", "Partial")):
+            raise ValueError("Choose a full or partial payment.")
+        request_id = payload.get("requestId", "") if client_id is not None else ""
+        if not isinstance(request_id, str) or (request_id and (not re.fullmatch(r"[A-Za-z0-9_-]{16,80}", request_id) or not user_id)):
+            raise ValueError("The payment request is invalid. Reopen the payment form.")
+        if client_id is not None and payment_type == "Partial" and not request_id:
+            raise ValueError("A partial preview payment needs a request ID. Reopen the payment form.")
+        if request_id:
+            previous = conn.execute("SELECT * FROM payments WHERE recorded_by = ? AND portal_request_id = ?", (user_id, request_id)).fetchone()
+            if previous:
+                if previous["invoice_id"] != invoice_id or previous["payment_type"] != (payment_type or "Full") or (payment_type == "Partial" and cents(payload.get("amount")) != round(previous["amount"] * 100)):
+                    raise ValueError("This payment request was already used for a different payment.")
+                return {"id": invoice_id}
         available = round(inv["balance"] * 100)
+        if available <= 0:
+            if client_id is not None:
+                # Retried or concurrent preview clicks must not add a second payment.
+                return {"id": inv["id"]}
+            raise ValueError("This invoice is already paid in full.")
+        # A full payment settles the balance; a partial payment must leave some of it open.
+        amount = available if payment_type == "Full" else cents(payload.get("amount"))
         if amount > available:
             raise ValueError("The payment exceeds the outstanding balance.")
+        if payment_type == "Partial" and amount == available:
+            raise ValueError("A partial payment must be less than the balance. Choose Full payment to settle it.")
+        payment_type = payment_type or ("Full" if amount == available else "Partial")
+        paid_on = dated(payload.get("date"), today())
+        if paid_on > today():
+            raise ValueError("The payment date cannot be in the future.")
         applied = amount / 100
         next_paid = (round(inv["paid_amount"] * 100) + amount) / 100
         next_balance = (available - amount) / 100
@@ -1366,15 +1712,8 @@ def record_payment(invoice_id: str, payload: dict[str, Any]) -> dict[str, Any] |
         ref = f"REF-{int(time.time()) % 90000 + 10000}"
 
         conn.execute(
-            "INSERT INTO payments VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                pay_id,
-                invoice_id,
-                full_date(dated(payload.get("date"), today())),
-                applied,
-                payload.get("method") or "ABA Bank Transfer",
-                ref,
-            ),
+            "INSERT INTO payments (id, invoice_id, date, amount, method, reference, payment_type, is_preview, portal_request_id, recorded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (pay_id, invoice_id, full_date(paid_on), applied, payload.get("method") or "ABA Bank Transfer", ref, payment_type, int(client_id is not None), request_id, user_id if client_id is not None else ""),
         )
         conn.execute(
             "UPDATE invoices SET paid_amount = ?, balance = ?, status = ? WHERE id = ?",
@@ -1383,12 +1722,12 @@ def record_payment(invoice_id: str, payload: dict[str, Any]) -> dict[str, Any] |
         _record_activity(
             conn,
             payload.get("actor") or "Dara R.",
-            f"recorded ${applied:,.2f} payment",
+            f"recorded a ${applied:,.2f} {payment_type.lower()} {'preview ' if client_id is not None else ''}payment",
             inv["client_name"],
             inv["client_id"],
         )
         updated = conn.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
-        pays = conn.execute(f"SELECT * FROM payments WHERE invoice_id = ? ORDER BY {ROW_ORDER} DESC", (invoice_id,)).fetchall()
+        pays = conn.execute("SELECT * FROM payments WHERE invoice_id = ? ORDER BY created_seq DESC", (invoice_id,)).fetchall()
         return {
             "id": updated["id"],
             "clientId": updated["client_id"],
@@ -1415,6 +1754,72 @@ def record_payment(invoice_id: str, payload: dict[str, Any]) -> dict[str, Any] |
         }
 
 
+def _oldest_due_first(inv) -> tuple:
+    # Matches the Billing page: earliest due date first, undated last, then invoice number.
+    return (parse_date(inv["due_full_date"]) or date.max, inv["id"])
+
+
+def record_client_payment(client_id: str, payload: dict[str, Any]) -> list[str] | None:
+    """Record one payment across a company's open invoices, oldest due date first.
+
+    Issued invoices are never merged or rewritten: each invoice the money reaches gets its own
+    payment row, and the rows share one reference and batch ID so they read as one payment.
+    """
+    ids = payload.get("invoiceIds")
+    if not isinstance(ids, list) or len(ids) < 2 or len(ids) > 200 or not all(isinstance(item, str) for item in ids) or len(set(ids)) != len(ids):
+        raise ValueError("Choose the open invoices to pay.")
+    payment_type = payload.get("paymentType")
+    if payment_type not in ("Full", "Partial"):
+        raise ValueError("Choose a full or partial payment.")
+    paid_on = dated(payload.get("date"), today())
+    if paid_on > today():
+        raise ValueError("The payment date cannot be in the future.")
+    with get_connection() as conn:
+        lock_writes(conn, "invoices")
+        marks = ", ".join("?" for _ in ids)
+        rows = conn.execute(
+            f"SELECT * FROM invoices WHERE client_id = ? AND deleted_at IS NULL AND id IN ({marks})", (client_id, *ids),
+        ).fetchall()
+        if len(rows) != len(ids):
+            return None
+        if any(inv["status"] == "Draft" or round(inv["balance"] * 100) <= 0 for inv in rows):
+            raise ValueError("These invoices changed since you opened them. Reopen the combined invoice.")
+        rows = sorted(rows, key=_oldest_due_first)
+        available = sum(round(inv["balance"] * 100) for inv in rows)
+        amount = available if payment_type == "Full" else cents(payload.get("amount"))
+        if amount > available:
+            raise ValueError("The payment exceeds the outstanding balance.")
+        if payment_type == "Partial" and amount == available:
+            raise ValueError("A partial payment must be less than the balance. Choose Full payment to settle it.")
+        method = payload.get("method") or "ABA Bank Transfer"
+        reference = f"REF-{int(time.time()) % 90000 + 10000}"
+        batch = f"BATCH-{uuid4().hex}"
+        remaining, paid = amount, []
+        for inv in rows:
+            if remaining <= 0:
+                break
+            balance = round(inv["balance"] * 100)
+            applied = min(balance, remaining)
+            remaining -= applied
+            conn.execute(
+                "INSERT INTO payments (id, invoice_id, date, amount, method, reference, payment_type, batch_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (f"PAY-{uuid4().hex}", inv["id"], full_date(paid_on), applied / 100, method, reference,
+                 "Full" if applied == balance else "Partial", batch),
+            )
+            conn.execute(
+                "UPDATE invoices SET paid_amount = ?, balance = ?, status = ? WHERE id = ?",
+                ((round(inv["paid_amount"] * 100) + applied) / 100, (balance - applied) / 100,
+                 "Paid" if applied == balance else "Partial", inv["id"]),
+            )
+            paid.append(inv["id"])
+        _record_activity(
+            conn, payload.get("actor") or "Dara R.",
+            f"recorded a ${amount / 100:,.2f} {payment_type.lower()} payment across {len(paid)} invoices",
+            rows[0]["client_name"], client_id,
+        )
+        return paid
+
+
 def create_invitation(payload: dict[str, Any]) -> dict[str, Any]:
     with get_connection() as conn:
         lock_writes(conn, "users")
@@ -1422,13 +1827,15 @@ def create_invitation(payload: dict[str, Any]) -> dict[str, Any]:
         email = (payload.get("email") or "").strip().lower()
         if not name or "@" not in email:
             raise ValueError("Enter a name and a work email address.")
-        if conn.execute("SELECT 1 FROM users WHERE lower(email) = ?", (email,)).fetchone():
-            raise ValueError("A workspace member already uses this email address.")
+        taken = conn.execute("SELECT deleted_at FROM users WHERE lower(email) = ?", (email,)).fetchone()
+        if taken:
+            raise ValueError("This email belongs to a deleted account. Use a different email address."
+                             if taken["deleted_at"] else "A workspace member already uses this email address.")
         role = access.normalize_role(payload.get("role"))
         if role not in access.ROLE_PERMISSIONS:
             raise ValueError("Select a valid access role.")
         customer_client_id = payload.get("customerClientId", "")
-        if role == access.USER and not conn.execute("SELECT 1 FROM clients WHERE id = ?", (customer_client_id,)).fetchone():
+        if role == access.USER and not conn.execute("SELECT 1 FROM clients WHERE id = ? AND deleted_at IS NULL", (customer_client_id,)).fetchone():
             raise ValueError("Select the client company for this customer account.")
         if role != access.USER and conn.execute("""
             SELECT 1 FROM users WHERE name = ? AND role NOT IN ('Customer', 'User')
@@ -1442,6 +1849,8 @@ def create_invitation(payload: dict[str, Any]) -> dict[str, Any]:
         )
         if role == access.USER:
             conn.execute("INSERT INTO portal_memberships (user_id, client_id) VALUES (?, ?)", (uid, customer_client_id))
+            from . import primary_contacts  # it imports this module
+            primary_contacts.link_new_login(conn, customer_client_id, uid, name, email)
         _record_activity(conn, payload["actor"], "created a workspace invitation for", name)
         token = _make_invitation(conn, uid)
         return {"user": _row_to_user(conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()), "token": token}
@@ -1469,8 +1878,8 @@ def renew_invitation(user_id: str) -> str:
 
 
 def accept_invitation(token: str, password: str, previous_session: str) -> tuple:
-    if not 12 <= len(password) <= 256:
-        raise ValueError("Use a password with 12 to 256 characters.")
+    if not 8 <= len(password) <= 256:
+        raise ValueError("Use a password with 8 to 256 characters.")
     password_hash = hash_password(password)
     with get_connection() as conn:
         lock_writes(conn, "users")
@@ -1527,38 +1936,22 @@ PROFILE_FIELDS = {
     "postalCode": ("postal_code", 24),
     "country": ("country", 100),
 }
-MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024
-
-
 def _profile_photo(data: str) -> str:
-    try:
-        from PIL import Image, ImageOps
-    except ModuleNotFoundError as exc:
-        raise ValueError("Profile picture uploads are unavailable.") from exc
+    return photos.process(data)
 
-    size_error = "Choose a profile picture up to 5 MB."
-    image_error = "Choose a valid JPG, PNG, or WebP image."
-    if len(data) > 4 * ((MAX_PROFILE_PHOTO_BYTES + 2) // 3):
-        raise ValueError(size_error)
-    try:
-        original = base64.b64decode(data, validate=True)
-    except (ValueError, binascii.Error) as exc:
-        raise ValueError(image_error) from exc
-    if len(original) > MAX_PROFILE_PHOTO_BYTES:
-        raise ValueError(size_error)
-    try:
-        with Image.open(BytesIO(original), formats=("JPEG", "PNG", "WEBP")) as source:
-            if source.width * source.height > 20_000_000:
-                raise ValueError("Choose a picture with up to 20 megapixels.")
-            ImageOps.exif_transpose(source, in_place=True)
-            portrait = ImageOps.fit(source.convert("RGBA"), (256, 256), Image.Resampling.LANCZOS)
-            output = BytesIO()
-            portrait.save(output, format="WEBP", quality=84)
-    except Image.DecompressionBombError as exc:
-        raise ValueError("Choose a picture with up to 20 megapixels.") from exc
-    except (OSError, SyntaxError) as exc:
-        raise ValueError(image_error) from exc
-    return base64.b64encode(output.getvalue()).decode("ascii")
+
+def update_client_logo(client_id: str, data: str, actor: str) -> bool:
+    """Set or remove a client's logo and note it in the activity log."""
+    with get_connection() as conn:
+        client = conn.execute(
+            "SELECT company_name FROM clients WHERE id = ? AND deleted_at IS NULL FOR UPDATE", (client_id,)
+        ).fetchone()
+        if not client:
+            return False
+        photos.save_logo(conn, client_id, data)
+        _record_activity(conn, actor, "updated the company logo" if data else "removed the company logo",
+                         client["company_name"], client_id)
+        return True
 
 
 def _settings(conn, user_id, name):
@@ -1638,8 +2031,8 @@ def update_own_settings(token: str, changes: dict) -> dict | None:
                     raise ValueError("A workspace member already uses this email address.")
             stored = user["password_hash"]
             if password_change:
-                if not 12 <= len(changes["newPassword"]) <= 256:
-                    raise ValueError("Use a password with 12 to 256 characters.")
+                if not 8 <= len(changes["newPassword"]) <= 256:
+                    raise ValueError("Use a password with 8 to 256 characters.")
                 stored = hash_password(changes["newPassword"])
             conn.execute("UPDATE users SET email = ?, password_hash = ? WHERE id = ?", (email, stored, user["id"]))
             conn.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", (user["id"], session))
@@ -1697,13 +2090,15 @@ def create_reservation(payload: dict[str, Any]) -> dict[str, Any]:
     message = (payload.get("message") or "").strip()
     if any(len(value) > 255 for value in (full_name, email, phone, company_name, profession, service_interest)) or len(message) > 4000:
         raise ValueError("Shorten the reservation details and submit again.")
+    # The form's language, so updates to this person can start in it.
+    language = payload.get("language") if payload.get("language") in ("en", "km", "zh-CN") else ""
     ref_num = uuid4().hex[:10].upper()
     res_id = f"VSP-{ref_num}"
 
     with get_connection() as conn:
         lock_writes(conn, "clients")
         default_owner = conn.execute(
-            f"SELECT name FROM users WHERE role = 'Administrator' AND status = 'Active' ORDER BY {ROW_ORDER} LIMIT 1"
+            "SELECT name FROM users WHERE role = 'Administrator' AND status = 'Active' ORDER BY created_seq LIMIT 1"
         ).fetchone()
         owner = default_owner["name"] if default_owner else ""
         created_client = create_client(
@@ -1723,9 +2118,9 @@ def create_reservation(payload: dict[str, Any]) -> dict[str, Any]:
         )
         conn.execute(
             """INSERT INTO reservations (id, full_name, email, phone_number, company_name, profession,
-               service_interest, message, client_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               service_interest, message, client_id, created_at, language) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (res_id, full_name, email, phone, company_name, profession, service_interest,
-             message, created_client["id"], full_date()),
+             message, created_client["id"], full_date(), language),
         )
         create_communication(
             {
@@ -1761,15 +2156,26 @@ def _reservation_row(row):
         "status": row["status"] or "New",
         "appointmentDate": row["appointment_date"] or "",
         "notes": row["notes"] or "",
+        "language": row["language"] or "",
+        # The latest update sent to the person (consultation_messages), or None.
+        "lastMessage": {
+            "channel": row["last_message_channel"], "status": row["last_message_status"], "createdAt": row["last_message_at"],
+        } if row["last_message_channel"] else None,
     }
 
 
 def _reservations(conn, condition="", params=()):
     where = f"WHERE {condition}" if condition else ""
     return conn.execute(f"""
-        SELECT r.*, u.status, u.appointment_date, u.notes FROM reservations r
+        SELECT r.*, u.status, u.appointment_date, u.notes,
+               m.channel AS last_message_channel, m.status AS last_message_status, m.created_at AS last_message_at
+        FROM reservations r
         LEFT JOIN reservation_updates u ON u.reservation_id = r.id
-        {where} ORDER BY r.{ROW_ORDER} DESC
+        LEFT JOIN LATERAL (
+            SELECT channel, status, created_at FROM reservation_messages
+            WHERE reservation_id = r.id ORDER BY created_seq DESC LIMIT 1
+        ) m ON TRUE
+        {where} ORDER BY r.created_seq DESC
     """, params).fetchall()
 
 
@@ -1778,25 +2184,143 @@ def list_reservations() -> list[dict[str, Any]]:
         return [_reservation_row(row) for row in _reservations(conn)]
 
 
+def company_admin(conn, client_id: str):
+    """The company admin: the portal login linked to the company's primary contact, or None.
+
+    Only the stored link counts (``client_contacts.portal_user_id`` on the row that
+    ``clients.primary_contact_id`` names), never a matching name or email: portal users can
+    change their own sign-in email. Returns the account's ``id``, ``name`` and ``status``.
+    """
+    return conn.execute("""
+        SELECT u.id, u.name, u.status FROM clients c
+        JOIN client_contacts k ON k.id = c.primary_contact_id AND k.deleted_at IS NULL
+        JOIN users u ON u.id = k.portal_user_id AND u.deleted_at IS NULL
+        JOIN portal_memberships m ON m.user_id = u.id AND m.client_id = c.id
+        WHERE c.id = ? AND c.deleted_at IS NULL
+    """, (client_id,)).fetchone()
+
+
+def is_company_admin(client_id: str, user_id: str) -> bool:
+    with get_connection() as conn:
+        admin = company_admin(conn, client_id)
+        return bool(admin) and admin["id"] == user_id
+
+
 def customer_client_id(user_id: str) -> str:
     with get_connection() as conn:
-        row = conn.execute("SELECT client_id FROM portal_memberships WHERE user_id = ?", (user_id,)).fetchone()
+        row = conn.execute("""
+            SELECT m.client_id FROM portal_memberships m JOIN clients c ON c.id = m.client_id
+            WHERE m.user_id = ? AND c.deleted_at IS NULL
+        """, (user_id,)).fetchone()
         return row["client_id"] if row else ""
 
 
+def list_customer_files(client_id: str, user_id: str = "") -> list[dict[str, Any]]:
+    """Every file the company's portal users uploaded (see ``customer_files``)."""
+    with get_connection(snapshot=True) as conn:
+        return customer_files(conn, client_id, user_id)
+
+
+def customer_files(conn, client_id: str, user_id: str = "") -> list[dict[str, Any]]:
+    """Every file the company's portal users uploaded: checklist documents and message attachments.
+
+    A checklist file counts while it is still the customer's upload. Rows saved before
+    ``customer_uploaded_at`` existed (NULL) are matched by the uploader's name.
+    ``canDelete``: a checklist upload until staff review it; a message file for its sender.
+    Staff see the same list as **Sent by the client** in the company's folder in Files.
+    """
+    members = [row["name"] for row in conn.execute("""
+        SELECT u.name FROM portal_memberships m JOIN users u ON u.id = m.user_id WHERE m.client_id = ?
+    """, (client_id,))]
+    files = []
+    for row in conn.execute("""
+        SELECT d.id, d.document_name, d.service_name, d.file_name, d.file_size, d.status,
+               d.received_date, d.uploaded_by, d.customer_uploaded_at,
+               COALESCE(f.byte_size, octet_length(f.content)) AS bytes,
+               s.document_id IS NOT NULL AS awaiting_review
+        FROM documents d JOIN document_files f ON f.document_id = d.id
+        LEFT JOIN document_submissions s ON s.document_id = d.id
+        WHERE d.client_id = ? AND d.file_name <> '' AND d.deleted_at IS NULL
+          AND (d.customer_uploaded_at <> '' OR (d.customer_uploaded_at IS NULL AND d.uploaded_by = ANY(?)))
+    """, (client_id, members)):
+        files.append({
+            "id": row["id"], "kind": "document", "fileName": row["file_name"], "fileSize": row["file_size"],
+            "bytes": int(row["bytes"] or 0),
+            "title": row["document_name"], "serviceName": row["service_name"], "status": row["status"],
+            "uploadedBy": row["uploaded_by"],
+            "uploadedAt": row["customer_uploaded_at"] or (row["received_date"] if row["received_date"] != "—" else ""),
+            "canDelete": bool(row["awaiting_review"] and row["status"] == "Pending" and row["customer_uploaded_at"]),
+        })
+    for row in conn.execute("""
+        SELECT m.id, m.file_name, COALESCE(m.file_bytes, octet_length(m.file_content)) AS size,
+               m.sender_name, m.created_at, m.sender_user_id
+        FROM chat_messages m JOIN chat_threads t ON t.id = m.thread_id
+        WHERE t.client_id = ? AND m.sender_type = 'customer' AND m.file_name <> '' AND (m.file_content IS NOT NULL OR m.file_key <> '')
+          AND m.deleted_at IS NULL
+    """, (client_id,)):
+        files.append({
+            "id": row["id"], "kind": "message", "fileName": row["file_name"], "fileSize": _file_size(row["size"]),
+            "bytes": int(row["size"] or 0),
+            "title": "", "serviceName": "", "status": "", "uploadedBy": row["sender_name"],
+            "uploadedAt": row["created_at"],
+            "canDelete": bool(user_id) and row["sender_user_id"] == user_id,
+        })
+    files.sort(key=lambda item: _upload_sort_key(item["uploadedAt"]), reverse=True)
+    return files
+
+
+def _upload_sort_key(value: str) -> str:
+    parsed = parse_date(value) if value and "T" not in value else None
+    return parsed.isoformat() if parsed else value or ""
+
+
+def get_customer_file(client_id: str, kind: str, file_id: str) -> dict[str, str] | None:
+    if not any(item["kind"] == kind and item["id"] == file_id for item in list_customer_files(client_id)):
+        return None
+    with get_connection() as conn:
+        if kind == "document":
+            row = conn.execute("""
+                SELECT d.file_name, f.content, f.storage_key AS file_key FROM documents d
+                JOIN document_files f ON f.document_id = d.id
+                WHERE d.id = ? AND d.client_id = ?
+            """, (file_id, client_id)).fetchone()
+            content = row and row["content"]
+        else:
+            row = conn.execute("""
+                SELECT m.file_name, m.file_content, m.file_key FROM chat_messages m JOIN chat_threads t ON t.id = m.thread_id
+                WHERE m.id = ? AND t.client_id = ? AND m.sender_type = 'customer'
+            """, (file_id, client_id)).fetchone()
+            content = row and row["file_content"]
+        return files.body(row["file_name"], row["file_key"], content) if row else None
+
+
 def get_customer_workspace(user: dict[str, Any]) -> dict[str, Any]:
-    result = {key: [] for key in ("clients", "engagements", "documents", "tasks", "communications", "invoices", "users", "activities", "reservations")}
+    result = {key: [] for key in ("clients", "engagements", "documents", "tasks", "communications", "invoices", "users", "activities", "reservations", "serviceRequests")}
+    # Admin: the login of the company's primary contact; they manage colleagues and company details.
+    user["companyRole"] = "User"
     result["user"] = user
     result["services"] = []
     with get_connection(snapshot=True) as conn:
         company = conn.execute("""
-            SELECT c.id, c.code, c.company_name FROM portal_memberships m
-            JOIN clients c ON c.id = m.client_id WHERE m.user_id = ?
+            SELECT c.* FROM portal_memberships m
+            JOIN clients c ON c.id = m.client_id WHERE m.user_id = ? AND c.deleted_at IS NULL
         """, (user["id"],)).fetchone()
         if not company:
             return result
         client_id = company["id"]
-        result["clients"] = [{"id": client_id, "code": company["code"], "companyName": company["company_name"]}]
+        logo = photos.url("clients", client_id, photos.client_versions(conn).get(client_id))
+        result["clients"] = [{"id": client_id, "code": company["code"], "companyName": company["company_name"], "logo": logo}]
+        admin = company_admin(conn, client_id)
+        if admin and admin["id"] == user["id"]:
+            user["companyRole"] = "Admin"
+        # The company's own details for portal Settings, and its change request waiting for staff (or the last answer).
+        # adminName: who to ask for changes; empty while the company has no admin who can sign in.
+        result["company"] = {**profile_requests.company_profile(company), "logo": logo,
+                             "adminName": admin["name"] if admin and admin["status"] != "Inactive" else ""}
+        request = profile_requests.latest(conn, client_id)
+        result["profileRequest"] = request and {
+            key: request[key] for key in ("id", "changes", "status", "requestedBy", "requestedAt", "decidedAt", "response")
+        }
         engagement_fields = ("id", "clientId", "clientName", "serviceId", "serviceName", "serviceShort", "cycleLabel", "contractStart", "contractEnd", "status", "progress")
         engagements = _engagements(conn, client_id)
         result["engagements"] = [{key: record[key] for key in engagement_fields} for record in engagements]
@@ -1818,8 +2342,12 @@ def get_customer_workspace(user: dict[str, Any]) -> dict[str, Any]:
                     requirements[(service_name, label)] = engagement["serviceName"]
                 generated[f"DOC-{engagement['id'].removeprefix('ENG-')}-{index}"] = engagement["id"]
         rows = conn.execute("""
-            SELECT id, service_name, document_name, due_date, received_date, status
-            FROM documents WHERE client_id = ?
+            SELECT d.id, d.service_name, d.document_name, d.due_date, d.received_date, d.status,
+                   d.file_name, f.document_id IS NOT NULL AS has_attachment,
+                   s.document_id IS NOT NULL AS submitted
+            FROM documents d LEFT JOIN document_files f ON f.document_id = d.id
+            LEFT JOIN document_submissions s ON s.document_id = d.id
+            WHERE d.client_id = ? AND d.deleted_at IS NULL
         """, (client_id,))
         for row in rows:
             service_name = requirements.get((row["service_name"], row["document_name"]))
@@ -1829,8 +2357,19 @@ def get_customer_workspace(user: dict[str, Any]) -> dict[str, Any]:
                     "engagementId": generated.get(row["id"], ""), "serviceName": service_name,
                     "documentName": row["document_name"], "dueDate": row["due_date"],
                     "receivedDate": row["received_date"], "status": row["status"],
-                    "hasAttachment": False,
+                    "hasAttachment": bool(row["has_attachment"]),
+                    "submitted": bool(row["submitted"]) and row["status"] != "Received",
+                    "fileName": row["file_name"] if row["submitted"] and row["has_attachment"] else "",
                 })
+        # The catalog a customer can request from, without internal fees.
+        result["services"] = [
+            {key: service[key] for key in ("id", "name", "shortName", "code", "cycle", "badgeBg", "badgeText", "requiredDocs")}
+            for service in catalog.values()
+        ]
+        result["serviceRequests"] = [
+            {key: record[key] for key in ("id", "serviceId", "serviceName", "note", "status", "requestedAt", "decidedAt", "response", "engagementId")}
+            for record in service_requests.list_requests(conn, client_id)
+        ]
         result["reservations"] = [
             {key: record[key] for key in ("id", "status", "appointmentDate", "serviceInterest")}
             for row in _reservations(conn, "r.client_id = ?", (client_id,))

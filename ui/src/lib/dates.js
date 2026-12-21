@@ -15,6 +15,14 @@ export function dateKey(value) {
   return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${day.padStart(2, '0')}`;
 }
 
+// Calendar date (Cambodia time) of an ISO timestamp such as a request's requestedAt.
+export function timestampKey(value) {
+  const time = value ? new Date(value) : null;
+  if (!time || Number.isNaN(time.getTime())) return '';
+  const parts = Object.fromEntries(dateFormatter.formatToParts(time).map(({ type, value: part }) => [type, part]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
 export function todayKey(offset = 0) {
   const parts = Object.fromEntries(dateFormatter.formatToParts(new Date()).map(({ type, value }) => [type, value]));
   const date = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) + offset));

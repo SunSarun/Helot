@@ -1,40 +1,48 @@
+import QuickPreferences from './QuickPreferences';
 import { useLanguage } from '../../locales/language';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import {
-  Archive, Bell, BriefcaseBusiness, CalendarCheck, CalendarDays, ChartColumnIncreasing, CheckCircle2,
-  ChevronDown, ChevronRight, CircleAlert, FileStack, Info, LayoutDashboard,
+  Bell, BriefcaseBusiness, CalendarCheck, CalendarDays, ChartColumnIncreasing, CheckCircle2,
+  ChevronDown, CircleAlert, FileStack, FolderOpen, History, Info, LayoutDashboard,
   Contact, Inbox, LogOut, Megaphone, Menu, MessagesSquare, Settings, ReceiptText, Search, ShieldCheck, UsersRound, X,
 } from 'lucide-react';
+import { UploadProgress } from '../ui/UploadProgress';
+import { formatMoney } from '../../lib/money';
 import { useCrm } from '../../context/CrmContext';
 import { dateKey, dateLabel, todayKey } from '../../lib/dates';
 import { AvatarMonogram } from '../ui/Primitives';
 import { CrmModals } from '../modals/CrmModals';
+import { TelegramTabBar } from './TelegramTabBar';
+import { ConnectionNotice } from './ConnectionNotice';
 
+// Three plain groups, most used first. Each role sees only the pages it can open;
+// Settings and Sign out are in the account menu at the top right.
 const navigation = [
-  { to: '/overview', label: 'Overview', icon: LayoutDashboard, section: 'Workspace' },
-  { to: '/calendar', label: 'Calendar', icon: CalendarDays, access: 'clientsView', section: 'Workspace' },
-  { to: '/tasks', label: 'Tasks & Deadlines', icon: CalendarCheck, access: 'tasksManage', section: 'Workspace' },
-  { to: '/reservations', label: 'Reservations', icon: Inbox, access: 'reservationsManage', section: 'Client work' },
-  { to: '/clients', label: 'Clients', icon: UsersRound, section: 'Client work' },
-  { to: '/contacts', label: 'Contacts', icon: Contact, access: 'clientsView', section: 'Client work' },
-  { to: '/services', label: 'Services', icon: BriefcaseBusiness, access: 'servicesManage', section: 'Client work' },
-  { to: '/documents', label: 'Documents', icon: FileStack, access: 'confidentialDocs', section: 'Client work' },
-  { to: '/communications', label: 'Communications', icon: MessagesSquare, access: 'internalChat', section: 'Client work' },
-  { to: '/billing', label: 'Billing & Invoices', icon: ReceiptText, access: 'billingManage', section: 'Administration' },
-  { to: '/campaigns', label: 'Campaigns', icon: Megaphone, access: 'campaignsManage', section: 'Administration' },
-  { to: '/reports', label: 'Reports', icon: ChartColumnIncreasing, access: 'reportsExport', section: 'Administration' },
-  { to: '/archive', label: 'Archive', icon: Archive, access: 'historyView', section: 'Administration' },
-  { to: '/settings', label: 'Settings', icon: Settings, section: 'Account' },
-  { to: '/users', label: 'Users & Access', icon: ShieldCheck, access: 'userAdmin', section: 'Administration' },
+  { to: '/overview', label: 'Dashboard', icon: LayoutDashboard, section: 'My work' },
+  { to: '/tasks', label: 'Tasks', icon: CalendarCheck, access: 'tasksManage', section: 'My work' },
+  { to: '/communications', label: 'Messages', icon: MessagesSquare, access: 'internalChat', section: 'My work' },
+  { to: '/calendar', label: 'Calendar', icon: CalendarDays, access: 'clientsView', section: 'My work' },
+  { to: '/files', label: 'Files', icon: FolderOpen, section: 'My work' },
+  { to: '/clients', label: 'Clients', icon: UsersRound, section: 'Clients' },
+  { to: '/services', label: 'Services', icon: BriefcaseBusiness, access: 'servicesManage', section: 'Clients' },
+  { to: '/documents', label: 'Documents', icon: FileStack, access: 'confidentialDocs', section: 'Clients' },
+  { to: '/reservations', label: 'Consultations', icon: Inbox, access: 'reservationsManage', section: 'Clients' },
+  { to: '/contacts', label: 'Contacts', icon: Contact, access: 'clientsView', section: 'Clients' },
+  { to: '/billing', label: 'Billing', icon: ReceiptText, access: 'billingManage', section: 'Business' },
+  { to: '/reports', label: 'Reports', icon: ChartColumnIncreasing, access: 'reportsExport', section: 'Business' },
+  { to: '/campaigns', label: 'Campaigns', icon: Megaphone, access: 'campaignsManage', section: 'Business' },
+  { to: '/archive', label: 'History', icon: History, access: 'historyView', section: 'Business' },
+  { to: '/users', label: 'User accounts', icon: ShieldCheck, access: 'userAdmin', section: 'Business' },
 ];
 
 function Sidebar({ items, close }) {
   const { t } = useLanguage();
-  const renderLink = ({ to, label, icon: Icon }) => (
+  const renderLink = ({ to, label, icon: Icon, badge }) => (
     <NavLink key={to} to={to} onClick={close} className="workspace-nav-link">
       <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
       {t(label)}
+      {badge > 0 && <span className="workspace-nav-badge" aria-label={t`${badge} to review`}>{badge}</span>}
     </NavLink>
   );
   const sections = [...new Set(items.map(({ section }) => section))];
@@ -61,6 +69,12 @@ function Sidebar({ items, close }) {
 }
 
 const recordLink = (path, id) => `${path}?record=${encodeURIComponent(id)}`;
+const TELEGRAM_TABS = [
+  { to: '/overview', label: 'Dashboard', icon: LayoutDashboard },
+  { to: '/tasks', label: 'Tasks', icon: CalendarCheck, access: 'tasksManage' },
+  { to: '/communications', label: 'Messages', icon: MessagesSquare, access: 'internalChat' },
+  { to: '/clients', label: 'Clients', icon: UsersRound, access: 'clientsView' },
+];
 const result = (type, title, detail, to, original = '') => ({ type, title, detail, to, original });
 
 export function WorkspaceLayout({ children }) {
@@ -72,13 +86,21 @@ export function WorkspaceLayout({ children }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [panel, setPanel] = useState('');
+  const searchInput = useRef(null);
   const headerRef = useRef(null);
   const menuButton = useRef(null);
   const drawer = useRef(null);
 
-  const items = navigation.filter(({ access }) => !access || activeRole?.permissions[access]);
-  const current = items.find(({ to }) => location.pathname === to || location.pathname.startsWith(`${to}/`));
-  const client = crm.clients.find(({ id }) => location.pathname === `/clients/${id}`);
+  // Billing shows how many clients have completed services to bill, plus any drafts to review.
+  const readyToBill = Object.values(crm.unbilledServices.reduce((groups, service) => {
+    const group = groups[service.clientId] ||= { clientId: service.clientId, clientName: service.clientName, count: 0, cents: 0 };
+    group.count += 1;
+    group.cents += Math.round(service.fee * 100);
+    return groups;
+  }, {}));
+  const items = navigation
+    .filter(({ access }) => !access || activeRole?.permissions[access])
+    .map((item) => (item.to === '/billing' ? { ...item, badge: readyToBill.length + crm.draftInvoices.length } : item));
 
   useEffect(() => {
     const closeOutside = (event) => {
@@ -113,7 +135,7 @@ export function WorkspaceLayout({ children }) {
     ...crm.engagements.map((item) => result('Service', t(item.serviceName), item.clientName, `/services?progress=${encodeURIComponent(item.id)}`, item.serviceName)),
     ...crm.documents.map((item) => result('Document', item.documentName, item.clientName, recordLink('/documents', item.id))),
     ...crm.tasks.map((item) => result('Task', item.title, item.clientName, recordLink('/tasks', item.id))),
-    ...crm.communications.map((item) => result('Interaction', item.summary, item.clientName, recordLink('/communications', item.id))),
+    ...crm.communications.map((item) => result('Note', item.summary, item.clientName, recordLink('/communications', item.id))),
     ...crm.invoices.map((item) => result('Invoice', item.id, item.clientName, recordLink('/billing', item.id))),
   ].filter((item) => `${item.title} ${item.detail} ${item.original}`.toLowerCase().includes(query)).slice(0, 8) : [];
 
@@ -126,7 +148,16 @@ export function WorkspaceLayout({ children }) {
     .filter((item) => item.employee === activeUser.name && item.reminderEnabled && item.statusType !== 'completed'
       && dateKey(item.followUpFullDate) && dateKey(item.followUpFullDate) <= todayKey(3))
     .map((item) => result('Follow-up', item.calendarTask || item.summary, formatDate(item.followUpFullDate), recordLink('/communications', item.id)));
-  const reminders = [...taskAlerts, ...followUpAlerts];
+  const requestAlerts = (crm.serviceRequests || [])
+    .filter((item) => item.status === 'Pending')
+    .map((item) => result('Service request', t(item.serviceName), item.clientName, `/services?serviceRequest=${encodeURIComponent(item.id)}`));
+  const profileAlerts = crm.profileRequests
+    .map((item) => result('Company update', item.clientName, t('Asked to change company details'), `/clients/${encodeURIComponent(item.clientId)}`));
+  const draftAlerts = crm.draftInvoices
+    .map((item) => result('Draft bill', item.clientName, item.taskTitle ? t`Task completed: ${item.taskTitle}` : t(item.serviceName), `/billing?draft=${encodeURIComponent(item.id)}`));
+  const billAlerts = readyToBill.map((group) => result('Ready to bill', group.clientName,
+    t`${group.count} finished services · ${formatMoney(group.cents / 100)}`, `/billing?bill=${encodeURIComponent(group.clientId)}`));
+  const reminders = [...billAlerts, ...draftAlerts, ...requestAlerts, ...profileAlerts, ...taskAlerts, ...followUpAlerts];
 
   const openResult = (item) => {
     setPanel('');
@@ -165,26 +196,26 @@ export function WorkspaceLayout({ children }) {
               if (results[0]) openResult(results[0]);
             }}>
               <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#665D74]" aria-hidden="true" />
-              <input type="search" value={search} onFocus={() => setPanel('search')} onChange={(event) => {
+              <input ref={searchInput} className="search-clearable" type="search" value={search} onKeyDown={(event) => {
+                if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); setSearch(''); }
+              }} onFocus={() => setPanel('search')} onChange={(event) => {
                 setSearch(event.target.value);
                 setPanel('search');
-              }} placeholder={t("Search workspace")} aria-label={t("Search workspace")} />
+              }} placeholder={t("Search clients, tasks, invoices…")} aria-label={t("Search")} />
+              {search && <button type="button" aria-label={t('Clear search')} title={t('Clear search')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[#665D74] hover:bg-[#ECE9F1]"
+                onClick={() => { setSearch(''); searchInput.current?.focus(); }}><X size={16} aria-hidden="true" /></button>}
               {panel === 'search' && query && (
                 <div className="workspace-popover search-results">
                   {results.length ? results.map(listResult) : <p className="p-3 text-sm text-[#665D74]">{t("No matching records.")}</p>}
                 </div>
               )}
             </form>
-            <nav className="hidden xl:flex min-w-0 items-center gap-2 text-sm text-[#665D74]" aria-label={t("Breadcrumb")}>
-              <Link to="/overview" className="hover:text-plum-900">{t("Workspace")}</Link>
-              <ChevronRight size={13} className="shrink-0" aria-hidden="true" />
-              {client && <><Link to="/clients" className="hover:text-plum-900">{t("Clients")}</Link><ChevronRight size={13} className="shrink-0" aria-hidden="true" /></>}
-              <span className="truncate font-medium text-[#292135]" aria-current="page">{client?.companyName || t(current?.label || "Overview")}</span>
-            </nav>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-4">
-            <time className="hidden md:block text-sm text-[#665D74]" dateTime={todayKey()}>{formatDate(todayKey(), true, dateLabel())}</time>
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
+            <time className="hidden xl:block text-sm text-[#665D74]" dateTime={todayKey()}>{formatDate(todayKey(), true, dateLabel())}</time>
+            <QuickPreferences />
             <div className="relative">
               <button type="button" className="toolbar-button relative" aria-label={t`Reminders (${reminders.length})`} aria-expanded={panel === 'reminders'} onClick={() => setPanel(panel === 'reminders' ? '' : 'reminders')}>
                 <Bell size={19} />
@@ -200,8 +231,8 @@ export function WorkspaceLayout({ children }) {
             <div className="relative">
               <button type="button" className="flex items-center gap-2 rounded-lg p-1 hover:bg-[#F3EFF7]" aria-expanded={panel === 'account'} aria-label={t("Account menu")} onClick={() => setPanel(panel === 'account' ? '' : 'account')}>
                 <AvatarMonogram initials={activeUser.initials} src={activeUser.settings.profilePhoto} size="circle" />
-                <span className="hidden sm:block text-left leading-tight">
-                  <span className="block text-sm font-semibold">{activeUser.settings.displayName}</span>
+                <span className="hidden sm:block max-w-36 truncate text-left leading-tight">
+                  <span className="block truncate text-sm font-semibold">{activeUser.settings.displayName}</span>
                   <span className="block text-xs text-[#665D74]">{t(activeUser.role)}</span>
                 </span>
                 <ChevronDown size={14} className="hidden sm:block text-[#665D74]" />
@@ -226,7 +257,10 @@ export function WorkspaceLayout({ children }) {
         </main>
       </div>
 
-      <div className="fixed bottom-4 right-4 z-[70] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
+      <TelegramTabBar items={TELEGRAM_TABS.filter(({ access }) => !access || activeRole?.permissions[access])} />
+      <div className="workspace-toasts fixed bottom-4 right-4 z-[70] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
+        <ConnectionNotice />
+        <UploadProgress />
         {toasts.map((toast) => {
           const Icon = toast.tone === 'error' ? CircleAlert : toast.tone === 'info' ? Info : CheckCircle2;
           return (

@@ -1,4 +1,4 @@
-# Shalom Solution CRM — Frontend UI
+# Helot CRM — Frontend UI
 
 <p align="left">
   <img src="src/assets/logo.webp" alt="Shalom Solution Co., Ltd" width="72" />
@@ -23,9 +23,11 @@ npm run build    # Build production bundle into dist/
 npm run preview  # Preview the production build through the same API proxy
 ```
 
-Open the URL printed by Vite. Both `dev` and `preview` proxy requests to the independently running API at `127.0.0.1:5001` by default. The UI displays a service unavailable page if the API health check fails and restores the current route when it recovers. The [deployment guide](../docs/deployment.md) covers starting the Docker backend and the separate SQLite review backend.
+Open the URL printed by Vite. Both `dev` and `preview` proxy requests to the independently running API at `127.0.0.1:5001` by default. The UI displays a service unavailable page if the API health check fails and restores the current route when it recovers. The [deployment guide](../docs/deployment.md) covers starting the PostgreSQL backend and the packaged UI.
 
 Choose **English**, **ខ្មែរ**, or **简体中文** in **Settings**. The Khmer and Simplified Chinese dictionaries are in `src/locales/`. The production build includes both dictionaries and locally hosted [Noto Sans Khmer](https://github.com/notofonts/khmer) and [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) fonts.
+
+`/tg` is the Telegram Mini App entry. Inside Telegram, the app adds bottom tabs and uses Telegram's Back button. See the [deployment guide](../docs/deployment.md#telegram-mini-app).
 
 ## Environment Variables
 

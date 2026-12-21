@@ -5,14 +5,40 @@ server {
     root /usr/share/nginx/html;
     index index.html;
 
+    # Large files stream here (up to 1 GiB). nginx stores the whole body first, so the API
+    # receives it quickly and a slow connection never holds an API worker.
+    location = /api/uploads {
+        client_max_body_size 1025m;
+        client_body_timeout 300s;
+        proxy_pass http://${CRM_API_UPSTREAM};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 300s;
+    }
+
     location /api/ {
         client_max_body_size 14m;
         proxy_pass http://${CRM_API_UPSTREAM};
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
+        # Let nginx buffer a whole 1 GB download, so the API worker is released quickly.
+        proxy_max_temp_file_size 1100m;
+        proxy_read_timeout 300s;
+    }
+
+    # A shared receipt's address carries its access token: keep it out of search engines and
+    # out of Referer headers. The page is the app itself (pages/SharedReceiptPage.jsx).
+    location ^~ /receipt/ {
+        add_header Content-Security-Policy "frame-ancestors 'self' https://web.telegram.org" always;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        add_header Referrer-Policy "no-referrer" always;
+        try_files /index.html =404;
     }
 
     location / {
+        # Only the CRM itself and Telegram Web (which frames Mini Apps) may embed these pages.
+        add_header Content-Security-Policy "frame-ancestors 'self' https://web.telegram.org" always;
         try_files $uri $uri/ /index.html;
     }
 }

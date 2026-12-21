@@ -1,1 +1,1 @@
-"""Shalom Solution CRM API package."""
+"""Helot CRM API package."""

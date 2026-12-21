@@ -1,44 +1,22 @@
-# Shalom Solution CRM API
+# Helot CRM API
 
-Set the direct-run database profile in [config.toml](config.toml) or override it with `SHALOM_DB_MODE`. The Docker API defaults to production. `/api/health` reports the database mode and cache status.
+The API uses PostgreSQL for records, files, and sessions. Redis optionally caches staff workspace reads. The API checks each cached entry against the current PostgreSQL snapshot and falls back to PostgreSQL when Redis is unavailable.
 
-| Profile | Storage | Initialization |
-| --- | --- | --- |
-| `test` | `shalom_crm.db` in this directory by default | Applies the SQLite schema and sample SQL |
-| `production` | PostgreSQL | Applies the PostgreSQL schema and starts with an empty workspace on a new database |
-
-The API source and endpoint examples are in the [API folder](api/README.md). See the [SQL template guide](../database/README.md) for the schema and fixture files.
-
-## Run in test mode
-
-~~~sh
-cd core-system
-python3 -m api
-~~~
-
-Use Python 3.11 or newer. The default API address is `127.0.0.1:5000`. The standard-library server runs the SQLite profile without third-party packages. Install [requirements.txt](requirements.txt) to enable profile picture uploads in a direct run. The Docker API includes image processing support.
-
-| Test email | Password | Access |
-| --- | --- | --- |
-| `admin@email.com` | `admin` | Administrator |
-| `user@email.com` | `user` | Service employee assigned to ABC Company and Mekong Trading |
-
-Set `SHALOM_DB_PATH` to use a separate SQLite file. The fixture initialization preserves current records and account passwords.
-
-## Run in production mode
-
-Install [requirements.txt](requirements.txt), set `SHALOM_DATABASE_URL` to the PostgreSQL connection string, and select `production`. Create the first administrator with `python3 -m scripts.create_admin --name "CRM Administrator" --email "crm-admin@example.com"`. The command prompts for a password. Start the API with `python3 -m api` or Gunicorn as shown in the [deployment guide](../docs/deployment.md).
-
-Set `SHALOM_REDIS_URL` to enable caching for staff workspace reads. The API checks each cached entry against the current PostgreSQL snapshot and reads directly from PostgreSQL when Redis is unavailable.
+Use [Docker Compose](../docs/deployment.md) to start the API with PostgreSQL and Redis. For a direct run, install [requirements.txt](requirements.txt), set `HELOT_DATABASE_URL`, and run `python -m api` from this directory. The default direct API address is `127.0.0.1:5000`. Invoice, receipt and exported-table PDFs use WeasyPrint, which needs the Pango library on the system (on Debian, `libpango-1.0-0` and `libpangoft2-1.0-0`), and Noto Sans, Noto Sans Khmer and a Chinese font for Khmer and Chinese text. The Docker image includes them.
 
 | Variable | Purpose |
 | --- | --- |
-| `SHALOM_DB_CONFIG` | Optional path to an alternate TOML file |
-| `SHALOM_DB_MODE` | Overrides the profile in the TOML file |
-| `SHALOM_DB_PATH` | Overrides the SQLite path in test mode |
-| `SHALOM_DATABASE_URL` | PostgreSQL connection string in production mode. The TOML file can specify a different environment variable name |
-| `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` | Standard PostgreSQL connection settings used when there is no connection URL |
-| `SHALOM_REDIS_URL` | Optional Redis connection URL. Use `rediss://` for an endpoint that requires TLS |
-| `SHALOM_REDIS_PASSWORD` | Redis password when supplied separately from the Redis URL |
-| `HOST`, `PORT` | Local API bind address and port |
-| `SHALOM_SECURE_COOKIE` | Set to `1` when serving the API behind HTTPS |
+| `HELOT_DB_CONFIG` | Optional path to alternate TOML configuration for the DSN environment variable |
+| `HELOT_DATABASE_URL` | PostgreSQL connection string |
+| `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` | PostgreSQL connection settings used when there is no connection URL |
+| `HELOT_REDIS_URL` | Optional Redis connection URL. Use `rediss://` for TLS |
+| `HELOT_REDIS_PASSWORD` | Redis password when supplied separately from the URL |
+| `HOST`, `PORT` | Direct API bind address and port |
+| `HELOT_SECURE_COOKIE` | Set to `1` when serving behind HTTPS. Telegram Mini App sessions then also work inside Telegram Web |
+| `HELOT_TELEGRAM_BOT_TOKEN` | Optional bot token fallback. Administrators normally paste the token in Settings |
+| `HELOT_TELEGRAM_TOKEN_FILE` | Where a token saved in Settings is stored (owner-only file) |
+| `HELOT_STALWART_SMTP_HOST`, `HELOT_STALWART_SMTP_PORT`, `HELOT_STALWART_SMTP_SECURITY` | Stalwart SMTP endpoint for Email campaigns. Defaults: `stalwart`, `465`, `tls` |
+| `HELOT_STALWART_SMTP_PASSWORD` | Password of the CRM's Stalwart mailbox |
+| `HELOT_STALWART_SMTP_CA_PEM` | Optional CA certificate (PEM) for a privately signed Stalwart certificate |
+
+See the [API reference](api/README.md), [database and preview guide](../database/README.md), and [developer guide](../docs/developer-guide.md).

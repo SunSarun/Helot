@@ -89,6 +89,7 @@
   outline-offset: 2px;
 }
 
+:root .communications-messenger[data-channel] .chat-shell,
 :root .communications-messenger[data-channel] .chat-inbox,
 :root .communications-messenger[data-channel] .chat-conversation,
 :root .communications-messenger[data-channel] .chat-empty {

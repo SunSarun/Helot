@@ -10,6 +10,8 @@ AGENT_PERMISSIONS = {"clientsView", "servicesManage", "tasksManage", "communicat
 MANAGEMENT_PERMISSIONS = AGENT_PERMISSIONS | {
     "clientsAll", "clientsEdit", "confidentialDocs", "contractsManage", "tasksAssign",
     "contactsManage", "campaignsManage", "reservationsManage", "historyView", "reportsExport",
+    # Soft-delete clients, services, documents, tasks, interactions, contacts and campaigns.
+    "recordsDelete",
 }
 ROLE_PERMISSIONS = {
     ADMIN: MANAGEMENT_PERMISSIONS | {"billingManage", "userAdmin"},

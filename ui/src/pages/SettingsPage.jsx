@@ -1,8 +1,15 @@
-import { useRef, useState } from 'react';
-import { KeyRound, Monitor, Moon, SlidersHorizontal, Sun, UserRound } from 'lucide-react';
+import { Activity, useEffect, useRef, useState } from 'react';
+import { AppWindow, Building2, Link2, KeyRound, Monitor, Moon, Send, Server, SlidersHorizontal, Sun, UserRound, UsersRound } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { LanguageSelect } from '../locales/LanguageSelect';
 import { useLanguage } from '../locales/language';
+import ReceiptLinkSettings from './ReceiptLinkSettings';
+import EmailConnectionSettings from './EmailConnectionSettings';
+import TelegramSettings from './TelegramSettings';
+import TelegramMiniAppSettings from './TelegramMiniAppSettings';
+import PortalCompanyDetails from './portal/PortalCompanyDetails';
+import PortalColleagues from './portal/PortalColleagues';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { AvatarMonogram, PageHeader, PrimaryButton, SecondaryButton } from '../components/ui/Primitives';
 
 const themes = [
@@ -24,17 +31,6 @@ const addressFields = [
   { name: 'country', label: 'Country', maxLength: 100, autoComplete: 'country-name' },
 ];
 
-function SettingsSection({ icon: Icon, title, children }) {
-  return (
-    <section className="rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
-      <h2 className="mb-5 flex items-center gap-2.5 text-lg font-semibold">
-        <Icon className="text-[#5E257E]" size={19} aria-hidden="true" />{title}
-      </h2>
-      {children}
-    </section>
-  );
-}
-
 function ProfilePicture() {
   const { t } = useLanguage();
   const { activeUser, saving, updateOwnPhoto } = useCrm();
@@ -48,7 +44,7 @@ function ProfilePicture() {
   }
 
   return (
-    <div className="mb-5 flex flex-wrap items-center gap-4 border-b border-[#ECE9F1] pb-5">
+    <div className="mb-4 flex flex-wrap items-center gap-3 border-b border-[#ECE9F1] pb-4">
       <AvatarMonogram initials={activeUser.initials} src={photo} size="lg" />
       <div className="min-w-0 space-y-2">
         <p className="text-sm font-semibold">{t('Profile picture')}</p>
@@ -97,17 +93,17 @@ function ProfileForm() {
   }
 
   return (
-    <SettingsSection icon={UserRound} title={t('Personal profile')}>
+    <>
       <ProfilePicture />
       <form onSubmit={submit} className="space-y-4">
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2">
           {profileField({ name: 'fullName', label: 'Full name', required: true, maxLength: 160, autoComplete: 'name' })}
           {profileField({ name: 'displayName', label: 'Display name', required: true, maxLength: 100, autoComplete: 'nickname' })}
           {workFields.map(profileField)}
           {profileField({ name: 'contactEmail', label: 'Contact email', type: 'email', maxLength: 254, autoComplete: 'email' })}
           {profileField({ name: 'phone', label: 'Phone number', type: 'tel', maxLength: 40, autoComplete: 'tel' })}
         </div>
-        <fieldset className="grid gap-4 sm:grid-cols-2">
+        <fieldset className="grid gap-3 sm:grid-cols-2">
           <legend className="mb-2 text-sm font-semibold">{t('Mailing address')}</legend>
           {addressFields.map(profileField)}
         </fieldset>
@@ -123,7 +119,7 @@ function ProfileForm() {
         )}
         <PrimaryButton type="submit" disabled={saving || !Object.keys(changes).length}>{t('Save profile')}</PrimaryButton>
       </form>
-    </SettingsSection>
+    </>
   );
 }
 
@@ -131,7 +127,7 @@ function Preferences() {
   const { t } = useLanguage();
   const { activeUser, saving, updateOwnSettings } = useCrm();
   return (
-    <SettingsSection icon={SlidersHorizontal} title={t('Preferences')}>
+    <>
       <fieldset disabled={saving}>
         <legend className="mb-2 text-sm font-semibold">{t('Appearance')}</legend>
         <div className="grid grid-cols-3 gap-2">
@@ -151,7 +147,7 @@ function Preferences() {
         <label htmlFor="settings-language" className="mb-2 block text-sm font-semibold">{t('Language')}</label>
         <LanguageSelect disabled={saving} onChange={(language) => updateOwnSettings({ language }, 'Language saved.')} />
       </div>
-    </SettingsSection>
+    </>
   );
 }
 
@@ -172,40 +168,87 @@ function PasswordForm() {
   }
 
   return (
-    <SettingsSection icon={KeyRound} title={t('Change password')}>
+    <>
       <form className="space-y-4" onSubmit={submit} onChange={() => setMismatch(false)}>
         <label className="auth-field">{t('Current password')}
           <input name="currentPassword" type="password" autoComplete="current-password" required maxLength={256} disabled={saving} />
         </label>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2">
           <label className="auth-field">{t('New password')}
-            <input name="newPassword" type="password" autoComplete="new-password" required minLength={12} maxLength={256} disabled={saving} />
+            <input name="newPassword" type="password" autoComplete="new-password" required minLength={8} maxLength={256} disabled={saving} />
           </label>
           <label className="auth-field">{t('Confirm new password')}
-            <input name="confirmation" type="password" autoComplete="new-password" required minLength={12} maxLength={256}
+            <input name="confirmation" type="password" autoComplete="new-password" required minLength={8} maxLength={256}
               disabled={saving} aria-invalid={mismatch || undefined} aria-describedby={mismatch ? 'password-mismatch' : undefined} />
           </label>
         </div>
         {mismatch && <p role="alert" id="password-mismatch" className="text-sm text-[#A42843]">{t('The new passwords do not match.')}</p>}
-        <p className="text-xs text-[#766E84]">{t('Use at least 12 characters. Changing your password signs out your other sessions.')}</p>
+        <p className="text-xs text-[#766E84]">{t('Use at least 8 characters. Changing your password signs out your other sessions.')}</p>
         <PrimaryButton type="submit" disabled={saving}>{t('Update password')}</PrimaryButton>
       </form>
-    </SettingsSection>
+    </>
   );
 }
 
 export default function SettingsPage() {
   const { t } = useLanguage();
   const { activeUser } = useCrm();
+  const { portalAccess, billingManage, userAdmin } = activeUser.permissions;
+  const { hash } = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => { window.scrollTo(0, 0); }, [hash]);
+  const sections = [
+    { id: 'profile', label: 'Personal profile', icon: UserRound, content: <ProfileForm /> },
+    { id: 'preferences', label: 'Preferences', icon: SlidersHorizontal, content: <Preferences /> },
+    { id: 'password', label: 'Change password', icon: KeyRound, content: <PasswordForm /> },
+    portalAccess && { id: 'company', label: 'Company details', icon: Building2, content: <PortalCompanyDetails /> },
+    portalAccess && {
+      id: 'colleagues', label: 'Colleagues', icon: UsersRound, content: <PortalColleagues />,
+      description: 'People from your company who can sign in to this portal. The admin manages who can.',
+    },
+    (billingManage || portalAccess) && {
+      id: 'receipt-links', label: 'Receipt link sharing', icon: Link2,
+      content: <ReceiptLinkSettings canEditPolicy={Boolean(billingManage)} />,
+    },
+    userAdmin && {
+      id: 'campaign-connections', label: 'Telegram bot', icon: Send, content: <TelegramSettings />,
+      description: 'Sends Telegram campaigns to people who pressed Start in your bot.',
+    },
+    userAdmin && {
+      id: 'telegram-app', label: 'Telegram Mini App', icon: AppWindow, content: <TelegramMiniAppSettings />,
+      description: 'Clients and staff open the CRM inside Telegram from the bot’s menu button.',
+    },
+    userAdmin && {
+      id: 'mail', label: 'Mailbox server (Stalwart)', icon: Server, content: <EmailConnectionSettings />,
+      description: 'Your self-hosted mailbox. Sends Email campaigns over SMTP.',
+    },
+  ].filter(Boolean);
+  const current = sections.find(({ id }) => id === hash.slice(1)) || sections[0];
+
   return (
-    <div className="mx-auto max-w-5xl space-y-6" key={activeUser.id}>
+    <div className="mx-auto max-w-5xl space-y-4" key={activeUser.id}>
       <PageHeader title={t('Settings')} />
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,1fr)]">
-        <div className="grid gap-5">
-          <ProfileForm />
-          <PasswordForm />
-        </div>
-        <Preferences />
+      <div className="grid items-start gap-3 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-5">
+        <nav aria-label={t('Settings')} className="hidden space-y-1 rounded-xl border border-[#ECE9F1] bg-white p-2 md:block">
+          {sections.map(({ id, label, icon: Icon }) => (
+            <Link key={id} to={'#' + id} aria-current={id === current.id ? 'page' : undefined}
+              className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-semibold ${id === current.id
+                ? 'bg-plum-100 text-plum-700' : 'text-[#665D74] hover:bg-plum-50'}`}>
+              <Icon size={17} className="shrink-0" aria-hidden="true" />{t(label)}
+            </Link>
+          ))}
+        </nav>
+        <select aria-label={t('Settings')} value={current.id} onChange={(event) => navigate('#' + event.target.value)}
+          className="w-full rounded-lg border border-[#ECE9F1] bg-white px-3 py-2.5 text-sm font-semibold md:hidden">
+          {sections.map(({ id, label }) => <option key={id} value={id}>{t(label)}</option>)}
+        </select>
+        <section className="settings-panel min-w-0 rounded-xl border border-[#ECE9F1] bg-white p-4 sm:p-5">
+          <h2 className="mb-4 hidden text-lg font-semibold md:block">{t(current.label)}</h2>
+          {current.description && <p className="mb-4 text-sm text-[#665D74]">{t(current.description)}</p>}
+          {sections.map(({ id, content }) => (
+            <Activity key={id} mode={current.id === id ? 'visible' : 'hidden'}>{content}</Activity>
+          ))}
+        </section>
       </div>
     </div>
   );

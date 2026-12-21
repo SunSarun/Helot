@@ -1,0 +1,99 @@
+/* Shared by the client portal and staff Communications messenger. */
+.chat-quote {
+  border-left-color: #6c378b;
+  background: rgb(108 55 139 / 0.08);
+  color: #372a43;
+}
+
+:root[data-theme="dark"] .chat-quote {
+  border-left-color: var(--accent-dark);
+  background: rgb(220 175 241 / 0.1);
+  color: var(--ink-dark);
+}
+
+:root .communications-messenger[data-channel] .chat-quote {
+  border-left-color: var(--chat-ink);
+  background: color-mix(in srgb, var(--chat-tint) 65%, transparent);
+}
+
+/* Outline the message being answered and the message a quote jumps to. */
+.chat-transcript article.chat-replying {
+  box-shadow: 0 0 0 2px rgb(108 55 139 / 0.45) !important;
+}
+
+.chat-transcript article[data-highlighted] {
+  box-shadow: 0 0 0 3px #6c378b !important;
+}
+
+:root[data-theme="dark"] .chat-transcript article.chat-replying {
+  box-shadow: 0 0 0 2px rgb(220 175 241 / 0.6) !important;
+}
+
+:root[data-theme="dark"] .chat-transcript article[data-highlighted] {
+  box-shadow: 0 0 0 3px var(--accent-dark) !important;
+}
+
+:root .communications-messenger[data-channel] .chat-transcript article.chat-replying,
+:root .communications-messenger[data-channel] .chat-transcript article[data-highlighted] {
+  box-shadow: 0 0 0 2px var(--chat-ink) !important;
+}
+
+@media (hover: none) {
+  .chat-reply-action { opacity: 1 !important; }
+}
+
+/* Formatted message text, shared by message bubbles and the editor. */
+.rich-text > * + *,
+.rich-input > * + * { margin-top: 0.35rem; }
+.rich-text .rich-title,
+.rich-input h3 { font-size: 1.05rem; font-weight: 750; line-height: 1.35; }
+.rich-text .rich-subtitle,
+.rich-input h4 { font-size: 0.95rem; font-weight: 700; line-height: 1.35; }
+.rich-text ul,
+.rich-input ul { list-style: disc; padding-left: 1.25rem; }
+.rich-text ol,
+.rich-input ol { list-style: decimal; padding-left: 1.35rem; }
+.rich-text blockquote,
+.rich-input blockquote {
+  border-left: 3px solid #cdb7da;
+  padding: 0.1rem 0 0.1rem 0.65rem;
+  color: #51465d;
+}
+.rich-text code,
+.rich-input code {
+  border-radius: 0.3rem;
+  background: rgb(55 42 67 / 0.08);
+  padding: 0.05rem 0.3rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+}
+.rich-text a,
+.rich-input a { color: #5e257e; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.rich-text .rich-gap { height: 0.35rem; }
+
+.rich-input[data-empty]::before {
+  content: attr(data-placeholder);
+  color: #8a8197;
+  pointer-events: none;
+  position: absolute;
+}
+.rich-input { position: relative; }
+.rich-input[aria-disabled="true"] { opacity: 0.6; }
+.rich-tool[aria-pressed="true"] { background: #f3ecf8; color: #4f2170; }
+
+:root[data-theme="dark"] .rich-editor { border-color: var(--workspace-border); background: var(--surface-dark); }
+:root[data-theme="dark"] .rich-toolbar { border-color: var(--workspace-border); }
+:root[data-theme="dark"] .rich-tool { color: var(--workspace-muted); }
+:root[data-theme="dark"] .rich-tool[aria-pressed="true"] { background: #3b2a45; color: var(--accent-dark); }
+:root[data-theme="dark"] .rich-text blockquote,
+:root[data-theme="dark"] .rich-input blockquote { border-color: #644478; color: var(--workspace-muted); }
+:root[data-theme="dark"] .rich-text code,
+:root[data-theme="dark"] .rich-input code { background: rgb(255 255 255 / 0.1); }
+:root[data-theme="dark"] .rich-text a,
+:root[data-theme="dark"] .rich-input a { color: var(--accent-dark); }
+:root[data-theme="dark"] .rich-input[data-empty]::before { color: #8f8599; }
+
+:root .communications-messenger[data-channel] .rich-editor:focus-within { border-color: var(--chat-ink); }
+:root .communications-messenger[data-channel] .rich-tool[aria-pressed="true"] { background: var(--chat-tint); color: var(--chat-ink); }
+:root .communications-messenger[data-channel] .rich-text a { color: var(--chat-ink); }
+

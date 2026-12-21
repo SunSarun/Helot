@@ -56,7 +56,12 @@ export default function ReportsPage() {
       label: service.shortName,
       total: new Set(activeEngagements.filter((item) => item.serviceId === service.id).map((item) => item.clientId)).size,
     })).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
-    const trend = activitySeries(scope, [], { start: range.start, end: range.end && range.end < today ? range.end : today });
+    // New clients, and service starts for people who manage services.
+    const trend = activitySeries(scope, permissions.servicesManage ? relatedEngagements : [], { start: range.start, end: range.end && range.end < today ? range.end : today });
+    // The team's tasks right now, by status (not limited to the period).
+    const statusTotals = ['Not Started', 'In Progress', 'Review', 'Completed'].map((status) => ({
+      status, total: agedTasks.filter((item) => item.status === status).length,
+    }));
     const taskTotals = new Map();
     for (const task of periodTasks) {
       const totals = taskTotals.get(task.assignee) ?? { done: 0, total: 0 };
@@ -83,8 +88,11 @@ export default function ReportsPage() {
       categoryCounts,
       employeeProgress: progress,
       trend,
+      statusTotals,
+      overdueTasks: agedTasks.filter((item) => item.isOverdue).length,
+      openTasks: agedTasks.filter((item) => item.status !== 'Completed').length,
     };
-  }, [clients, engagements, documents, tasks, invoices, services, period, today, serviceFilter, teamFilter]);
+  }, [clients, engagements, documents, tasks, invoices, services, period, today, serviceFilter, teamFilter, permissions.servicesManage]);
 
   const handleExportReport = () => {
     const lines = [
@@ -92,17 +100,16 @@ export default function ReportsPage() {
       `Active Clients,${summary.activeClients}`,
       `New Clients,${summary.newClients}`,
       `Inactive Clients,${summary.inactiveClients}`,
-      `Active Services,${summary.activeServices}`,
-      `Pending Documents,${summary.pendingDocsCount}`,
-      `Upcoming Deadlines,${summary.upcomingDeadlinesCount}`,
-      `Tasks Completed,${summary.completedTasks}`,
+      ...(permissions.servicesManage ? [`Active Services,${summary.activeServices}`] : []),
+      ...(permissions.confidentialDocs ? [`Pending Documents,${summary.pendingDocsCount}`] : []),
+      ...(permissions.tasksManage ? [`Upcoming Deadlines,${summary.upcomingDeadlinesCount}`, `Tasks Completed,${summary.completedTasks}`] : []),
       ...(permissions.billingManage ? [`Payments Collected,${summary.paidTotal}`, `Outstanding Payments,${summary.outstandingTotal}`] : []),
     ];
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'shalom-crm-report.csv');
+    link.setAttribute('download', 'helot-crm-report.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -113,6 +120,11 @@ export default function ReportsPage() {
   const numbers = new Intl.NumberFormat(language);
   const percent = new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 1 });
   const currency = new Intl.NumberFormat(language, { style: 'currency', currency: 'USD' });
+  // Only count records this role can open.
+  const workload = [
+    permissions.confidentialDocs && t`${summary.pendingDocsCount} pending docs`,
+    permissions.tasksManage && t`${summary.upcomingDeadlinesCount} upcoming deadlines`,
+  ].filter(Boolean).join(' • ');
   const taskSeries = [
     { key: 'completed', label: 'Completed', tone: 'green' },
     { key: 'remaining', label: 'Remaining', tone: 'gray' },
@@ -122,8 +134,8 @@ export default function ReportsPage() {
     <div className="space-y-6">
       <PageHeader
         title={t("Reports")}
-        subtitle={t("Explore client, service, workload, document, and payment performance.")}
-        actions={<SecondaryButton onClick={handleExportReport}>{t("Export Report")}</SecondaryButton>}
+        subtitle={t("Numbers and charts for clients, work and payments.")}
+        actions={<SecondaryButton onClick={handleExportReport}>{t("Export summary")}</SecondaryButton>}
       />
 
       {/* Filters Row */}
@@ -169,9 +181,7 @@ export default function ReportsPage() {
             />
           </div>}
         </div>
-        <span className="text-xs font-medium text-[#766E84]">
-          {t`${summary.pendingDocsCount} pending docs • ${summary.upcomingDeadlinesCount} upcoming deadlines`}
-        </span>
+        {workload && <span className="text-xs font-medium text-[#766E84]">{workload}</span>}
       </div>
 
       {/* KPI Summary Row */}
@@ -219,7 +229,7 @@ export default function ReportsPage() {
         )}
       </div>
 
-      <div className={`grid grid-cols-1 gap-5 ${permissions.servicesManage ? 'lg:grid-cols-2' : ''}`}>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:[&>section:last-child:nth-child(odd)]:col-span-2">
         {permissions.servicesManage && (
           <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
             <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Clients by service type")}</h2>
@@ -230,34 +240,45 @@ export default function ReportsPage() {
           </section>
         )}
         <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
-          <h2 className="text-[17px] font-bold text-[#1E1926]">{t("New client trend")}</h2>
-          <p className="mt-0.5 text-xs text-[#766E84]">{t(summary.trend[0]?.yearly ? "Yearly client additions" : "Monthly client additions")}</p>
-          <TimeCountChart rows={summary.trend} series={[{ key: 'clients', label: 'New clients', tone: 'plum' }]} />
+          <h2 className="text-[17px] font-bold text-[#1E1926]">{t(permissions.servicesManage ? "New clients and services" : "New client trend")}</h2>
+          <p className="mt-0.5 text-xs text-[#766E84]">{t(summary.trend[0]?.yearly
+            ? (permissions.servicesManage ? "New clients and service starts by year" : "Yearly client additions")
+            : (permissions.servicesManage ? "New clients and service starts by month" : "Monthly client additions"))}</p>
+          <TimeCountChart rows={summary.trend} series={[
+            { key: 'clients', label: 'New clients', tone: 'plum' },
+            ...(permissions.servicesManage ? [{ key: 'services', label: 'Service starts', tone: 'teal' }] : []),
+          ]} />
         </section>
+        {permissions.tasksManage && (
+          <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
+            <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Tasks by status")}</h2>
+            <p className="mt-0.5 text-xs text-[#766E84]">{t("All tasks right now, whatever their deadline")}</p>
+            <CountRows rows={summary.statusTotals.map(({ status, total }) => ({
+              id: status, label: t(status), total,
+              segments: [{ tone: { 'Not Started': 'gray', 'In Progress': 'teal', Review: 'amber', Completed: 'green' }[status], value: total }],
+            }))} />
+            <p className="mt-4 text-xs text-[#665D74]">{t`${numbers.format(summary.overdueTasks)} of ${numbers.format(summary.openTasks)} open tasks are overdue`}</p>
+          </section>
+        )}
+        {permissions.tasksManage && (
+          <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
+            <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Employee task progress")}</h2>
+            <p className="mb-3 mt-0.5 text-xs text-[#766E84]">{t("Tasks with deadlines in the selected period")}</p>
+            <ChartLegend series={taskSeries} />
+            <CountRows rows={summary.employeeProgress.map(({ name, done, total }) => ({
+              id: name, label: name, total, detail: t`${numbers.format(done)} of ${numbers.format(total)} completed`,
+              segments: [{ tone: 'green', value: done }, { tone: 'gray', value: total - done }],
+            }))} />
+          </section>
+        )}
+        {permissions.billingManage && (
+          <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
+            <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Payment collection")}</h2>
+            <p className="mt-0.5 text-xs text-[#766E84]">{t("Current balances for invoices issued in the selected period")}</p>
+            <CollectionChart paid={summary.paidTotal} outstanding={summary.outstandingTotal} />
+          </section>
+        )}
       </div>
-
-      {(permissions.tasksManage || permissions.billingManage) && (
-        <div className={`grid grid-cols-1 gap-5 ${permissions.tasksManage && permissions.billingManage ? 'lg:grid-cols-2' : ''}`}>
-          {permissions.tasksManage && (
-            <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
-              <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Employee task progress")}</h2>
-              <p className="mb-3 mt-0.5 text-xs text-[#766E84]">{t("Tasks with deadlines in the selected period")}</p>
-              <ChartLegend series={taskSeries} />
-              <CountRows rows={summary.employeeProgress.map(({ name, done, total }) => ({
-                id: name, label: name, total, detail: t`${numbers.format(done)} of ${numbers.format(total)} completed`,
-                segments: [{ tone: 'green', value: done }, { tone: 'gray', value: total - done }],
-              }))} />
-            </section>
-          )}
-          {permissions.billingManage && (
-            <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
-              <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Payment collection")}</h2>
-              <p className="mt-0.5 text-xs text-[#766E84]">{t("Current balances for invoices issued in the selected period")}</p>
-              <CollectionChart paid={summary.paidTotal} outstanding={summary.outstandingTotal} />
-            </section>
-          )}
-        </div>
-      )}
     </div>
   );
 }

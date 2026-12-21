@@ -1,75 +1,241 @@
-import { useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { PageHeader, SecondaryButton } from '../../components/ui/Primitives';
+import { useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, ExternalLink, Landmark } from 'lucide-react';
+import { Link } from 'react-router';
+import { PageHeader, StatusBadge } from '../../components/ui/Primitives';
 import { useCrm } from '../../context/CrmContext';
-import { todayKey } from '../../lib/dates';
+import { dateLabel, timestampKey, todayKey } from '../../lib/dates';
 import { portalEvents } from '../../lib/portalRecords';
+import { useWorkspaceData } from '../../lib/useWorkspaceData';
 import { useLanguage } from '../../locales/language';
-import { PortalDate, PortalEventList, PortalPanel } from './PortalRecords';
 
-const buttonStyle = 'grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-[#E7E0ED] text-plum-900 hover:bg-[#F8F5FB] disabled:opacity-50';
+// One colour per event type, used for the chips, dots, legend and agenda.
+// The classes are ones appearance.css already maps for dark mode.
+const GOVERNMENT = 'Government tax deadline';
+const EVENT_STYLES = {
+  [GOVERNMENT]: { chip: 'bg-[#FBEAE0] text-[#B34D17]', dot: 'bg-[#D9682C]' },
+  'Service start': { chip: 'bg-[#E6F3F2] text-[#146C66]', dot: 'bg-[#1A8A82]' },
+  'Milestone due': { chip: 'bg-[#FDF2DC] text-[#9A6314]', dot: 'bg-[#D08A1E]' },
+  'Milestone completed': { chip: 'bg-[#E6F4EC] text-[#1E6F43]', dot: 'bg-[#2E9A5E]' },
+  'Document deadline': { chip: 'bg-[#F3ECF8] text-[#5B2B79]', dot: 'bg-[#8B4DB0]' },
+  Consultation: { chip: 'bg-[#E4EFFB] text-[#245888]', dot: 'bg-[#3B7BC4]' },
+  'Contract end': { chip: 'bg-[#FCE9ED] text-[#A42843]', dot: 'bg-[#C9415E]' },
+};
+const FALLBACK_STYLE = EVENT_STYLES['Document deadline'];
+const navButton = 'grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[#E5E1ED] text-[#401457] transition-colors hover:bg-[#F3ECF8]';
+const CHIPS_PER_DAY = 3;
+
+function monthGrid(month) {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const first = new Date(Date.UTC(year, monthNumber - 1, 1));
+  const start = new Date(first);
+  start.setUTCDate(1 - first.getUTCDay());
+  const daysInMonth = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  const weeks = Math.ceil((first.getUTCDay() + daysInMonth) / 7);
+  return Array.from({ length: weeks * 7 }, (_, index) => {
+    const date = new Date(start);
+    date.setUTCDate(start.getUTCDate() + index);
+    const key = date.toISOString().slice(0, 10);
+    return { key, number: date.getUTCDate(), inMonth: key.startsWith(month) };
+  });
+}
 
 export default function PortalCalendarPage() {
-  const { t, language } = useLanguage();
+  const { t, language, formatDate } = useLanguage();
   const crm = useCrm();
   const today = todayKey();
+  const taxCalendar = useWorkspaceData('/calendar/tax-deadlines');
+  const [showGovernment, setShowGovernment] = useState(true);
   const [month, setMonth] = useState(() => today.slice(0, 7));
   const [selected, setSelected] = useState('');
   const [year, monthNumber] = month.split('-').map(Number);
-  const firstDay = new Date(Date.UTC(year, monthNumber - 1, 1));
-  const days = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
-  const start = firstDay.getUTCDay();
-  const monthTitle = new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(firstDay);
-  const weekday = new Intl.DateTimeFormat(language, { weekday: 'short', timeZone: 'UTC' });
-  const fullDate = new Intl.DateTimeFormat(language, { dateStyle: 'full', timeZone: 'UTC' });
-  const dayNumber = new Intl.NumberFormat(language);
-  const monthEvents = portalEvents(crm).filter(({ day }) => day.startsWith(month));
-  const shown = selected ? monthEvents.filter(({ day }) => day === selected) : monthEvents;
+  const first = new Date(Date.UTC(year, monthNumber - 1, 1));
+
+  const formats = useMemo(() => ({
+    month: new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+    weekdayShort: new Intl.DateTimeFormat(language, { weekday: 'short', timeZone: 'UTC' }),
+    weekdayNarrow: new Intl.DateTimeFormat(language, { weekday: 'narrow', timeZone: 'UTC' }),
+    full: new Intl.DateTimeFormat(language, { dateStyle: 'full', timeZone: 'UTC' }),
+    agenda: new Intl.DateTimeFormat(language, { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }),
+    number: new Intl.NumberFormat(language),
+  }), [language]);
+
+  const government = showGovernment ? (taxCalendar.data?.deadlines ?? []).map((item) => ({
+    id: `gdt-${item.id}`, day: item.dueDate, title: item.title, type: GOVERNMENT,
+    detail: 'Cambodia General Department of Taxation', href: taxCalendar.data.sourceUrl,
+  })) : [];
+  const events = [...portalEvents(crm), ...government].sort((a, b) => a.day.localeCompare(b.day));
+  const lastSync = timestampKey(taxCalendar.data?.syncedAt);
+  const byDay = new Map();
+  for (const event of events) byDay.set(event.day, [...(byDay.get(event.day) ?? []), event]);
+  const monthEvents = events.filter(({ day }) => day.startsWith(month));
+  const shown = selected ? byDay.get(selected) ?? [] : monthEvents;
+  const agenda = [];
+  for (const event of shown) {
+    const group = agenda.at(-1);
+    if (group?.day === event.day) group.events.push(event);
+    else agenda.push({ day: event.day, events: [event] });
+  }
+  const types = [...new Set(monthEvents.map(({ type }) => type))];
 
   function shiftMonth(offset) {
-    const next = new Date(Date.UTC(year, monthNumber - 1 + offset, 1));
-    setMonth(next.toISOString().slice(0, 7));
+    setMonth(new Date(Date.UTC(year, monthNumber - 1 + offset, 1)).toISOString().slice(0, 7));
     setSelected('');
   }
+
+  function pick(day) {
+    if (!day.startsWith(month)) setMonth(day.slice(0, 7));
+    setSelected(selected === day ? '' : day);
+  }
+
+  const date = (key) => new Date(`${key}T00:00:00Z`);
 
   return (
     <div className="space-y-6">
       <PageHeader title={t('Calendar')} subtitle={t('See your consultation dates, service milestones, and document deadlines.')} />
-      <div className="grid items-start gap-5 xl:grid-cols-[1.25fr_1fr]">
-        <PortalPanel title={monthTitle} action={(
-          <div className="flex items-center gap-1.5">
-            <button type="button" className={buttonStyle} aria-label={t('Previous month')} onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button>
-            <SecondaryButton className="h-9 px-3! py-1!" onClick={() => { setMonth(today.slice(0, 7)); setSelected(today); }}>{t('Today')}</SecondaryButton>
-            <button type="button" className={buttonStyle} aria-label={t('Next month')} onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button>
-          </div>
-        )}>
-          <div className="grid grid-cols-7 gap-1 rounded-xl bg-[#F8F5FB] p-2 sm:gap-2 sm:p-3">
-            {Array.from({ length: 7 }, (_, index) => (
-              <p key={`weekday-${index}`} className="mb-1 text-center text-[10px] font-semibold text-[#665D74] sm:text-xs" aria-hidden="true">
-                {weekday.format(new Date(Date.UTC(2026, 0, 4 + index)))}
-              </p>
-            ))}
-            {Array.from({ length: start }, (_, index) => <span key={`blank-${index}`} />)}
-            {Array.from({ length: days }, (_, index) => {
-              const number = index + 1;
-              const date = `${month}-${String(number).padStart(2, '0')}`;
-              const count = monthEvents.filter(({ day }) => day === date).length;
-              const active = selected === date;
-              const dateText = fullDate.format(new Date(`${date}T00:00:00Z`));
 
+      <section aria-labelledby="calendar-month" className="rounded-2xl border border-[#ECE9F1] bg-white p-4 sm:p-6">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <h2 id="calendar-month" className="text-xl font-bold text-[#1E1926] sm:text-2xl" aria-live="polite">{formats.month.format(first)}</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" aria-pressed={showGovernment} onClick={() => setShowGovernment(!showGovernment)}
+              className={`flex h-10 items-center gap-2 rounded-xl border px-3 text-sm font-semibold transition-colors ${showGovernment
+                ? 'border-[#F2C9B0] bg-[#FBEAE0] text-[#B34D17]' : 'border-[#E5E1ED] text-[#665D74] hover:bg-[#F3ECF8]'}`}>
+              <Landmark size={16} aria-hidden="true" />{t('Tax deadlines')}
+            </button>
+            <button type="button" className={navButton} aria-label={t('Previous month')} onClick={() => shiftMonth(-1)}><ChevronLeft size={18} aria-hidden="true" /></button>
+            <button type="button" className="h-10 rounded-xl border border-[#E5E1ED] px-4 text-sm font-semibold text-[#401457] transition-colors hover:bg-[#F3ECF8]"
+              onClick={() => { setMonth(today.slice(0, 7)); setSelected(today); }}>{t('Today')}</button>
+            <button type="button" className={navButton} aria-label={t('Next month')} onClick={() => shiftMonth(1)}><ChevronRight size={18} aria-hidden="true" /></button>
+          </div>
+        </div>
+
+        <div className="overflow-hidden rounded-xl border border-[#ECE9F1]">
+          <div className="grid grid-cols-7 border-b border-[#ECE9F1] bg-[#FAF9FC]" aria-hidden="true">
+            {Array.from({ length: 7 }, (_, index) => {
+              const weekday = new Date(Date.UTC(2026, 0, 4 + index));
               return (
-                <button key={date} type="button" aria-current={date === today ? 'date' : undefined} aria-pressed={active} aria-label={count ? t`${dateText} (${count} events)` : dateText} onClick={() => setSelected(active ? '' : date)} className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1 text-xs font-semibold sm:min-h-14 sm:text-sm ${active ? 'border-plum-900 bg-plum-900 text-white' : 'border-[#E7E0ED] bg-white text-[#372A43] hover:border-[#9869B3]'} ${date === today && !active ? 'border-[#9869B3] text-plum-900' : ''}`}>
-                  <span>{dayNumber.format(number)}</span>
-                  <span className={`h-3 text-[9px] leading-3 ${active ? 'text-white' : 'text-[#5E257E]'}`} aria-hidden="true">{count ? dayNumber.format(count) : ''}</span>
+                <p key={index} className="py-2.5 text-center text-xs font-semibold uppercase tracking-wide text-[#766E84]">
+                  <span className="sm:hidden">{formats.weekdayNarrow.format(weekday)}</span>
+                  <span className="hidden sm:inline">{formats.weekdayShort.format(weekday)}</span>
+                </p>
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-7">
+            {monthGrid(month).map(({ key, number, inMonth }, index) => {
+              const dayEvents = byDay.get(key) ?? [];
+              const active = selected === key;
+              const isToday = key === today;
+              const label = formats.full.format(date(key));
+              return (
+                <button key={key} type="button" onClick={() => pick(key)} aria-pressed={active}
+                  aria-current={isToday ? 'date' : undefined}
+                  aria-label={dayEvents.length ? t`${label} (${dayEvents.length} events)` : label}
+                  className={`group flex min-h-16 min-w-0 flex-col gap-1 border-[#F1EFF5] p-1.5 text-left transition-colors sm:min-h-28 sm:p-2 lg:min-h-32
+                    ${index % 7 ? 'border-l' : ''} ${index >= 7 ? 'border-t' : ''}
+                    ${active ? 'bg-[#F3ECF8]' : inMonth ? 'bg-white hover:bg-[#FAF9FC]' : 'bg-[#FAF9FC] hover:bg-[#F5F4F8]'}`}>
+                  <span className={`grid h-7 w-7 place-items-center rounded-full text-sm font-semibold
+                    ${isToday ? 'bg-[#401457] text-white' : active ? 'text-[#401457]' : inMonth ? 'text-[#372A43]' : 'text-[#8E869C]'}`}>
+                    {formats.number.format(number)}
+                  </span>
+                  {dayEvents.length > 0 && (
+                    <>
+                      <span className="flex flex-wrap gap-1 px-1 sm:hidden" aria-hidden="true">
+                        {dayEvents.slice(0, 3).map((event) => <span key={event.id} className={`h-1.5 w-1.5 rounded-full ${(EVENT_STYLES[event.type] || FALLBACK_STYLE).dot}`} />)}
+                      </span>
+                      <span className="hidden min-w-0 flex-col gap-1 sm:flex" aria-hidden="true">
+                        {dayEvents.slice(0, CHIPS_PER_DAY).map((event) => (
+                          <span key={event.id} className={`truncate rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-4 ${(EVENT_STYLES[event.type] || FALLBACK_STYLE).chip} ${inMonth ? '' : 'opacity-60'}`}>
+                            {t(event.title)}
+                          </span>
+                        ))}
+                        {dayEvents.length > CHIPS_PER_DAY && (
+                          <span className="px-1.5 text-[11px] font-semibold text-[#766E84]">{t`+${dayEvents.length - CHIPS_PER_DAY} more`}</span>
+                        )}
+                      </span>
+                    </>
+                  )}
                 </button>
               );
             })}
           </div>
-        </PortalPanel>
-        <PortalPanel title={selected ? <PortalDate value={selected} /> : t('This month')} action={selected && <button type="button" className="auth-link text-sm" onClick={() => setSelected('')}>{t('Show entire month')}</button>}>
-          <PortalEventList events={shown} empty={selected ? t('No events on this date.') : t('No events this month.')} />
-        </PortalPanel>
-      </div>
+        </div>
+
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          {types.length > 0 ? (
+            <ul className="flex flex-wrap gap-x-5 gap-y-2" aria-label={t('Event types')}>
+              {types.map((type) => (
+                <li key={type} className="flex items-center gap-2 text-xs font-medium text-[#665D74]">
+                  <span className={`h-2.5 w-2.5 rounded-full ${(EVENT_STYLES[type] || FALLBACK_STYLE).dot}`} aria-hidden="true" />{t(type)}
+                </li>
+              ))}
+            </ul>
+          ) : <span />}
+          {showGovernment && lastSync && (
+            <p className="text-xs text-[#766E84]">
+              {t('GDT last checked')} <time dateTime={lastSync}>{formatDate(lastSync, true, dateLabel(lastSync))}</time>
+            </p>
+          )}
+        </div>
+        {showGovernment && (taxCalendar.error || (taxCalendar.data && !taxCalendar.data.syncedAt)) && (
+          <p className="mt-3 rounded-xl bg-[#FDF2DC] px-4 py-3 text-sm text-[#76480D]" role="status">
+            {t(taxCalendar.error ? 'The government tax calendar could not be loaded.' : 'Government tax deadlines have not been imported yet.')}
+            {taxCalendar.error && <> <button type="button" onClick={taxCalendar.reload} className="font-semibold underline">{t('Retry')}</button></>}
+          </p>
+        )}
+      </section>
+
+      <section aria-labelledby="calendar-agenda" className="rounded-2xl border border-[#ECE9F1] bg-white p-4 sm:p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="calendar-agenda" className="text-lg font-bold text-[#1E1926]" aria-live="polite">
+            {selected ? formats.agenda.format(date(selected)) : t('Dates this month')}
+          </h2>
+          {selected && <button type="button" className="auth-link text-sm" onClick={() => setSelected('')}>{t('Show entire month')}</button>}
+        </div>
+        {!agenda.length && (
+          <p className="rounded-xl bg-[#F8F5FB] px-4 py-4 text-sm text-[#665D74]">
+            {selected ? t('No events on this date.') : t('No events this month.')}
+          </p>
+        )}
+        <div className="space-y-5">
+          {agenda.map(({ day, events: dayEvents }) => (
+            <div key={day}>
+              {!selected && (
+                <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[#766E84]">
+                  <time dateTime={day}>{formats.agenda.format(date(day))}</time>
+                  {day === today && <span className="rounded-full bg-[#401457] px-2 py-0.5 text-[10px] text-white normal-case tracking-normal">{t('Today')}</span>}
+                </h3>
+              )}
+              <ul className="space-y-2">
+                {dayEvents.map((event) => {
+                  const { id, to, href, title, type, detail, status } = event;
+                  const rowClass = 'flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-[#F1EFF5] px-3 py-3 transition-colors hover:border-[#E5E1ED] hover:bg-[#FAF9FC] sm:px-4';
+                  const content = (
+                    <>
+                      <span className={`h-9 w-1.5 shrink-0 rounded-full ${(EVENT_STYLES[type] || FALLBACK_STYLE).dot}`} aria-hidden="true" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block break-words text-sm font-semibold text-[#1E1926]">{t(title)}</span>
+                        <span className="block text-xs text-[#665D74]">{t(type)}{detail && ` · ${t(detail)}`}</span>
+                      </span>
+                      {status && <StatusBadge label={status} className="hidden sm:inline-flex" />}
+                      {href
+                        ? <ExternalLink size={16} aria-hidden="true" className="shrink-0 text-[#8E869C]" />
+                        : <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-[#8E869C]" />}
+                    </>
+                  );
+                  return (
+                    <li key={id} className="flex items-center gap-3">
+                      {href
+                        ? <a href={href} target="_blank" rel="noreferrer" className={rowClass}>{content}</a>
+                        : <Link to={to} className={rowClass}>{content}</Link>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

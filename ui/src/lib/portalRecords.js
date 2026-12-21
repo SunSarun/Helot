@@ -4,35 +4,58 @@ export const portalServiceLink = (id) => `/portal/services/${encodeURIComponent(
 
 export function portalEvents({ engagements, documents, reservations = [] }) {
   const events = [];
-  function add(id, date, title, type, to, status = '') {
+  function add(date, event) {
     const day = dateKey(date);
-    if (day) events.push({ id, day, title, type, to, status });
+    if (day) events.push({ ...event, day });
   }
 
   for (const service of engagements) {
     const to = portalServiceLink(service.id);
-    add(`${service.id}-end`, service.contractEnd, service.serviceName, 'Contract end', to, service.status);
-    for (const stage of service.progress?.stages || []) {
-      add(`${service.id}-${stage.id}`, stage.dueDate, stage.label, 'Milestone', to, stage.status);
+    const title = service.serviceName;
+    add(service.contractStart, { id: `start-${service.id}`, title, type: 'Service start', to, status: service.status });
+    add(service.contractEnd, {
+      id: `end-${service.id}`, title, type: 'Contract end', to, status: service.status,
+    });
+
+    for (const stage of service.progress?.stages ?? []) {
+      const completed = stage.status === 'Completed';
+      const completedOn = completed && dateKey(stage.completedAt?.slice(0, 10));
+      add(completedOn || stage.dueDate, {
+        id: `milestone-${service.id}-${stage.id}`,
+        title: stage.label,
+        type: completedOn ? 'Milestone completed' : 'Milestone due',
+        detail: title,
+        to: `${to}#progress`,
+        status: stage.status,
+      });
     }
   }
   for (const document of documents) {
-    const to = document.engagementId ? portalServiceLink(document.engagementId) : '/portal/services#documents';
-    add(document.id, document.dueDate, document.documentName, 'Document deadline', to, document.status);
+    if (document.status === 'Received') continue;
+    const to = document.engagementId ? `${portalServiceLink(document.engagementId)}#documents` : '/portal/documents';
+    add(document.dueDate, {
+      id: `document-${document.id}`,
+      title: document.documentName,
+      type: 'Document deadline',
+      detail: document.serviceName,
+      to,
+      status: document.submitted ? 'Submitted' : document.status,
+    });
   }
   for (const reservation of reservations) {
-    add(reservation.id, reservation.appointmentDate, reservation.serviceInterest, 'Consultation', '/portal#consultations', reservation.status);
+    if (reservation.status !== 'Scheduled') continue;
+    add(reservation.appointmentDate, {
+      id: `consultation-${reservation.id}`,
+      title: reservation.serviceInterest,
+      type: 'Consultation',
+      to: '/portal#consultations',
+      status: reservation.status,
+    });
   }
   return events.sort((a, b) => a.day.localeCompare(b.day));
 }
 
 export function upcomingPortalEvents(crm) {
   const current = todayKey();
-  return portalEvents(crm).filter(({ day, status }) => day >= current && !['Closed', 'Completed', 'Converted', 'Received'].includes(status));
-}
-
-export function csvValue(value) {
-  const text = String(value ?? '');
-  const safe = /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(text) ? `'${text}` : text;
-  return `"${safe.replaceAll('"', '""')}"`;
+  return portalEvents(crm).filter(({ day, status }) => day >= current && !['Completed', 'Submitted'].includes(status));
 }

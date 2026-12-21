@@ -1,11 +1,15 @@
 import { useLanguage } from '../../locales/language';
 import { useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { dateKey, todayKey } from '../../lib/dates';
-import { Upload, CheckCircle2 } from 'lucide-react';
-import shalomLogo from '../../assets/logo.webp';
+import { Upload, X } from 'lucide-react';
 import { useCrm } from '../../context/CrmContext';
 import { ACCESS_ROLES } from '../../data/accessRoles';
 import { Modal, PrimaryButton, SecondaryButton, StatusSelect } from '../ui/Primitives';
+import DeleteAction from '../ui/DeleteAction';
+import LogoPicker from '../ui/LogoPicker';
+import { InlineUploadProgress } from '../ui/UploadProgress';
+import { CombinedPaymentModal, CreateBillModal, RecordPaymentModal } from './BillingModals';
 
 const inputClass =
   'w-full px-3.5 py-2.5 text-sm bg-[#F8F7FA] border border-[#E5E1ED] rounded-xl text-[#1E1926] placeholder-[#9B93AA] focus:bg-white focus:border-[#401457]/40 outline-none transition-all';
@@ -13,8 +17,12 @@ const labelClass = 'block text-xs font-semibold text-[#4E465C] mb-1.5';
 
 function ClientFormModal({ isEdit }) {
   const { t } = useLanguage();
-  const { modalState, closeModal, addClient, updateClient, services, staffUsers: users, saving } = useCrm();
+  const { modalState, closeModal, addClient, updateClient, updateClientLogo, deleteRecord, activeRole, services, staffUsers: users, saving, clients } = useCrm();
   const existing = isEdit ? modalState.payload : null;
+  // The logo saves on its own, so read it from the live record rather than the snapshot that opened the window.
+  const live = isEdit ? clients.find((client) => client.id === existing.id) || existing : null;
+  const navigate = useNavigate();
+  const location = useLocation();
 
   const [form, setForm] = useState({
     companyName: existing?.companyName || '',
@@ -43,15 +51,21 @@ function ClientFormModal({ isEdit }) {
     <Modal
       open
       onClose={closeModal}
-      title={isEdit ? t`Edit Profile — ${existing?.companyName}` : t("Register New Client")}
+      title={isEdit ? t`Edit ${existing?.companyName}` : t("New client")}
       subtitle={
         isEdit
-          ? t("Update company registration, contact, and business details.")
-          : t("Create a client profile and automatically initialize their service checklist.")
+          ? t("Change the company, contact and business details.")
+          : t("Add a company. Its first service and document checklist start right away.")
       }
       maxWidth="max-w-2xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
+        {isEdit && (
+          <div className="border-b border-[#ECE9F1] pb-4">
+            <LogoPicker initials={live.profileInitials || live.initials} logo={live.logo} bg={live.avatarBg} text={live.avatarText}
+              disabled={saving} onChange={(file) => updateClientLogo(live.id, file)} />
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className={labelClass} htmlFor="company-name-1">{t("Company Name *")}</label>
@@ -174,8 +188,8 @@ function ClientFormModal({ isEdit }) {
             </select>
           </div>
           <div>
-            <label className={labelClass} htmlFor="account-owner-12">{t("Account Owner")}</label>
-            <select id="account-owner-12"
+            <label className={labelClass} htmlFor="client-agent">{t("Agent")}</label>
+            <select id="client-agent"
               className={inputClass}
               value={form.assignedManager}
               onChange={(e) => setForm({ ...form, assignedManager: e.target.value })}
@@ -200,10 +214,20 @@ function ClientFormModal({ isEdit }) {
           />
         </div>
 
-        <div className="flex justify-end gap-2.5 pt-2">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+          {isEdit && activeRole?.permissions.recordsDelete && (
+            <DeleteAction inline name={existing.companyName} className="mr-auto"
+              message={t('The client disappears from the workspace with its services, documents, tasks, invoices and messages, and its portal users lose access. The data stays in the database.')}
+              onDelete={async () => {
+                if (!await deleteRecord('clients', existing.id, 'Client deleted.')) return false;
+                closeModal();
+                if (location.pathname.startsWith('/clients/')) navigate('/clients');
+                return true;
+              }} />
+          )}
           <SecondaryButton onClick={closeModal}>{t("Cancel")}</SecondaryButton>
           <PrimaryButton type="submit" disabled={saving}>
-            {isEdit ? t("Save Changes") : t("Register Client")}
+            {isEdit ? t("Save changes") : t("Add client")}
           </PrimaryButton>
         </div>
       </form>
@@ -261,22 +285,55 @@ function ServiceTypeModal() {
   );
 }
 
+const MAX_OWNERS = 10;
+
+function OwnerPicker({ owners, options, onChange, disabled }) {
+  const { t } = useLanguage();
+  const available = options.filter((name) => !owners.includes(name));
+  return (
+    <fieldset disabled={disabled}>
+      <legend className={labelClass}>{t("Agents")}</legend>
+      <ul className="flex flex-wrap gap-2" aria-label={t("Agents")}>
+        {owners.map((name) => (
+          <li key={name} className="inline-flex items-center gap-1 rounded-full border border-[#E5E1ED] bg-[#F3ECF8] py-1 pl-3 pr-1 text-xs font-semibold text-[#401457]">
+            {name}
+            <button type="button" aria-label={t`Remove agent ${name}`} disabled={owners.length === 1}
+              onClick={() => onChange(owners.filter((owner) => owner !== name))}
+              className="rounded-full p-1 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40">
+              <X size={12} aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {available.length > 0 && owners.length < MAX_OWNERS && (
+        <select aria-label={t("Add agent")} className={`${inputClass} mt-2`} value=""
+          onChange={(event) => event.target.value && onChange([...owners, event.target.value])}>
+          <option value="">{t("Add agent")}</option>
+          {available.map((name) => <option key={name} value={name}>{name}</option>)}
+        </select>
+      )}
+    </fieldset>
+  );
+}
+
 function AddServiceModal() {
   const { t } = useLanguage();
-  const { modalState, closeModal, clients, services, staffUsers: users, activeUser, addEngagement, updateEngagement, saving } = useCrm();
+  const { modalState, closeModal, clients, services, staffUsers: users, activeUser, activeRole, addEngagement, updateEngagement, deleteRecord, saving } = useCrm();
   const presetClientId = modalState.payload?.clientId || clients[0]?.id || '';
 
   const existing = modalState.payload?.engagement;
-  const ownerOptions = [...new Set([existing?.owner, activeUser.name, ...users.filter((user) => user.status === 'Active').map((user) => user.name)].filter(Boolean))];
+  const request = modalState.payload?.request;
+  const ownerOptions = [...new Set([...(existing?.owners || []), activeUser.name, ...users.filter((user) => user.status === 'Active').map((user) => user.name)].filter(Boolean))];
   const [form, setForm] = useState({
     clientId: existing?.clientId || presetClientId,
-    serviceId: existing?.serviceId || services[0]?.id || '',
-    owner: existing?.owner || activeUser.name,
+    serviceId: existing?.serviceId || modalState.payload?.serviceId || services[0]?.id || '',
+    owners: existing?.owners?.length ? existing.owners : [activeUser.name],
     contractStart: dateKey(existing?.contractStart) || todayKey(),
     contractEnd: existing ? dateKey(existing.contractEnd) : todayKey(365),
     status: existing?.status || 'Active',
     fee: existing?.fee || '',
     generateChecklist: true,
+    ...(request ? { requestId: request.id, requestResponse: '' } : {}),
   });
 
   const handleSubmit = async (e) => {
@@ -289,16 +346,22 @@ function AddServiceModal() {
     <Modal
       open
       onClose={closeModal}
-      title={existing ? t("Edit service engagement") : t("Assign service engagement")}
-      subtitle={t("Attach a service from the Shalom catalog to a client and manage contract dates.")}
+      title={existing ? t("Edit service") : request ? t("Assign requested service") : t("New service")}
+      subtitle={t("Choose a service for a client and set its contract dates.")}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
+        {request && (
+          <p className="rounded-xl bg-[#FFFBF3] px-4 py-3 text-sm text-[#5A5268]">
+            <span className="font-semibold text-[#1E1926]">{t`Requested by ${request.requestedBy}`}</span>
+            {request.note && <span className="mt-1 block whitespace-pre-wrap break-words">{request.note}</span>}
+          </p>
+        )}
         <div>
           <label className={labelClass} htmlFor="client-14">{t("Client *")}</label>
           <select id="client-14"
             className={inputClass}
             value={form.clientId}
-            disabled={Boolean(existing)}
+            disabled={Boolean(existing || request)}
             onChange={(e) => setForm({ ...form, clientId: e.target.value })}
           >
             {clients.map((c) => (
@@ -325,18 +388,11 @@ function AddServiceModal() {
           </select>
         </div>
 
+        <OwnerPicker owners={form.owners} options={ownerOptions} disabled={saving}
+          onChange={(owners) => setForm({ ...form, owners })} />
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className={labelClass} htmlFor="responsible-employee-16">{t("Responsible Employee")}</label>
-            <select id="responsible-employee-16"
-              className={inputClass}
-              value={form.owner}
-              onChange={(e) => setForm({ ...form, owner: e.target.value })}
-            >
-              {ownerOptions.map((name) => <option key={name}>{name}</option>)}
-            </select>
-          </div>
-          <div>
+          <div className="sm:col-span-2">
             <label className={labelClass} htmlFor="engagement-status-17">{t("Engagement Status")}</label>
             <StatusSelect
               id="engagement-status-17"
@@ -381,8 +437,23 @@ function AddServiceModal() {
           />
           {t("Auto-generate required document checklist for this service")}
         </label>}
+        {request && (
+          <label className="block">
+            <span className={labelClass}>{t("Reply to the client (optional)")}</span>
+            <textarea className={`${inputClass} min-h-20`} maxLength={2000} value={form.requestResponse}
+              onChange={(event) => setForm({ ...form, requestResponse: event.target.value })} />
+          </label>
+        )}
 
-        <div className="flex justify-end gap-2.5 pt-2">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+          {existing && activeRole?.permissions.recordsDelete && (
+            <DeleteAction inline name={`${existing.clientName} · ${existing.serviceName}`} className="mr-auto"
+              onDelete={async () => {
+                if (!await deleteRecord('engagements', existing.id, 'Service deleted.')) return false;
+                closeModal();
+                return true;
+              }} />
+          )}
           <SecondaryButton onClick={closeModal}>{t("Cancel")}</SecondaryButton>
           <PrimaryButton type="submit" disabled={saving}>{existing ? t("Save changes") : t("Add service")}</PrimaryButton>
         </div>
@@ -426,8 +497,8 @@ function UploadDocumentModal() {
     <Modal
       open
       onClose={closeModal}
-      title={t("Upload Client Document")}
-      subtitle={t("Store a document or add a required checklist item for a client service.")}
+      title={t("Add a document")}
+      subtitle={t("Upload a client’s document, or list one you still need from them.")}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -477,10 +548,11 @@ function UploadDocumentModal() {
           <label className="flex items-center justify-center gap-2.5 px-4 py-4 rounded-xl border border-dashed border-[#CFC7DC] bg-[#F8F7FA] hover:bg-[#F3ECF8]/40 cursor-pointer transition-colors">
             <Upload className="w-4 h-4 text-[#401457]" />
             <span className="text-xs font-medium text-[#4E465C]">
-              {form.file?.name || t("Choose a file up to 10 MB")}
+              {form.file?.name || t("Choose a file up to 1 GB")}
             </span>
             <input type="file" aria-label={t("Attach file")} className="sr-only focus-visible:not-sr-only" onChange={handleFileChange} />
           </label>
+          <InlineUploadProgress target="document-form" className="mt-2" />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -525,7 +597,7 @@ function UploadDocumentModal() {
 
         <div className="flex justify-end gap-2.5 pt-2">
           <SecondaryButton onClick={closeModal}>{t("Cancel")}</SecondaryButton>
-          <PrimaryButton type="submit" disabled={saving}>{t("Save Document")}</PrimaryButton>
+          <PrimaryButton type="submit" disabled={saving}>{t("Save document")}</PrimaryButton>
         </div>
       </form>
     </Modal>
@@ -534,7 +606,7 @@ function UploadDocumentModal() {
 
 function CreateTaskModal() {
   const { t } = useLanguage();
-  const { modalState, closeModal, clients, services, staffUsers: users, addTask, updateTask, saving } = useCrm();
+  const { modalState, closeModal, clients, services, staffUsers: users, addTask, updateTask, deleteRecord, activeRole, saving } = useCrm();
   const presetClientId = modalState.payload?.clientId || clients[0]?.id || '';
 
   const existing = modalState.payload?.task;
@@ -560,8 +632,8 @@ function CreateTaskModal() {
     <Modal
       open
       onClose={closeModal}
-      title={existing ? t("Edit task") : t("Create task")}
-      subtitle={t("Assign a deadline-tracked task to a responsible team member.")}
+      title={existing ? t("Edit task") : t("New task")}
+      subtitle={t("Give someone a piece of work and a deadline.")}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
@@ -659,7 +731,15 @@ function CreateTaskModal() {
           />
         </div>
 
-        <div className="flex justify-end gap-2.5 pt-2">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+          {existing && activeRole?.permissions.recordsDelete && (
+            <DeleteAction inline name={existing.title} className="mr-auto"
+              onDelete={async () => {
+                if (!await deleteRecord('tasks', existing.id, 'Task deleted.')) return false;
+                closeModal();
+                return true;
+              }} />
+          )}
           <SecondaryButton onClick={closeModal}>{t("Cancel")}</SecondaryButton>
           <PrimaryButton type="submit" disabled={saving}>{existing ? t("Save task") : t("Create task")}</PrimaryButton>
         </div>
@@ -695,8 +775,8 @@ function LogInteractionModal() {
     <Modal
       open
       onClose={closeModal}
-      title={t("Log Client Interaction")}
-      subtitle={t("Record meeting notes, pending client requests, and follow-up reminders.")}
+      title={t("Add a call or meeting note")}
+      subtitle={t("Write down what was discussed, what the client asked for, and when to follow up.")}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -729,7 +809,7 @@ function LogInteractionModal() {
         </div>
 
         <div>
-          <label className={labelClass} htmlFor="interaction-summary-36">{t("Interaction Summary *")}</label>
+          <label className={labelClass} htmlFor="interaction-summary-36">{t("Summary *")}</label>
           <input id="interaction-summary-36"
             required
             className={inputClass}
@@ -811,240 +891,16 @@ function LogInteractionModal() {
 
         <div className="flex justify-end gap-2.5 pt-2">
           <SecondaryButton onClick={closeModal}>{t("Cancel")}</SecondaryButton>
-          <PrimaryButton type="submit" disabled={saving}>{t("Log Interaction")}</PrimaryButton>
+          <PrimaryButton type="submit" disabled={saving}>{t("Save note")}</PrimaryButton>
         </div>
       </form>
-    </Modal>
-  );
-}
-
-function CreateInvoiceModal() {
-  const { t } = useLanguage();
-  const { modalState, closeModal, clients, services, addInvoice, saving } = useCrm();
-  const presetClientId = modalState.payload?.clientId || clients[0]?.id || '';
-
-  const [form, setForm] = useState({
-    clientId: presetClientId,
-    serviceName: services[0]?.name || '',
-    total: '',
-    dueDate: todayKey(15),
-  });
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (await addInvoice(form)) closeModal();
-  };
-
-  return (
-    <Modal
-      open
-      onClose={closeModal}
-      title={t("Create Invoice")}
-      subtitle={t("Issue a new service invoice and track payment collection.")}
-    >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className={labelClass} htmlFor="client-42">{t("Client *")}</label>
-          <select id="client-42"
-            className={inputClass}
-            value={form.clientId}
-            onChange={(e) => setForm({ ...form, clientId: e.target.value })}
-          >
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.companyName}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label className={labelClass} htmlFor="service-description-43">{t("Service / Description *")}</label>
-          <select id="service-description-43"
-            className={inputClass}
-            value={form.serviceName}
-            onChange={(e) => setForm({ ...form, serviceName: e.target.value })}
-          >
-            {services.map((s) => (
-              <option key={s.id} value={s.name}>
-                {t(s.name)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className={labelClass} htmlFor="total-amount-usd-44">{t("Total Amount (USD) *")}</label>
-            <input id="total-amount-usd-44"
-              type="number"
-              min="0.01"
-              step="0.01"
-              required
-              className={inputClass}
-              value={form.total}
-              onChange={(e) => setForm({ ...form, total: e.target.value })}
-            />
-          </div>
-          <div>
-            <label className={labelClass} htmlFor="due-date-45">{t("Due Date")}</label>
-            <input id="due-date-45"
-              type="date"
-              className={inputClass}
-              value={form.dueDate}
-              onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
-            />
-          </div>
-        </div>
-        <div className="flex justify-end gap-2.5 pt-2">
-          <SecondaryButton onClick={closeModal}>{t("Cancel")}</SecondaryButton>
-          <PrimaryButton type="submit" disabled={saving}>{t("Issue Invoice")}</PrimaryButton>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-function RecordPaymentModal() {
-  const { t, formatDate } = useLanguage();
-  const { modalState, closeModal, invoices, recordPayment, saving } = useCrm();
-  const inv = invoices.find((i) => i.id === modalState.payload?.invoiceId) || modalState.payload;
-
-  const [amount, setAmount] = useState(inv?.balance || 0);
-  const [method, setMethod] = useState('ABA Bank Transfer');
-  const [date, setDate] = useState(todayKey());
-
-  if (!inv) return null;
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (await recordPayment(inv.id, amount, method, date)) closeModal();
-  };
-
-  return (
-    <Modal
-      open
-      onClose={closeModal}
-      title={t`Invoice ${inv.id} — ${inv.clientName}`}
-      subtitle={t`Issued ${formatDate(inv.issuedFullDate)} • Due ${formatDate(inv.dueFullDate)}`}
-    >
-      <div className="space-y-5">
-        <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#F1EFF5]">
-          <div className="flex items-center gap-2.5">
-            <img src={shalomLogo} alt="Shalom Solution Co., Ltd" className="w-9 h-9 object-contain" />
-            <div>
-              <p className="text-xs font-bold text-[#1E1926]">Shalom Solution Co., Ltd</p>
-              <p className="text-[11px] text-[#766E84]">{t(inv.serviceName)}</p>
-            </div>
-          </div>
-          <span className="text-xs font-semibold text-[#4F2170] bg-[#F3ECF8] px-2.5 py-1 rounded-full">
-            {t(inv.status)}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-3 gap-3 bg-[#F8F7FA] p-4 rounded-xl border border-[#ECE9F1]">
-          <div>
-            <p className="text-[11px] text-[#766E84]">{t("Total")}</p>
-            <p className="text-base font-bold text-[#1E1926]">${inv.total.toLocaleString()}</p>
-          </div>
-          <div>
-            <p className="text-[11px] text-[#766E84]">{t("Paid")}</p>
-            <p className="text-base font-bold text-[#1E6F43]">${inv.paidAmount.toLocaleString()}</p>
-          </div>
-          <div>
-            <p className="text-[11px] text-[#766E84]">{t("Balance")}</p>
-            <p className="text-base font-bold text-[#A42843]">${inv.balance.toLocaleString()}</p>
-          </div>
-        </div>
-
-        {/* Payment History */}
-        <div>
-          <p className="text-xs font-semibold text-[#4E465C] mb-2">{t("Payment History")}</p>
-          {inv.payments.length === 0 ? (
-            <p className="text-xs text-[#8E869C] bg-[#F8F7FA] rounded-xl px-3.5 py-2.5">
-              {t("No payments recorded yet.")}
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {inv.payments.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between text-xs px-3.5 py-2.5 rounded-xl border border-[#ECE9F1]"
-                >
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-[#1E6F43]" />
-                    <div>
-                      <p className="font-semibold text-[#1E1926]">${p.amount.toLocaleString()}</p>
-                      <p className="text-[#766E84]">
-                        {t(p.method)} • {p.reference}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-[#766E84] font-medium">{formatDate(p.date)}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {inv.balance > 0 && (
-          <form onSubmit={handleSubmit} className="space-y-3 pt-2 border-t border-[#ECE9F1]">
-            <p className="text-xs font-semibold text-[#1E1926]">{t("Record Payment")}</p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className={labelClass} htmlFor="amount-usd-46">{t("Amount (USD)")}</label>
-                <input id="amount-usd-46"
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  max={inv.balance}
-                  required
-                  className={inputClass}
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={labelClass} htmlFor="payment-method-47">{t("Payment Method")}</label>
-                <select id="payment-method-47"
-                  className={inputClass}
-                  value={method}
-                  onChange={(e) => setMethod(e.target.value)}
-                >
-                  <option value="ABA Bank Transfer">{t("ABA Bank Transfer")}</option>
-                  <option value="ACLEDA Transfer">{t("ACLEDA Transfer")}</option>
-                  <option value="Bank Wire">{t("Bank Wire")}</option>
-                  <option value="Cash">{t("Cash")}</option>
-                </select>
-              </div>
-              <div>
-                <label className={labelClass} htmlFor="payment-date-48">{t("Payment Date")}</label>
-                <input id="payment-date-48"
-                  type="date"
-                  className={inputClass}
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2.5 pt-2">
-              <SecondaryButton onClick={closeModal}>{t("Close")}</SecondaryButton>
-              <PrimaryButton type="submit" disabled={saving}>{t("Record Payment")}</PrimaryButton>
-            </div>
-          </form>
-        )}
-
-        {inv.balance === 0 && (
-          <div className="flex justify-end">
-            <SecondaryButton onClick={closeModal}>{t("Close")}</SecondaryButton>
-          </div>
-        )}
-      </div>
     </Modal>
   );
 }
 
 function MemberModal() {
   const { t } = useLanguage();
-  const { modalState, closeModal, inviteUser, updateUser, renewInvitation, clients, saving, notify, activeUser } = useCrm();
+  const { modalState, closeModal, inviteUser, updateUser, renewInvitation, deleteRecord, clients, saving, notify, activeUser } = useCrm();
   const member = modalState.payload;
   const existing = member?.id;
   const [link, setLink] = useState('');
@@ -1145,7 +1001,16 @@ function MemberModal() {
                 onChange={(event) => setForm({ ...form, status: event.target.value })} />
             </label>
           )}
-          <div className="flex flex-wrap justify-end gap-2 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+            {existing && member.id !== activeUser?.id && (
+              <DeleteAction inline name={member.name} className="mr-auto"
+                message={t('The account is signed out, cannot sign in again, and disappears from the workspace. Its email address stays reserved. The data stays in the database.')}
+                onDelete={async () => {
+                  if (!await deleteRecord('users', member.id, 'User deleted.')) return false;
+                  closeModal();
+                  return true;
+                }} />
+            )}
             {member?.status === 'Invited' && (
               <SecondaryButton onClick={async () => setInvitation(await renewInvitation(member.id))}>{t("Generate new link")}</SecondaryButton>
             )}
@@ -1171,6 +1036,7 @@ const MODAL_PERMISSIONS = {
   logInteraction: 'communicationsManage',
   createInvoice: 'billingManage',
   recordPayment: 'billingManage',
+  recordClientPayment: 'billingManage',
   inviteUser: 'userAdmin',
   editMember: 'userAdmin',
 };
@@ -1198,9 +1064,11 @@ export function CrmModals() {
     case 'logInteraction':
       return <LogInteractionModal key={modalState.payload?.clientId || 'log-comm'} />;
     case 'createInvoice':
-      return <CreateInvoiceModal key={modalState.payload?.clientId || 'create-inv'} />;
+      return <CreateBillModal key={modalState.payload?.clientId || 'create-bill'} />;
     case 'recordPayment':
       return <RecordPaymentModal key={modalState.payload?.invoiceId || 'record-pay'} />;
+    case 'recordClientPayment':
+      return <CombinedPaymentModal key={modalState.payload?.clientId || 'record-client-pay'} />;
     case 'inviteUser':
     case 'editMember':
       return <MemberModal key={modalState.payload?.id || modalState.payload?.role || 'invite-user'} />;

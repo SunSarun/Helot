@@ -1,204 +1,305 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, ExternalLink, Landmark } from 'lucide-react';
 import { Link } from 'react-router';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { FilterSelect, PageHeader, StatusBadge } from '../components/ui/Primitives';
 import { useCrm } from '../context/CrmContext';
-import { dateKey, dateLabel, todayKey } from '../lib/dates';
+import { dateKey, dateLabel, timestampKey, todayKey } from '../lib/dates';
 import { useWorkspaceData } from '../lib/useWorkspaceData';
 import { useLanguage } from '../locales/language';
-import { FilterSelect, PageHeader, SecondaryButton, StatusBadge } from '../components/ui/Primitives';
 
-const eventTypes = [
-  ['Task', 'bg-[#401457]'],
-  ['Service stage', 'bg-[#0F6B66]'],
-  ['Contract end', 'bg-[#6256A2]'],
-  ['Document', 'bg-[#9A6314]'],
-  ['Follow-up', 'bg-[#A42843]'],
-  ['Invoice', 'bg-[#006B88]'],
-  ['Reservation', 'bg-[#627D21]'],
-];
-const types = new Map(eventTypes);
-const eventFilters = [{ value: '', label: 'All events' }, ...eventTypes.map(([type]) => ({ value: type, label: type }))];
+const GOVERNMENT = 'Government tax deadline';
+const EVENT_STYLES = {
+  [GOVERNMENT]: { chip: 'bg-[#FBEAE0] text-[#B34D17]', dot: 'bg-[#D9682C]' },
+  Task: { chip: 'bg-[#F3ECF8] text-[#5B2B79]', dot: 'bg-[#8B4DB0]' },
+  'Service stage': { chip: 'bg-[#E6F3F2] text-[#146C66]', dot: 'bg-[#1A8A82]' },
+  'Contract end': { chip: 'bg-[#FCE9ED] text-[#A42843]', dot: 'bg-[#C9415E]' },
+  Document: { chip: 'bg-[#FDF2DC] text-[#9A6314]', dot: 'bg-[#D08A1E]' },
+  'Follow-up': { chip: 'bg-[#FCE9ED] text-[#A42843]', dot: 'bg-[#C9415E]' },
+  Invoice: { chip: 'bg-[#E4EFFB] text-[#245888]', dot: 'bg-[#3B7BC4]' },
+  Consultation: { chip: 'bg-[#E6F4EC] text-[#1E6F43]', dot: 'bg-[#2E9A5E]' },
+};
+const FALLBACK_STYLE = EVENT_STYLES.Document;
+const navButton = 'grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[#E5E1ED] text-[#401457] transition-colors hover:bg-[#F3ECF8]';
+// Each event type comes from records a role may not load; offer only the types it can see.
+const TYPE_ACCESS = {
+  Task: 'tasksManage', 'Service stage': 'servicesManage', 'Contract end': 'servicesManage', Document: 'confidentialDocs',
+  'Follow-up': 'communicationsManage', Invoice: 'billingManage', Consultation: 'reservationsManage',
+};
 const recordLink = (path, id) => `${path}?record=${encodeURIComponent(id)}`;
+const utcDate = (year, month, day = 1) => new Date(Date.UTC(year, month, day));
 
-function calendarDate(year, month, day = 1) {
-  return new Date(Date.UTC(year, month, day));
+function monthGrid(month) {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const first = utcDate(year, monthNumber - 1);
+  const start = utcDate(year, monthNumber - 1, 1 - first.getUTCDay());
+  const daysInMonth = utcDate(year, monthNumber, 0).getUTCDate();
+  const weeks = Math.ceil((first.getUTCDay() + daysInMonth) / 7);
+  return Array.from({ length: weeks * 7 }, (_, index) => {
+    const day = utcDate(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate() + index);
+    const key = day.toISOString().slice(0, 10);
+    return { key, number: day.getUTCDate(), inMonth: key.startsWith(month) };
+  });
 }
 
 export default function CalendarPage() {
   const { language, t, formatDate } = useLanguage();
   const { activeRole, engagements, documents, tasks, communications, invoices } = useCrm();
-  const { data, error, reload } = useWorkspaceData(activeRole.permissions.reservationsManage ? '/reservations' : null);
+  const permissions = activeRole.permissions;
+  const { data, error, reload } = useWorkspaceData(permissions.reservationsManage ? '/reservations' : null);
+  const taxCalendar = useWorkspaceData('/calendar/tax-deadlines');
   const today = todayKey();
-  const [visibleMonth, setVisibleMonth] = useState(() => today.slice(0, 7));
+  const [month, setMonth] = useState(() => today.slice(0, 7));
   const [selected, setSelected] = useState('');
   const [kind, setKind] = useState('');
   const [showCompleted, setShowCompleted] = useState(true);
-  const [year, month] = visibleMonth.split('-').map(Number);
-  const first = calendarDate(year, month - 1);
-  const firstDay = first.getUTCDay();
-  const daysInMonth = calendarDate(year, month, 0).getUTCDate();
-  const days = Array.from({ length: Math.ceil((firstDay + daysInMonth) / 7) * 7 }, (_, index) => {
-    const day = calendarDate(year, month - 1, index + 1 - firstDay);
-    return { date: day.toISOString().slice(0, 10), day: day.getUTCDate(), inMonth: day.getUTCMonth() === month - 1 };
-  });
-  const monthLabel = new Intl.DateTimeFormat(language, { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(first);
-  const weekday = new Intl.DateTimeFormat(language, { weekday: 'short', timeZone: 'UTC' });
+  const [showGovernment, setShowGovernment] = useState(true);
+  const [year, monthNumber] = month.split('-').map(Number);
+  const first = utcDate(year, monthNumber - 1);
+
+  const eventFilters = [{ value: '', label: 'All events' }, ...Object.keys(EVENT_STYLES)
+    .filter((type) => !TYPE_ACCESS[type] || permissions[TYPE_ACCESS[type]])
+    .map((type) => ({ value: type, label: type }))];
+
+  const formats = useMemo(() => ({
+    month: new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+    weekdayShort: new Intl.DateTimeFormat(language, { weekday: 'short', timeZone: 'UTC' }),
+    weekdayNarrow: new Intl.DateTimeFormat(language, { weekday: 'narrow', timeZone: 'UTC' }),
+    full: new Intl.DateTimeFormat(language, { dateStyle: 'full', timeZone: 'UTC' }),
+    agenda: new Intl.DateTimeFormat(language, { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }),
+    number: new Intl.NumberFormat(language),
+  }), [language]);
+
+  const cells = monthGrid(month);
+  const gridStart = cells[0].key;
+  const gridEnd = cells.at(-1).key;
   const reservations = data?.reservations ?? [];
+  const government = showGovernment ? (taxCalendar.data?.deadlines ?? []).filter((item) => item.dueDate >= gridStart && item.dueDate <= gridEnd).map((item) => ({
+    id: `gdt-${item.id}`, type: GOVERNMENT, date: item.dueDate, title: item.title,
+    sourceUrl: taxCalendar.data.sourceUrl, detail: t('Cambodia General Department of Taxation'),
+  })) : [];
   const events = [
+    ...government,
     ...tasks.map((item) => ({
-      id: `task-${item.id}`, type: 'Task', date: item.dueFullDate, title: item.title, detail: item.clientName || item.assignee,
-      to: recordLink('/tasks', item.id), status: item.status, completed: item.status === 'Completed',
+      id: `task-${item.id}`, type: 'Task', date: item.dueFullDate, title: item.title,
+      detail: item.clientName || item.assignee, to: recordLink('/tasks', item.id), status: item.status,
+      completed: item.status === 'Completed',
     })),
     ...engagements.flatMap((item) => [
       {
-        id: `contract-${item.id}`, type: 'Contract end', date: item.contractEnd, title: t(item.serviceName), detail: item.clientName,
-        to: recordLink('/services', item.id), status: item.status, completed: item.status === 'Completed',
+        id: `contract-${item.id}`, type: 'Contract end', date: item.contractEnd, title: item.serviceName,
+        detail: item.clientName, to: recordLink('/services', item.id), status: item.status,
+        completed: item.status === 'Completed',
       },
       ...(item.progress?.stages ?? []).map((stage) => ({
-        id: `stage-${item.id}-${stage.id}`, type: 'Service stage', date: stage.dueDate, title: t(stage.label),
-        detail: `${item.clientName} · ${t(item.serviceName)}`, to: `/services?progress=${encodeURIComponent(item.id)}`,
+        id: `stage-${item.id}-${stage.id}`, type: 'Service stage', date: stage.dueDate, title: stage.label,
+        detail: `${item.clientName} · ${item.serviceName}`, to: `/services?progress=${encodeURIComponent(item.id)}`,
         status: stage.status, completed: stage.status === 'Completed',
       })),
     ]),
     ...documents.map((item) => ({
-      id: `document-${item.id}`, type: 'Document', date: item.dueDate, title: item.documentName, detail: item.clientName,
-      to: recordLink('/documents', item.id), status: item.status, completed: item.status === 'Received',
+      id: `document-${item.id}`, type: 'Document', date: item.dueDate, title: item.documentName,
+      detail: item.clientName, to: recordLink('/documents', item.id), status: item.status,
+      completed: item.status === 'Received',
     })),
     ...communications.map((item) => ({
-      id: `follow-up-${item.id}`, type: 'Follow-up', date: item.followUpFullDate, title: item.calendarTask || item.summary,
-      detail: item.clientName, to: recordLink('/communications', item.id), status: item.status,
+      id: `follow-up-${item.id}`, type: 'Follow-up', date: item.followUpFullDate,
+      title: item.calendarTask || item.summary, detail: item.clientName,
+      to: recordLink('/communications', item.id), status: item.status,
       completed: item.statusType === 'completed',
     })),
     ...invoices.map((item) => ({
-      id: `invoice-${item.id}`, type: 'Invoice', date: item.dueFullDate, title: item.id, detail: item.clientName,
-      to: recordLink('/billing', item.id), status: item.status, completed: item.balance <= 0,
+      id: `invoice-${item.id}`, type: 'Invoice', date: item.dueFullDate, title: item.id,
+      detail: item.clientName, to: recordLink('/billing', item.id), status: item.status,
+      completed: item.balance <= 0,
     })),
     ...reservations.filter((item) => ['Scheduled', 'Converted'].includes(item.status)).map((item) => ({
-      id: `reservation-${item.id}`, type: 'Reservation', date: item.appointmentDate, title: item.companyName,
-      detail: item.fullName, to: recordLink('/reservations', item.id), status: item.status, completed: item.status === 'Converted',
+      id: `reservation-${item.id}`, type: 'Consultation', date: item.appointmentDate,
+      title: item.companyName, detail: item.fullName, to: recordLink('/reservations', item.id),
+      status: item.status, completed: item.status === 'Converted',
     })),
-  ];
-  const byDate = new Map();
-  for (const event of events) {
-    if ((kind && event.type !== kind) || (!showCompleted && event.completed)) continue;
-    const day = dateKey(event.date);
-    if (!day) continue;
-    if (!byDate.has(day)) byDate.set(day, []);
-    byDate.get(day).push(event);
-  }
-  const groups = selected
-    ? (byDate.has(selected) ? [[selected, byDate.get(selected)]] : [])
-    : [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b));
+  ].map((event) => ({ ...event, day: dateKey(event.date) })).filter((event) => event.day);
 
-  function selectDay(date) {
-    setVisibleMonth(date.slice(0, 7));
-    setSelected(date);
+  // Date order keeps each day in one agenda group.
+  const visibleEvents = events.filter((event) =>
+    (!kind || event.type === kind) && (showCompleted || !event.completed))
+    .sort((a, b) => a.day.localeCompare(b.day));
+  const byDay = new Map();
+  for (const event of visibleEvents) {
+    if (event.day < gridStart || event.day > gridEnd) continue;
+    byDay.set(event.day, [...(byDay.get(event.day) ?? []), event]);
   }
+  const monthEvents = visibleEvents.filter((event) => event.day.startsWith(month));
+  const agendaEvents = selected ? (byDay.get(selected) ?? []) : monthEvents;
+  const agenda = [];
+  for (const event of agendaEvents) {
+    const group = agenda.at(-1);
+    if (group?.day === event.day) group.events.push(event);
+    else agenda.push({ day: event.day, events: [event] });
+  }
+  const eventTypes = [...new Set(monthEvents.map((event) => event.type))];
+  const lastSync = timestampKey(taxCalendar.data?.syncedAt);
 
-  function moveMonth(offset) {
-    setVisibleMonth(calendarDate(year, month - 1 + offset).toISOString().slice(0, 7));
+  function shiftMonth(offset) {
+    setMonth(utcDate(year, monthNumber - 1 + offset).toISOString().slice(0, 7));
     setSelected('');
-    reload();
   }
+
+  function pick(day) {
+    if (!day.startsWith(month)) setMonth(day.slice(0, 7));
+    setSelected(selected === day ? '' : day);
+  }
+
+  function goToToday() {
+    setMonth(today.slice(0, 7));
+    setSelected(today);
+  }
+
+  const date = (key) => new Date(`${key}T00:00:00Z`);
 
   return (
-    <div className="space-y-5">
-      <PageHeader title={t("Calendar")} subtitle={t("Plan tasks, service milestones, follow-ups, and client deadlines.")} />
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
+    <div className="space-y-6">
+      <PageHeader title={t('Calendar')} subtitle={t(permissions.tasksManage
+        ? 'Deadlines, service steps, follow-ups and meetings in one place.'
+        : 'Invoice due dates and government tax deadlines.')} />
+
+      {(error || taxCalendar.error || (!taxCalendar.loading && !lastSync)) && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[#FDF2DC] px-4 py-3 text-sm text-[#76480D]" role="status">
+          <span>{error
+            ? t('Consultations could not be loaded.')
+            : t(taxCalendar.error ? 'The government tax calendar could not be loaded.' : 'Government tax deadlines have not been imported yet.')}</span>
+          {error && <button type="button" onClick={reload} className="font-semibold underline">{t('Retry')}</button>}
+          {taxCalendar.error && <button type="button" onClick={taxCalendar.reload} className="font-semibold underline">{t('Retry')}</button>}
+        </div>
+      )}
+
+      <section aria-labelledby="calendar-month" className="rounded-2xl border border-[#ECE9F1] bg-white p-4 sm:p-6">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <h2 id="calendar-month" className="text-xl font-bold text-[#1E1926] sm:text-2xl" aria-live="polite">{formats.month.format(first)}</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" aria-pressed={showGovernment} onClick={() => setShowGovernment(!showGovernment)}
+              className={`flex h-10 items-center gap-2 rounded-xl border px-3 text-sm font-semibold transition-colors ${showGovernment
+                ? 'border-[#F2C9B0] bg-[#FBEAE0] text-[#B34D17]' : 'border-[#E5E1ED] text-[#665D74] hover:bg-[#F3ECF8]'}`}>
+              <Landmark size={16} aria-hidden="true" />{t('Tax deadlines')}
+            </button>
+            <button type="button" className={navButton} aria-label={t('Previous month')} onClick={() => shiftMonth(-1)}><ChevronLeft size={18} aria-hidden="true" /></button>
+            <button type="button" className="h-10 rounded-xl border border-[#E5E1ED] px-4 text-sm font-semibold text-[#401457] transition-colors hover:bg-[#F3ECF8]"
+              onClick={goToToday}>{t('Today')}</button>
+            <button type="button" className={navButton} aria-label={t('Next month')} onClick={() => shiftMonth(1)}><ChevronRight size={18} aria-hidden="true" /></button>
+          </div>
+        </div>
+
+        <div className="mb-4 flex flex-wrap items-center gap-3">
           <FilterSelect value={kind} onChange={setKind} options={eventFilters} label="Event type" />
           <label className="flex cursor-pointer items-center gap-2 text-sm text-[#5A5268]">
             <input type="checkbox" checked={showCompleted} onChange={(event) => setShowCompleted(event.target.checked)} className="accent-[#401457]" />
-            {t("Show completed")}
+            {t('Show completed')}
           </label>
         </div>
-        <SecondaryButton onClick={() => { selectDay(today); reload(); }}>{t("Today")}</SecondaryButton>
-      </div>
-      {error && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[#FDF4E3] px-4 py-3 text-sm text-[#76480D]" role="status">
-          {t("Reservation appointments could not be loaded.")}
-          <button type="button" onClick={reload} className="font-semibold underline">{t("Retry")}</button>
-        </div>
-      )}
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(16rem,1fr)]">
-        <section aria-label={t("Monthly calendar")} className="min-w-0 overflow-hidden rounded-2xl border border-[#ECE9F1] bg-white">
-          <div className="flex items-center justify-between border-b border-[#ECE9F1] px-3 py-3 sm:px-5">
-            <button type="button" onClick={() => moveMonth(-1)} aria-label={t("Previous month")} className="toolbar-button"><ChevronLeft size={20} /></button>
-            <h2 className="text-base font-bold text-[#1E1926]" aria-live="polite">{monthLabel}</h2>
-            <button type="button" onClick={() => moveMonth(1)} aria-label={t("Next month")} className="toolbar-button"><ChevronRight size={20} /></button>
-          </div>
-          <div className="grid grid-cols-7 bg-[#FAF9FC]">
+
+        <div className="overflow-hidden rounded-xl border border-[#ECE9F1]">
+          <div className="grid grid-cols-7 border-b border-[#ECE9F1] bg-[#FAF9FC]" aria-hidden="true">
             {Array.from({ length: 7 }, (_, index) => {
-              const label = weekday.format(calendarDate(2024, 0, 7 + index));
-              return <div key={index} className="overflow-hidden py-3 text-center text-[11px] font-semibold text-[#665D74] sm:text-xs">{label}</div>;
+              const weekday = utcDate(2026, 0, 4 + index);
+              return (
+                <p key={index} className="py-2.5 text-center text-xs font-semibold uppercase tracking-wide text-[#766E84]">
+                  <span className="sm:hidden">{formats.weekdayNarrow.format(weekday)}</span>
+                  <span className="hidden sm:inline">{formats.weekdayShort.format(weekday)}</span>
+                </p>
+              );
             })}
           </div>
-          <div className="grid grid-cols-7 gap-px border-t border-[#ECE9F1] bg-[#ECE9F1]">
-            {days.map(({ date, day, inMonth }) => {
-              const entries = byDate.get(date) ?? [];
-              const isSelected = selected === date;
+          <div className="grid grid-cols-7">
+            {cells.map(({ key, number, inMonth }, index) => {
+              const dayEvents = byDay.get(key) ?? [];
+              const active = selected === key;
+              const isToday = key === today;
+              const label = formats.full.format(date(key));
               return (
-                <button
-                  key={date}
-                  type="button"
-                  aria-label={t`${formatDate(date, true, dateLabel(date))} · ${entries.length} events`}
-                  aria-pressed={isSelected}
-                  aria-current={date === today ? 'date' : undefined}
-                  onClick={() => selectDay(date)}
-                  className={`min-w-0 min-h-14 p-1 text-left hover:bg-[#F8F5FB] focus-visible:z-10 sm:min-h-20 sm:p-2 ${isSelected ? 'bg-[#F3ECF8] ring-1 ring-inset ring-[#AB8CBC]' : inMonth ? 'bg-white' : 'bg-[#FAF9FC]'}`}
-                >
-                  <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold ${date === today ? 'bg-[#401457] text-white' : inMonth ? 'text-[#2D2638]' : 'text-[#766E84]'}`}>{day}</span>
-                  <span aria-hidden="true" className="mt-1 flex min-h-2 flex-wrap items-center gap-0.5 sm:gap-1">
-                    {entries.slice(0, 4).map((event) => <span key={event.id} className={`h-1.5 w-1.5 rounded-full ${types.get(event.type)}`} />)}
-                    {entries.length > 4 && <span className="text-[9px] leading-none text-[#665D74]">+${entries.length - 4}</span>}
+                <button key={key} type="button" onClick={() => pick(key)} aria-pressed={active}
+                  aria-current={isToday ? 'date' : undefined}
+                  aria-label={dayEvents.length ? t`${label} (${dayEvents.length} events)` : label}
+                  className={`group flex min-h-16 min-w-0 flex-col gap-1 border-[#F1EFF5] p-1.5 text-left transition-colors sm:min-h-28 sm:p-2 lg:min-h-32
+                    ${index % 7 ? 'border-l' : ''} ${index >= 7 ? 'border-t' : ''}
+                    ${active ? 'bg-[#F3ECF8]' : inMonth ? 'bg-white hover:bg-[#FAF9FC]' : 'bg-[#FAF9FC] hover:bg-[#F5F4F8]'}`}>
+                  <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-sm font-semibold
+                    ${isToday ? 'bg-[#401457] text-white' : active ? 'text-[#401457]' : inMonth ? 'text-[#372A43]' : 'text-[#8E869C]'}`}>
+                    {formats.number.format(number)}
                   </span>
+                  {dayEvents.length > 0 && <>
+                    <span className="flex flex-wrap gap-1 px-1 sm:hidden" aria-hidden="true">
+                      {dayEvents.slice(0, 3).map((event) => <span key={event.id} className={`h-1.5 w-1.5 rounded-full ${(EVENT_STYLES[event.type] || FALLBACK_STYLE).dot}`} />)}
+                    </span>
+                    <span className="hidden min-w-0 flex-col gap-1 sm:flex" aria-hidden="true">
+                      {dayEvents.slice(0, 3).map((event) => (
+                        <span key={event.id} className={`truncate rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-4 ${(EVENT_STYLES[event.type] || FALLBACK_STYLE).chip} ${inMonth ? '' : 'opacity-60'}`}>
+                          {t(event.title)}
+                        </span>
+                      ))}
+                      {dayEvents.length > 3 && <span className="px-1.5 text-[11px] font-semibold text-[#766E84]">{t`+${dayEvents.length - 3} more`}</span>}
+                    </span>
+                  </>}
                 </button>
               );
             })}
           </div>
-        </section>
-        <section aria-labelledby="calendar-events" className="min-w-0 overflow-hidden rounded-2xl border border-[#ECE9F1] bg-white">
-          <div className="flex min-h-15 flex-wrap items-center justify-between gap-2 border-b border-[#ECE9F1] px-4 py-3 sm:px-5">
-            <h2 id="calendar-events" className="text-base font-bold text-[#1E1926]" aria-live="polite">
-              {selected ? formatDate(selected, true, dateLabel(selected)) : t("All events")}
-            </h2>
-            {selected && (
-              <button type="button" className="auth-link text-sm" onClick={() => setSelected('')}>{t("All dates")}</button>
-            )}
-          </div>
-          {groups.length ? (
-            <div className="lg:max-h-[30rem] lg:overflow-y-auto">
-              {groups.map(([date, entries]) => (
-                <div key={date}>
-                  {!selected && (
-                    <h3 className="bg-[#FAF9FC] px-4 py-2 text-xs font-semibold text-[#665D74] sm:px-5">
-                      <time dateTime={date}>{formatDate(date, true, dateLabel(date))}</time>
-                    </h3>
-                  )}
-                  <ul className="divide-y divide-[#F1EFF5] px-4 sm:px-5">
-                    {entries.map((event) => (
-                      <li key={event.id}>
-                        <Link className="flex flex-wrap items-center justify-between gap-2 rounded-lg py-3 hover:bg-[#FAF9FC]" to={event.to}>
-                          <span className="min-w-0 flex-1 basis-36">
-                            <span className="flex items-center gap-2 text-xs text-[#665D74]">
-                              <span className={`h-2 w-2 shrink-0 rounded-full ${types.get(event.type)}`} aria-hidden="true" />{t(event.type)}
-                            </span>
-                            <span className="mt-0.5 block break-words text-sm font-semibold text-[#1E1926]">{event.title}</span>
-                            {event.detail && <span className="block break-words text-xs text-[#766E84]">{event.detail}</span>}
-                          </span>
-                          {event.status && <StatusBadge label={event.status} />}
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+        </div>
+
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          {eventTypes.length > 0 ? (
+            <ul className="flex flex-wrap gap-x-5 gap-y-2" aria-label={t('Event types')}>
+              {eventTypes.map((type) => (
+                <li key={type} className="flex items-center gap-2 text-xs font-medium text-[#665D74]">
+                  <span className={`h-2.5 w-2.5 rounded-full ${(EVENT_STYLES[type] || FALLBACK_STYLE).dot}`} aria-hidden="true" />{t(type)}
+                </li>
               ))}
+            </ul>
+          ) : <span />}
+          {showGovernment && lastSync && <p className="text-xs text-[#766E84]">{t('GDT last checked')} <time dateTime={lastSync}>{formatDate(lastSync, true, dateLabel(lastSync))}</time></p>}
+        </div>
+      </section>
+
+      <section aria-labelledby="calendar-agenda" className="rounded-2xl border border-[#ECE9F1] bg-white p-4 sm:p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="calendar-agenda" className="text-lg font-bold text-[#1E1926]" aria-live="polite">
+            {selected ? formats.agenda.format(date(selected)) : t('Dates this month')}
+          </h2>
+          {selected && <button type="button" className="auth-link text-sm" onClick={() => setSelected('')}>{t('Show entire month')}</button>}
+        </div>
+        {!agenda.length && (
+          <p className="rounded-xl bg-[#F8F5FB] px-4 py-4 text-sm text-[#665D74]">
+            {selected ? t('No events on this date.') : t('No events this month.')}
+          </p>
+        )}
+        <div className="space-y-5">
+          {agenda.map(({ day, events: dayEvents }) => (
+            <div key={day}>
+              {!selected && <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[#766E84]">
+                <time dateTime={day}>{formats.agenda.format(date(day))}</time>
+                {day === today && <span className="rounded-full bg-[#401457] px-2 py-0.5 text-[10px] text-white normal-case tracking-normal">{t('Today')}</span>}
+              </h3>}
+              <ul className="space-y-2">
+                {dayEvents.map((event) => {
+                  const { id, to, sourceUrl, title, type, detail, status } = event;
+                  const rowClass = 'flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-[#F1EFF5] px-3 py-3 transition-colors hover:border-[#E5E1ED] hover:bg-[#FAF9FC] sm:px-4';
+                  const content = <>
+                    <span className={`h-9 w-1.5 shrink-0 rounded-full ${(EVENT_STYLES[type] || FALLBACK_STYLE).dot}`} aria-hidden="true" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block break-words text-sm font-semibold text-[#1E1926]">{t(title)}</span>
+                      <span className="block text-xs text-[#665D74]">{t(type)}{detail && ` · ${t(detail)}`}</span>
+                    </span>
+                    {status && <StatusBadge label={status} className="hidden sm:inline-flex" />}
+                    {sourceUrl ? <ExternalLink size={16} aria-hidden="true" className="shrink-0 text-[#8E869C]" /> : <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-[#8E869C]" />}
+                  </>;
+                  return <li key={id} className="flex items-center gap-3">{sourceUrl
+                    ? <a href={sourceUrl} target="_blank" rel="noreferrer" className={rowClass}>{content}</a>
+                    : <Link to={to} className={rowClass}>{content}</Link>}
+                  </li>;
+                })}
+              </ul>
             </div>
-          ) : (
-            <p className="p-5 text-sm text-[#766E84]">{t(selected ? "No events for this day." : "No events match your filters.")}</p>
-          )}
-        </section>
-      </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

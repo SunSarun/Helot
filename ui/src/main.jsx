@@ -5,8 +5,10 @@ import './index.css';
 import App from './App.jsx';
 import { CrmProvider } from './context/CrmContext';
 import { LanguageProvider } from './locales/LanguageProvider';
+import { loadLanguage, preferredLanguage } from './locales/language';
 
-createRoot(document.getElementById('root')).render(
+// The expected language arrives before the first paint, so a translated page never opens in English.
+loadLanguage(preferredLanguage()).then(() => createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
       <CrmProvider>
@@ -14,4 +16,4 @@ createRoot(document.getElementById('root')).render(
       </CrmProvider>
     </BrowserRouter>
   </StrictMode>
-);
+));

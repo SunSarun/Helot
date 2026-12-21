@@ -1,0 +1,75 @@
+<!doctype html>
+{#-
+  A table exported from a page, printed to PDF by crm/export_documents.py: the rows and columns
+  someone chose, as they read in the app. Only the logo loads, as a data: address. The header
+  row repeats on every page, and a row is never split across pages.
+-#}
+<html lang="{{ language }}">
+<head>
+<meta charset="utf-8">
+<title>{{ title }}</title>
+<meta name="author" content="Shalom Solution Co., Ltd">
+<style>
+  @page {
+    size: A4 {{ "landscape" if landscape else "portrait" }};
+    margin: 12mm 12mm 14mm;
+    @bottom-left {
+      content: "Shalom Solution Co., Ltd  ·  " string(document-title);
+      font: 7pt "Noto Sans", "Noto Sans Khmer", "Droid Sans Fallback", sans-serif;
+      color: #8E869C;
+    }
+    @bottom-right {
+      content: counter(page) " / " counter(pages);
+      font: 7pt "Noto Sans", sans-serif;
+      color: #8E869C;
+    }
+  }
+  html { font: {{ size }}pt/1.35 "Noto Sans", "Noto Sans Khmer", "Droid Sans Fallback", sans-serif; color: #1E1926; }
+  body { margin: 0; }
+  .letterhead { width: 100%; border-collapse: collapse; border-bottom: 1.2pt solid #401457; margin-bottom: 4mm; }
+  .letterhead td { vertical-align: bottom; padding: 0 0 2.5mm; }
+  .letterhead .logo-cell { width: 13mm; }
+  .logo { width: 11mm; height: auto; display: block; }
+  .brand { font-size: 10pt; font-weight: bold; color: #401457; white-space: nowrap; }
+  .heading { text-align: right; }
+  h1 { string-set: document-title content(); font-size: 15pt; line-height: 1.2; margin: 0; color: #1E1926; }
+  .subtitle { font-size: 8pt; color: #6B6378; margin-top: 0.8mm; }
+  h2 { font-size: 10pt; margin: 5mm 0 2mm; color: #401457; break-after: avoid; }
+  table.rows { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .rows thead { display: table-header-group; }
+  .rows th { font-weight: bold; color: #4E465C; background: #F3ECF8; border-bottom: 0.8pt solid #401457;
+             padding: 1.6mm {{ padding }}mm; text-align: left; vertical-align: bottom; overflow-wrap: anywhere; }
+  .rows td { padding: 1.3mm {{ padding }}mm; border-bottom: 0.4pt solid #E4E0EC; vertical-align: top;
+             overflow-wrap: anywhere; white-space: pre-line; }
+  .rows tbody tr:nth-child(even) td { background: #FAF9FC; }
+  .rows tr { break-inside: avoid; }
+  .rows .right { text-align: right; font-variant-numeric: tabular-nums; }
+  {#- Column widths come from the text in them (crm/export_documents.py), so a word only breaks
+      when it is longer than a column can be. #}
+</style>
+</head>
+<body>
+<table class="letterhead">
+  <tr>
+    <td class="logo-cell"><img class="logo" src="{{ our_logo }}" alt="Shalom Solution Co., Ltd"></td>
+    <td class="brand">Shalom Solution Co., Ltd</td>
+    <td class="heading">
+      <h1>{{ title }}</h1>
+      {% if subtitle %}<div class="subtitle">{{ subtitle }}</div>{% endif %}
+    </td>
+  </tr>
+</table>
+{% for section in sections %}
+{% if sections | length > 1 and section.title %}<h2>{{ section.title }}</h2>{% endif %}
+<table class="rows">
+  <colgroup>{% for column in section.columns %}<col style="width: {{ column.share }}%">{% endfor %}</colgroup>
+  <thead><tr>{% for column in section.columns %}<th{% if column.type in ("number", "money") %} class="right"{% endif %}>{{ column.header }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for row in section.rows %}
+    <tr>{% for cell in row %}<td{% if section.columns[loop.index0].type in ("number", "money") %} class="right"{% endif %}>{{ cell }}</td>{% endfor %}</tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endfor %}
+</body>
+</html>

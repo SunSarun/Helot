@@ -1,68 +1,85 @@
 <div align="center">
   <img src="ui/src/assets/logo.webp" alt="Shalom Solution Co., Ltd" width="110" />
-  <h1>Welcome to Shalom Solution CRM</h1>
-  <p>
-    <strong>Centralized Client Relationship, Tax Compliance, Document, Task &amp; Billing Management</strong><br />
-    Built for <strong>Shalom Solution Co., Ltd</strong> to unify client onboarding, service delivery, deadline tracking, client follow-ups, and invoicing.
-  </p>
+  <h1>Helot CRM</h1>
+  <p>Client, tax-service, document, deadline, communication, and billing management for Shalom Solution Co., Ltd.</p>
 </div>
 
----
+## What it does
 
-## Summary
+- Manage client companies, contacts, consultations, and role-scoped access.
+- Track tax and advisory services through milestones, documents, tasks, and deadlines.
+- Communicate with clients and staff using separate, private chat areas with attachments.
+- Manage invoices, payments, follow-ups, calendars, reports, and account settings.
+- Give invited clients a portal to follow assigned services, upload required documents, and message their team.
+- Run outreach campaigns. Telegram campaigns go to people who pressed Start in the bot, and Email campaigns are sent through a self-hosted Stalwart mail server.
+- Open the CRM inside Telegram as a Mini App, for clients and staff, once the CRM has a public HTTPS address.
 
-**Shalom Solution CRM** (Project Helot) replaces scattered spreadsheets and manual checklists with a single workspace tailored for tax advisory, compliance, bookkeeping, and corporate registration teams:
+The staff roles are Administrator, Manager, Agent, and Finance Employee. The client portal role is User. Authorization is enforced by the API and applies to records as well as navigation.
 
-- **Client Information Management** — Register client companies, tax/VAT TINs, registration numbers, contacts, and view a 6-tab consolidated client profile (`Overview`, `Services`, `Documents`, `Tasks`, `Communication`, `Billing`).
-- **Service Management** — Manage all 8 core Shalom Solution services (`Monthly Tax Compliance`, `Annual Tax on Income Declaration`, `Bookkeeping`, `Tax Audit & Assessment`, `Tax Review & Advisory`, `Company Registration`, `Annual MOC Filing`, `Business License Registration`) and track contract expiration dates.
-- **Document Center** — Auto-generate required document checklists per service, upload files, record received dates, and filter missing/pending items.
-- **Tasks & Deadlines** — Assign work across employees on an interactive Kanban board (`Not Started`, `In Progress`, `Review`, `Completed`) or Team List, monitor overdue items, and send deadline reminders.
-- **Client Communications & Follow-up** — Record calls, emails, and meeting notes alongside pending client requests and a chronological Follow-up Calendar.
-- **Billing & Invoices** — Issue invoices, record full or partial payments with payment dates/methods, and monitor overdue balances.
-- **Reports & Analytics** — Track active/new/inactive clients, service distribution, employee task progress, pending documents, and payment collection with CSV export.
-- **Users & Access** — Manage Administrator, Manager, Agent, User, and Finance Employee roles with client assignments and invitation-based onboarding.
-
----
-
-## Tech Stack
+## Technology
 
 | Layer | Technology | Location |
 | --- | --- | --- |
-| **Frontend UI** | React 19, Vite 8, Tailwind CSS v4, React Router, Lucide Icons | [`ui/`](ui/) |
-| **Backend API** | Python 3, Flask 3.1 (with built-in stdlib HTTP fallback), REST JSON | [`core-system/`](core-system/) |
-| **Test database** | SQLite with local sample data | [`core-system/config.toml`](core-system/config.toml) |
-| **Production database** | PostgreSQL | [`database/schema/postgresql.sql`](database/schema/postgresql.sql) |
-| **Production cache** | Redis | [`compose.run.yml`](compose.run.yml) |
+| Frontend | React 19, Vite 8, Tailwind CSS v4, React Router | [`ui/`](ui/) |
+| API | Python 3.12, Flask, Gunicorn, REST JSON | [`core-system/`](core-system/) |
+| Production-shaped storage | PostgreSQL 18 and Redis 8 | [`compose.run.yml`](compose.run.yml) |
 
----
+## Local preview
 
-## Quick Start (Local Development)
+The default Compose stack runs the API, PostgreSQL, and Redis. It does not seed production data or create an administrator automatically. Create a root `.env` with strong local-only passwords before first startup:
 
-Start the backend with Docker and run the UI with npm. Vite proxies API requests to the Docker backend on port 5001.
+```sh
+cat > .env <<'EOF'
+POSTGRES_PASSWORD=replace-with-a-unique-long-password
+REDIS_PASSWORD=replace-with-another-unique-long-password
+EOF
+```
 
-```bash
-docker compose up -d --build --wait
+Build the backend images and start the backend services:
+
+```sh
+docker compose build core-system db
+docker compose -f compose.run.yml up -d --no-build --wait core-system db redis
+curl -fsS http://127.0.0.1:5001/api/health
+```
+
+Add `telegram-bot` to the `up` command to also run the worker that reads the Telegram bot's /start messages.
+
+By default, project image builds create both `:0.1.0` and `:latest` tags, and the runtime defaults to `latest`. Set `HELOT_VERSION` for a new build version or `HELOT_IMAGE_TAG` to run a specific version. See [image versioning](docs/build.md#image-versions) for the API, UI, PostgreSQL and worker workflow.
+
+Create the first administrator. This command prompts for a password and does not put it in shell history:
+
+```sh
+docker compose -f compose.run.yml exec core-system \
+  python -m scripts.create_admin --name "CRM Administrator" --email "crm-admin@example.com"
+```
+
+Run the UI with Vite:
+
+```sh
 cd ui
 npm ci
 npm run dev -- --host 127.0.0.1 --port 8081
 ```
 
-Open the URL printed by Vite. If the API is unavailable, the CRM shows a service unavailable page with a retry button. Open **Settings** after signing in to choose English, Khmer, or Simplified Chinese and set your appearance preference.
+Open `http://127.0.0.1:8081`. To use the packaged nginx UI instead, see [Deployment](docs/deployment.md). Vite proxies `/api` to `127.0.0.1:5001` by default. Local settings include English, Khmer, Simplified Chinese, and light, dark, or system appearance.
 
-The separate SQLite review backend has sample credentials. Use `admin@email.com` / `admin` for administrator access or `user@email.com` / `user` for an assigned-client Agent account. [SQLite review setup](docs/deployment.md#local-sqlite-review-stack)
+## Local demo accounts and sample records
 
-Docker Compose defaults to PostgreSQL with Redis caching. The deployment guide covers production credentials, the first administrator account, and the separate SQLite review stack. [Deployment guide](docs/deployment.md)
-
----
+The optional PostgreSQL preview seed adds fictional records, one account per staff role, and two client portal logins for the same company: its company admin and a colleague. See the [database guide](database/README.md) for the import command and preview credentials.
 
 ## Documentation
 
-- [**Documentation Hub**](docs/README.md)
-- [**User Guide (End-User Manual)**](docs/user-guide.md) — Step-by-step instructions for every CRM screen and workflow.
-- [**Developer Guide (Architecture, Database Profiles & API Reference)**](docs/developer-guide.md) — Data model, REST endpoints, frontend state sync, and customization.
-- [**Build Guide**](docs/build.md) & [**Deployment Notes**](docs/deployment.md)
+- [Documentation hub](docs/README.md)
+- [User guide](docs/user-guide.md)
+- [Developer guide](docs/developer-guide.md)
+- [System design](docs/system_design.md)
+- [Project naming and migration](docs/project-naming.md)
+- [Build guide](docs/build.md)
+- [Deployment and production-readiness checklist](docs/deployment.md)
+- [Database and seed guide](database/README.md)
 
----
+The deployment guide describes a production-shaped preview and lists the work still required before a public production launch. This repository has not been deployed publicly.
 
 ## Authors
 

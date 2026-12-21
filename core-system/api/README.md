@@ -1,27 +1,69 @@
-# Shalom Solution CRM API
+# Helot CRM API
 
-Start the server from `core-system/` with `python3 -m api`. The default address is `http://127.0.0.1:5000`. The frontend proxies `/api` to this address during local development.
+Start the server from `core-system/` with `python3 -m api`. The default address is `http://127.0.0.1:5000`. Point Vite at this address with `VITE_API_TARGET` when running the API directly.
 
 - [routes.py](routes.py) defines the JSON routes, access rules, and client scoping.
 - [server.py](server.py) connects the routes to Flask or the standard-library HTTP server.
 - [crm/database.py](../crm/database.py) manages connections and schema setup. [crm/repository.py](../crm/repository.py) handles persistence.
-- [config.toml](../config.toml) selects SQLite for test mode and PostgreSQL for production mode. The default test file is `core-system/shalom_crm.db`.
+- The API uses PostgreSQL. See the [database guide](../../database/README.md) for the connection and preview data.
+
+## Client reports, invoices and receipts
+
+These routes require the session cookie, except the two public receipt routes. Portal routes derive the company from the authenticated membership. Staff cannot use portal routes; clients cannot use the task publishing route.
+
+| Route | Access and behavior |
+| --- | --- |
+| `GET /api/tasks/{id}/report` | Assigned agent or task manager; reads the published report, or `report: null` |
+| `POST /api/tasks/{id}/report` | Same staff scope; task must be Completed. Accepts `title`, `summary`, optional `nextSteps` and `uploadId`. Publishes once and returns the existing report on retry. Internal notes are excluded. |
+| `GET /api/task-reports/{id}/attachment` | Staff with task access and company scope; streams a report file |
+| `GET /api/portal/reports` | Company's published reports |
+| `GET /api/portal/reports/{id}/attachment` | Report file, with company access checked again |
+| `GET /api/portal/invoices` | Company's issued invoices, line items, payments with receipt numbers, and `previewPaymentsEnabled`; drafts are excluded |
+| `POST /api/portal/invoices/{id}/pay` | Requires `HELOT_PREVIEW_PAYMENTS=1` and `confirmPreview: true`. Accepts `paymentType: "Full"` (default, server balance) or `"Partial"` with a positive two-decimal `amount` below the balance. Send `requestId` for retry deduplication; required for Partial. Company and method remain server-selected. |
+| `GET /api/portal/invoices/{id}/document` | The invoice as a PDF attachment, `{id}.pdf` |
+| `GET /api/portal/invoices/{id}/receipts/{paymentId}` | The receipt for a payment on that company invoice as a PDF attachment, `RCT-….pdf`; preview receipts state that no money was charged |
+| `GET /api/portal/invoices/{id}/receipts/{paymentId}/link` | The receipt's working share link, `{link: {token, createdAt, expiresAt, createdBy}}`, or `{link: null}` |
+| `POST /api/portal/invoices/{id}/receipts/{paymentId}/link` | Returns the working link, or makes one with the configured lifetime (default 30 days). Records an activity. |
+| `POST /api/portal/invoices/{id}/receipts/{paymentId}/link/stop` | Turns the link off for everyone and returns `{link: null}`. The record is kept. |
+| `GET /api/invoices/{id}/document`, `GET /api/invoices/{id}/receipts/{paymentId}[/link]`, `POST …/link`, `POST …/link/stop` | The same for billing staff: `billingManage` (else 403) and a client the user can see (else 404). Staff and the company see the same link. |
+| `GET /api/public/receipts/{token}` | No session. A working link returns `{receipt, invoice, company, expiresAt}`: the receipt number, date, amount, method, reference, type, preview flag, services paid, paid before, balance after and balance today; the invoice number, dates, total and VAT; the company name, code, VAT TIN, address and logo. |
+| `GET /api/public/receipts/{token}/pdf` | No session. The receipt PDF. |
+
+PDFs are laid out by `crm/billing_documents.py` from `crm/document_assets/billing.html` and printed by `crm/printing.py` with WeasyPrint, in English, with the Shalom Solution logo and the client's logo when it has one. A share link is a 32-character random token with a configurable lifetime (default 30 days). Opening the link requires sharing to be enabled and the link to be unexpired and unstopped; a payment has at most one working link. The public routes answer 404 with one message for an expired, stopped or malformed link, a POST, or a deleted invoice or client, and send `X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer`. The UI opens links at `/receipt/{token}`.
+
+Preview payment requests cannot select a method or company. A `requestId` is 16–80 ASCII letters, digits, underscores or hyphens, unique per authenticated user. Repeating the same invoice/type/partial-amount request returns the current invoice state; reusing its ID for a different payment returns 400. The write lock and unique payment index prevent concurrent duplicate records. Full requests without an ID remain compatible and settled-invoice retries add nothing. The flag defaults to disabled. `payments.is_preview` and stable `RCT-…` receipt numbers distinguish simulated payments.
+
+Staff and portal invoice reads include each line's stable `id`, original `amount`, gross `total`, allocated `vatAmount`, `paidAmount`, `balance` and Paid/Partial/Unpaid `status`. Payments include `allocations` (`lineId`, `description`, applied `amount`, `balanceAfter`). `crm/billing_allocations.py` uses exact cents, proportional VAT with largest-remainder cent rounding, and smallest-charge-first allocation with original-position ties. Receipts replay payment record order, not the entered payment date; later payments do not change an earlier receipt's allocation. Legacy aggregate paid credits are retained. No issued lines or payment history are deleted when a service becomes paid.
+
+## Direct messages from Contacts
+
+These dedicated routes require a staff role with `communicationsManage` or `billingManage`, plus access to the contact's company. They support primary contacts and do not grant contact-editing or company-chat permissions.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /api/contacts/{id}/messages` | Returns `options.channels.Email` and `.Telegram` with `ready`, a display recipient and any missing-configuration/subscription explanation. No credentials or private chat IDs are returned. |
+| `POST /api/contacts/{id}/messages` | Accepts `requestId`, `channel` (`Email` or `Telegram`), `message`, and an email `subject`. Resolves the saved recipient server-side, commits the send claim, then sends through Stalwart or Bot API `sendMessage`. |
+| `GET /api/contacts/{id}/messages/{requestId}` | Returns this sender's existing outcome without dispatching a message; another sender's request is not visible. |
+
+Delivery responses use `{ "message": { "id", "channel", "recipient", "status", "error", "createdAt" } }`. Status is Sending, Sent, Failed or Unknown. A 200 response does not imply Sent; inspect the returned status. Reuse the same request ID to recover a lost response. The server rejects reuse with different content, and does not redeliver the same claim. Telegram requires an active linked subscription; manually saved chat IDs alone are excluded. Archived contacts cannot receive a new direct message.
 
 ## Sign in
 
-Authentication uses the `shalom_session` session cookie. This example uses the local review administrator.
+Authentication uses the `helot_session` session cookie. This example uses the local preview administrator loaded by the seed.
 
 ```sh
-curl -sS -c /tmp/shalom-crm.cookies \
+curl -sS -c /tmp/helot-crm.cookies \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@email.com","password":"admin"}' \
   http://127.0.0.1:5000/api/auth/login
 
-curl -sS -b /tmp/shalom-crm.cookies \
+curl -sS -b /tmp/helot-crm.cookies \
   http://127.0.0.1:5000/api/bootstrap
 ```
 
-The login and bootstrap responses include the current user, their `permissions` map, and workspace collections visible to that account. Administrators also receive the `rolePermissions` matrix. The same policy applies to direct API requests, workspace navigation, and record actions. Send JSON for writes, including an empty object for actions that take no fields.
+The login and bootstrap responses include the current user, their `permissions` map, and workspace collections visible to that account. Administrators also receive the `rolePermissions` matrix. Staff responses include `portalAccounts`: the portal accounts of the companies that person can see (`id`, `initials`, `name`, `email`, `status`, `lastLogin`, `clientId`, `companyAdmin`). Staff `users` records also carry `companyAdmin`. Portal responses give the user a `companyRole`, `"Admin"` or `"User"`, and `company.adminName`: the active company admin's name, or empty.
+
+A company's admin is the portal login linked to its primary contact (`client_contacts.portal_user_id` on the row named by `clients.primary_contact_id`), never a name or email match. Only the admin may invite colleagues, change the company details and logo, withdraw a change request, or choose the primary contact in the portal; other portal users get 403 `Only your company admin can do this.` Staff make a login the admin by choosing it as the primary contact. A staff invitation for a company without an admin links the new login when its email is the client record's email, or its name is the primary contact's and no other login at the company shares it. When the API first starts on a database, a one-time step recorded in `data_migrations` (`company-admins`) links each company's unlinked primary contact to its one matching active login. The same policy applies to direct API requests, workspace navigation, and record actions. Send JSON for writes, including an empty object for actions that take no fields.
 
 ## Endpoints
 
@@ -29,37 +71,63 @@ All paths below are relative to `/api`.
 
 | Area | Method and path | Use |
 | --- | --- | --- |
-| Health | `GET /health` | Check API availability and the active database profile |
+| Combined payments | `POST /clients/{id}/payments` | One payment `{invoiceIds, paymentType, amount?, method, date}` across two or more of a company's open invoices, applied earliest due date first. Each invoice gets its own payment row sharing a `batchId` and reference; invoices are not merged. Needs `billingManage` |
+| Bills | `POST /invoices`, `POST /invoices/{id}/payments` | Create a bill `{clientId, lines, vat, dueDate}` from the client's completed services (`unbilledServices` in the bootstrap): lines are `{engagementId, amount?}` or `{description, amount}`, and `vat: true` adds 10%. Each service completion is billed once. Payments take `paymentType` `Full` (settles the balance) or `Partial` (less than the balance) |
+| Older drafts | `POST /invoices/{id}/issue`, `POST /invoices/{id}/delete` | Drafts made from completed tasks before billing moved to completed services: issue with `total` and `dueDate`, or discard. Drafts take no payments |
+| Uploads | `POST /uploads` | Stream one file (up to 1 GB) as the raw request body with `Content-Type: application/octet-stream` and the URL-encoded name in `X-File-Name`. Returns `uploadId`, which a document, portal document or chat message request then attaches once. Files are stored on disk (`HELOT_FILE_DIR`, `~/helot-data` on the host). Attachment downloads return the file itself as a download, not JSON |
+| Health | `GET /health` | Check API availability and the database readiness and cache status |
+| Tax calendar | `GET /calendar/tax-deadlines` | Read published government due dates, the official source URL, and the last successful sync time. Available to staff and to portal customers (public government data) |
 | Session | `POST /auth/login`, `POST /auth/accept`, `POST /auth/logout` | Sign in, accept an invitation, or sign out |
 | Workspace | `GET /bootstrap` | Load records available to the signed-in user |
+| Mailbox server (Stalwart) | `GET /admin/email/stalwart`, `PUT /admin/email/stalwart`, `POST /admin/email/stalwart/check`, `POST /admin/email/stalwart/disconnect` | Administrator access. Save the mailbox username and sender address, authenticate to SMTP over TLS, or clear the saved settings |
+| Telegram | `GET /admin/telegram`, `PUT /admin/telegram`, `POST /admin/telegram/check`, `POST /admin/telegram/disconnect` | Administrator access. Verify and save a bot token, check the current bot, or remove a saved token. `GET` also returns `bot` with the bot username, whether the polling worker is listening, and the last polling error. Responses never include the token |
+| Telegram Mini App settings | `GET /admin/telegram/app`, `PUT /admin/telegram/app`, `POST /admin/telegram/app/disconnect` | Administrator access. Read the public address, Mini App URL and number of linked accounts; save `publicUrl` (public `https://` domain) and point the bot's menu button at `<publicUrl>/tg`; or restore the default menu button |
+| Telegram Mini App sign-in | `POST /telegram/app/session`, `POST /telegram/app/link`, `POST /telegram/app/unlink` | No session needed for the first two. `session` takes Telegram's signed `initData` and returns the workspace snapshot with a session cookie for a linked account, or `{linked: false, firstName}`. `link` adds `email` and `password`, links the Telegram account to that CRM account, and signs in. `unlink` (signed in) removes the link and ends the session |
+| Telegram subscribers | `GET /telegram/subscribers`, `POST /telegram/sync`, `PUT /telegram/subscribers/{chatId}`, `POST /telegram/invites` | Contact or campaign management access. List people who pressed /start in the bot, apply waiting /start messages now, link a subscriber to a contact (`contactId`, or `null` to unlink), or create a one-time `t.me` invite link for a contact (`contactId`). Lists show unlinked subscribers and those linked to clients the role can see |
+| Account settings | `PATCH /me/settings` | Change the signed-in user’s profile, appearance, language, or credentials |
+| Pictures and logos | `GET /photos/{users\|clients}/{id}`, `POST /clients/{id}/logo`, `POST /portal/company/logo` | Profile pictures and company logos as WebP downloads. Staff pictures are visible to everyone signed in; portal pictures and logos follow company access, and in the portal only the company admin changes the logo. Bootstrap records carry versioned paths (`photo`, `logo`, `staffPhotos`, message `senderPhoto`) |
 | Clients | `GET /clients`, `POST /clients`, `GET /clients/{id}`, `PATCH /clients/{id}` | List, register, view, or edit client profiles |
-| Services | `GET /services` | Get the service catalog |
+| Company primary contact | `GET, POST /clients/{id}/primary-contact` or `/portal/company/primary-contact` | GET lists choices. POST accepts an active company `userId`, which also makes that login the company admin; staff with `clientsEdit` can also select a company `contactId`. The portal route is for the company admin only and uses the session's company: the admin hands the role to an active colleague and becomes a user. |
+| Portal colleagues | `GET, POST /portal/colleagues`, `POST /portal/colleagues/{id}/invitation`, `PATCH /portal/colleagues/{id}` | GET returns `{members, canManage, limit, adminName}` for the session's company: each member's `id`, `initials`, `name`, `email`, `status`, `role` (`Admin` or `User`), `photo`, `you`, and for the admin `lastLogin`. Users do not see Inactive members. The rest is for the company admin only: POST with `name` and work `email` invites a colleague as a User and returns 201 `{member, token}` (one-time link token, seven days; at most 50 portal logins per company; an address already in use gets one generic error); `…/invitation` replaces a pending invitation and returns `{token}`; PATCH with `status` `Inactive` signs the colleague out and cancels any invitation, and `Active` restores sign-in, or returns a new invitation `token` when they never set a password. The admin cannot turn off their own sign-in |
+| Telegram conversations | `GET /telegram-chat`, `GET, POST /telegram-chat/{chatId}` | Requires communicationsManage. GET returns visible subscribers, bot status and up to 200 messages for the selected conversation. POST uses message, requestId, botId and contactId from the selected thread. Only active subscribers can receive replies. |
+| Receipt link settings | `GET, PUT /settings/receipt-links`, `POST /settings/receipt-links/{linkId}/stop` | Billing staff set the workspace-wide `audience` (everyone, staff, off) and `days` (7, 30, 90). Portal users may list and stop receipt links for their linked company, including paused links. Staff list and stop links for visible companies. GET `/settings/receipt-links/{linkId}/preview` shows the recipient-facing receipt for a scoped, unexpired, unstopped link without exposing its token. The optional `clientId` query narrows the staff list to one visible company. Off pauses public links. |
 | Service catalog | `GET /services`, `POST /services`, `PATCH /services/{id}` | View staff service types or add and edit defaults with contract management access |
 | Engagements | `GET /engagements`, `POST /engagements`, `GET /engagements/{id}`, `PATCH /engagements/{id}` | Assign services and track their status and contract dates |
 | Milestones | `PATCH /engagements/{id}/progress` | Update a milestone's status, date, and customer-facing note |
 | Documents | `GET /documents`, `POST /documents`, `GET /documents/{id}`, `PATCH /documents/{id}`, `GET /documents/{id}/attachment` | Manage checklists, update status, and retrieve attachments |
+| Files | `GET /drive?place=\|folder=`, `POST /drive/folders`, `POST /drive/files`, `PATCH /drive/items/{id}`, `POST /drive/items/{id}/delete`, `GET /drive/items/{id}/download`, `GET\|PUT /drive/items/{id}/shares`, `GET /drive/share-targets`, `GET /drive/sent/{clientId}/{document\|message}/{id}` | My files, team folders (All staff and one per staff role), client folders (place `clients`, then `client:<id>` for staff who work with the client; the company views it in the portal; `sent:<id>` lists what the client sent, read only) and sharing with people, roles, all staff or client companies (view only, shown in the portal). Folders take `{name, parentId \| place}`, files take `{uploadId, parentId \| place}` from `POST /uploads`; shares take `{shares: [{type, id, access}]}`. Hidden items return 404, view-only changes 403 |
+| Portal files | `GET /portal/files`, `GET /portal/files/{document\|message}/{id}` | List and download every file the customer's company sent: checklist uploads and attachments in Messages |
+| Portal company details | `PATCH /portal/company`, `POST /portal/company/cancel-request`, `POST /profile-requests/{id}/approve`, `POST /profile-requests/{id}/decline` | The company admin saves contact details at once; changes to company name, registration number, VAT/TIN or business type wait as one request per company until staff with `clientsEdit` approve (applies them to the client record) or decline with a reply |
+| Portal service requests | `POST /portal/service-requests`, `POST /portal/service-requests/{id}/cancel`, `POST /service-requests/{id}/decline` | Portal customers ask for a catalog service or cancel a waiting request. Contract managers decline with a reply, or approve by assigning the service with `POST /engagements` and `requestId` |
+| Portal documents | `POST /portal/documents/{id}` | Let a portal customer upload or replace the file for one of their company's checklist items until staff mark it Received. Send `uploadId` from `POST /uploads` (files up to 1 GB), or `fileName` and base64-encoded `fileData` up to 10 MB. The item returns to Pending for staff review |
 | Tasks | `GET /tasks`, `POST /tasks`, `GET /tasks/{id}`, `PATCH /tasks/{id}`, `POST /tasks/{id}/remind` | Assign work, update deadlines and statuses, or remind assignees |
 | Communications | `GET /communications`, `POST /communications`, `GET /communications/{id}`, `PATCH /communications/{id}` | Record interactions, track follow-ups, or toggle reminders |
-| Chat | `GET /chat`, `POST /chat`, `GET /chat/{id}`, `PATCH /chat/{id}`, `POST /chat/{id}/messages`, `GET /chat/{id}/messages/{messageId}/attachment` | Open a company conversation, exchange files and messages, and manage archives |
-| Internal chat | `GET /internal-chat`, `POST /internal-chat`, `GET /internal-chat/{id}`, `POST /internal-chat/{id}/messages`, `GET /internal-chat/{id}/messages/{messageId}/attachment` | List coworkers and open or use a private conversation between two staff accounts |
+| Chat | `GET /chat`, `POST /chat`, `GET /chat/{id}`, `PATCH /chat/{id}`, `POST /chat/{id}/messages`, `PUT /chat/{id}/draft`, `GET /chat/{id}/messages/{messageId}/attachment` | Open a company conversation (`{clientId}` returns the open one) or start a new one (`{clientId, new: true, subject}`), exchange files and messages, reply, save a draft, and end or reopen it (`PATCH {archived}`; staff with `communicationsManage`). A company can have several conversations; ended ones refuse new messages |
+| Internal chat | `GET /internal-chat`, `POST /internal-chat`, `GET /internal-chat/{id}`, `PATCH /internal-chat/{id}`, `POST /internal-chat/{id}/messages`, `PUT /internal-chat/{id}/draft`, `GET /internal-chat/{id}/messages/{messageId}/attachment` | List coworkers and open or use a private conversation between two staff accounts, or between two portal users of the same company. `new: true` and `subject` start a new conversation, and staff end or reopen theirs with `PATCH {archived}` |
 | Billing | `GET /invoices`, `POST /invoices`, `GET /invoices/{id}`, `POST /invoices/{id}/payments` | Create invoices and record payments |
 | Users | `GET /users`, `POST /users`, `GET /users/{id}`, `PATCH /users/{id}`, `POST /users/{id}/invitation` | Manage members and invitations with administrator access |
-| Reservations | `GET /reservations`, `POST /reservations`, `PATCH /reservations/{id}` | Receive consultation requests, schedule appointments, and convert leads |
+| Reservations | `GET /reservations`, `POST /reservations`, `PATCH /reservations/{id}`, `GET`/`POST /reservations/{id}/messages`, `GET /reservations/{id}/messages/{requestId}`, `POST /reservations/{id}/telegram-link` | Receive consultation requests (the public booking also returns a Telegram Start link), schedule appointments, convert leads, and send updates to the person by email or Telegram |
+| Deletion | `POST /{clients\|engagements\|documents\|tasks\|communications\|users\|contacts\|campaigns}/{id}/delete`, `POST /chat/{id}/messages/{messageId}/delete`, `POST /internal-chat/{id}/messages/{messageId}/delete`, `POST /portal/files/{document\|message}/{id}/delete`, `POST /portal/service-requests/{id}/delete` | Soft delete: the record is marked with `deleted_at` and `deleted_by`, kept in the database, and hidden everywhere. Staff records need `recordsDelete` (Administrators and Managers); users need `userAdmin`; chat messages only by their author; portal uploads only before staff review. Invoices cannot be deleted |
 | History | `GET /history` | Browse staff activity with management access |
-| Contacts | `GET /contacts`, `POST /contacts`, `PATCH /contacts/{id}` | Maintain a client contact directory |
-| Campaigns | `GET /campaigns`, `POST /campaigns`, `GET /campaigns/{id}`, `PATCH /campaigns/{id}`, `PATCH /campaigns/{id}/recipients/{contactId}` | Plan outreach and record recipient outcomes with management access |
+| Contacts | `GET /contacts`, `POST /contacts`, `PATCH /contacts/{id}` | Maintain a client contact directory. Each contact includes `telegramConnected` when it is linked to someone who started the Telegram bot |
+| Imports | `POST /imports/{clients\|contacts\|engagements\|tasks}` | Add records from a spreadsheet the client has already read: `{rows: [{row, values}], commit, options}`, 1 to 2,000 rows, where `row` is the sheet's row number and `values` maps field keys to text (dates as `YYYY-MM-DD`, `DD/MM/YYYY` day first, or `20 Dec 2026`; client references by `clientId` or the client's name or registration number). `commit: false` checks every row and saves nothing; `commit: true` checks again and adds the ready rows in one transaction. Each row comes back as `ready`, `duplicate` (matches a record that already exists, or an earlier row, and is skipped: existing records are never changed) or `error`, with `message` and `params` (`{"t": …}` is a label to translate, `{"date": …}` a date). Options: clients `startService` (default true), engagements `generateChecklist` (default true) and `billCompleted` (default false). Needs `clientsEdit`, `contactsManage`, `contractsManage` or `tasksAssign` respectively |
+| Exports | `POST /exports/pdf` | Print a table as a PDF: `{kind, language, title, subtitle, sections: [{title, columns: [{header, type, wrap}], rows: [[text]]}]}`. `kind` is `clients`, `contacts`, `engagements`, `tasks`, `billing` or `reservations` and names the file `helot-<clients\|contacts\|services\|tasks\|billing\|consultations>-<YYYY-MM-DD>.pdf`; `language` is `en`, `km` or `zh-CN` (else English); 1–2 sections of 1–20 columns, at most 1,000 rows in all, cells cut at 1,000 characters. `type` is `text`, `date`, `number` or `money` (right-aligned); `wrap: false` keeps a column on one line. Cells print as sent, already formatted for the reader. A malformed request or more than 1,000 rows is 400. Excel and CSV exports are made in the browser. Needs `reportsExport` |
+| Campaigns | `GET /campaigns`, `POST /campaigns`, `GET /campaigns/{id}`, `PATCH /campaigns/{id}`, `PATCH /campaigns/{id}/recipients/{contactId}`, `POST /campaigns/{id}/send` | Plan outreach and record recipient outcomes with management access. `send` delivers an In Progress campaign. Telegram goes to pending recipients who started the bot. Email goes to each pending recipient through the Stalwart mailbox server over SMTP, with the campaign name as the subject. Other channels return 400. The response has `sent`, `unavailable` (Telegram recipients not connected, always 0 for Email) and `failed` counts with the updated campaign. Recipients report `telegramChatReady` |
 
 ### Common write fields
 
 - **Client** — `companyName`, `registrationNumber`, `contactPerson`, `phone`, `email`, and optionally `primaryService`, `address`, and `status`.
-- **Service engagement** — `clientId`, `serviceId`, `owner`, `contractStart`, `contractEnd`, and `status`.
-- **Document** — `clientId`, `serviceName`, `documentName`, `status`, and optionally `receivedDate`, `dueDate`, `fileName`, and base64-encoded `fileData` for an attachment up to 10 MB.
+- **Service engagement** — `clientId`, `serviceId`, `owners` (1 to 10 active staff names; names that already own the engagement may stay), `contractStart`, `contractEnd`, and `status`. Responses include `owners` and `owner`, the names joined for display. A single `owner` is still accepted.
+- **Document** — `clientId`, `serviceName`, `documentName`, `status`, and optionally `receivedDate`, `dueDate`, and an attachment: `uploadId` (up to 1 GB, see Uploads) or `fileName` with base64-encoded `fileData` (up to 10 MB).
 - **Task** — `title`, `assignee`, `dueDate`, `priority`, `status`, and optionally `clientId` and `notes`.
 - **Communication** — `clientId`, `channel`, `summary`, and optionally `meetingNotes`, `pendingRequest`, `followUpDate`, and `reminderEnabled`.
+- **Chat message** — `body`, `requestId`, and optionally `replyToId` with the ID of a message in the same conversation, plus an attachment as `uploadId` or `fileName` with base64 `fileData`. Messages return `fileBytes`, and `replyTo` with the quoted sender and a 160-character snippet.
+- **Chat body format** — `body` is plain text. The web app sends formatted messages as text that starts with U+2063 followed by its line and inline markup (see `ui/src/lib/richText.js`). Bodies without that marker are displayed verbatim. The API stores no HTML, and the body limit of 5,000 characters includes the marker.
+- **Chat draft** — `PUT` with `body` and optional `replyToId`. An empty body without a reply discards the draft. Drafts are private to the signed-in account. Conversation reads return `draft`, conversation lists return a `draft` snippet, and sending a message discards the sender's draft.
 - **Invoice and payment** — create with `clientId`, `serviceName`, `total`, and `dueDate`. Record a payment with `amount`, `method`, and `date`.
 - **Invitation and activation** — create with `name`, `email`, `department`, `role`, and `assignedClients`. For the `User` role, send `customerClientId` with the CRM client ID. Accept with `token` and `password`. The API accepts the former Customer and Service Employee role labels for existing integrations.
 - **Service milestone** — send `stageId` from the engagement's `progress.stages`, plus any changed `status`, `dueDate`, or `customerNote` fields.
 - **Chat** — start with `clientId`. Send a message with `body`, an optional attachment (`fileName` and `fileData`), and an optional `requestId` to reuse when retrying the same message. For chat transcripts and staff history, pass the response's `nextBefore` value as `?before=` to load earlier entries.
-- **Internal chat** starts with `recipientId` from the staff directory returned by `GET /internal-chat`. It uses the same message, attachment, and history fields as client chat. Conversations and downloads are available only to the two participating staff accounts.
+- **Internal chat** starts with `recipientId` from the staff directory returned by `GET /internal-chat`. It uses the same message, attachment, and history fields as client chat. Conversations and downloads are available only to the two participants. Portal users see and reach only colleagues from their own company; staff and customers never share these conversations.
 
 Submit dates as `YYYY-MM-DD`. Validation errors return a JSON `error` field. A `401` requires sign-in, a `403` indicates a role restriction, and a `404` indicates a missing or inaccessible record.

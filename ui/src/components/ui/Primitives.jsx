@@ -1,5 +1,8 @@
 import { useLanguage } from '../../locales/language';
 import { useEffect, useId, useRef } from 'react';
+import { initialsOf, useAvatarSource } from '../../lib/avatars';
+import { useChangesLocked } from '../../context/CrmContext';
+import { CHANGES_LOCKED_MESSAGE } from '../../lib/workspaceApi';
 import { ChevronDown, Search, X, UsersRound, BriefcaseBusiness, FileStack, ReceiptText, CalendarCheck, CircleCheck, Clock3, CircleAlert, MessagesSquare, ShieldCheck, ChartNoAxesColumn } from 'lucide-react';
 
 const KPI_ICONS = {
@@ -27,6 +30,7 @@ const STATUS_STYLES = {
   Done: 'bg-[#E6F4EC] text-[#1E6F43]',
   Paid: 'bg-[#E6F4EC] text-[#1E6F43]',
   Received: 'bg-[#E6F4EC] text-[#1E6F43]',
+  Submitted: 'bg-[#E6F3F2] text-[#146C66]',
   Missing: 'bg-[#FCE9ED] text-[#A42843]',
   Overdue: 'bg-[#FCE9ED] text-[#A42843]',
   High: 'bg-[#FCE9ED] text-[#A42843]',
@@ -34,6 +38,19 @@ const STATUS_STYLES = {
   'Not Started': 'bg-[#F1EFF5] text-[#625A70]',
   'In Progress': 'bg-[#E6F3F2] text-[#146C66]',
   Review: 'bg-[#FDF2DC] text-[#9A6314]',
+  Draft: 'bg-[#F3ECF8] text-[#5B2B79]',
+  Archived: 'bg-[#F1EFF5] text-[#6D667A]',
+  Sent: 'bg-[#E6F4EC] text-[#1E6F43]',
+  Skipped: 'bg-[#F1EFF5] text-[#6D667A]',
+  Subscribed: 'bg-[#E6F4EC] text-[#1E6F43]',
+  Unsubscribed: 'bg-[#FCE9ED] text-[#A42843]',
+  Approved: 'bg-[#E6F4EC] text-[#1E6F43]',
+  Declined: 'bg-[#FCE9ED] text-[#A42843]',
+  Cancelled: 'bg-[#F1EFF5] text-[#6D667A]',
+  // Roles in a client company's portal: the admin (its primary contact's login) and colleagues.
+  Admin: 'bg-[#E6F3F2] text-[#146C66]',
+  'Company admin': 'bg-[#E6F3F2] text-[#146C66]',
+  User: 'bg-[#F1EFF5] text-[#625A70]',
 };
 const DEFAULT_STATUS_STYLE = STATUS_STYLES.Active;
 
@@ -56,12 +73,12 @@ export function StatusBadge({ label, variant, className = '', onClick, actionLab
   );
 }
 
-export function StatusSelect({ id, value, options, onChange, disabled }) {
+export function StatusSelect({ id, value, options, onChange, disabled, className = '', 'aria-label': ariaLabel }) {
   const { t } = useLanguage();
   const style = STATUS_STYLES[value] || DEFAULT_STATUS_STYLE;
   return (
-    <span className="relative block">
-      <select id={id} value={value} onChange={onChange} disabled={disabled}
+    <span className={`relative block ${className}`}>
+      <select id={id} value={value} onChange={onChange} disabled={disabled} aria-label={ariaLabel}
         className={`min-h-10 w-full appearance-none rounded-xl border border-[#E5E1ED] py-2 pl-3 pr-9 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60 ${style}`}>
         {options.map((option) => <option key={option} value={option}>{t(option)}</option>)}
       </select>
@@ -117,6 +134,8 @@ export function KpiCard({
   );
 }
 
+// Initials, or the person's or company's picture when ``src`` is set: a data: URL or an
+// API picture path (/photos/...), which loads once and is shared by every avatar.
 export function AvatarMonogram({
   initials,
   src,
@@ -124,34 +143,61 @@ export function AvatarMonogram({
   text = 'text-[#4F2170]',
   size = 'md',
 }) {
+  const picture = useAvatarSource(src);
   const sizes = {
+    xs: 'w-5 h-5 text-[9px] rounded-full',
     sm: 'w-7 h-7 text-[11px] rounded-full',
     md: 'w-9 h-9 text-xs rounded-xl',
     lg: 'w-16 h-16 text-lg rounded-2xl',
     circle: 'w-9 h-9 text-xs rounded-full',
   };
+  // A span, so an avatar is valid inside a paragraph or a name chip as well as a block.
   return (
-    <div
+    <span
       className={`${sizes[size] || sizes.md} ${bg} ${text} font-bold flex items-center justify-center shrink-0 select-none overflow-hidden`}
     >
-      {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : initials}
-    </div>
+      {picture ? <img src={picture} alt="" className="h-full w-full object-cover" /> : initials}
+    </span>
+  );
+}
+
+// A person's name with their small avatar, for lists of names such as service agents.
+export function PersonChip({ name, photo }) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <AvatarMonogram initials={initialsOf(name)} src={photo} size="xs" />
+      <span className="truncate">{name}</span>
+    </span>
   );
 }
 
 export function SearchInput({ value, onChange, placeholder = 'Search...', className = '' }) {
   const { t } = useLanguage();
+  const input = useRef(null);
+  // The × clears the search and keeps the cursor in the box. Escape clears it too, and only
+  // closes a surrounding window when the box is already empty.
+  const clear = () => { onChange(''); input.current?.focus(); };
   return (
     <div className={`relative ${className}`}>
       <Search className="w-4 h-4 text-[#8E869C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
       <input
+        ref={input}
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && value) { e.stopPropagation(); onChange(''); }
+        }}
         placeholder={t(placeholder)}
         aria-label={t(placeholder).replace(/[.…]+$/, "")}
-        className="w-full pl-9 pr-4 py-2.5 text-sm bg-[#F5F4F8] text-[#1E1926] placeholder-[#8E869C] rounded-xl border border-transparent focus:border-[#401457]/25 focus:bg-white outline-none transition-all"
+        className="w-full pl-9 pr-9 py-2.5 text-sm bg-[#F5F4F8] text-[#1E1926] placeholder-[#8E869C] rounded-xl border border-transparent focus:border-[#401457]/25 focus:bg-white outline-none transition-all"
       />
+      {value && (
+        <button type="button" onClick={clear} aria-label={t('Clear search')} title={t('Clear search')}
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[#8E869C] hover:bg-[#ECE9F1] hover:text-[#1E1926] focus-visible:outline-2 focus-visible:outline-[#6A3A8C]">
+          <X className="w-4 h-4" aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 }
@@ -202,7 +248,8 @@ export function Modal({ open, onClose, title, subtitle, children, maxWidth = 'ma
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const frame = requestAnimationFrame(() => {
-      const firstField = dialog.current?.querySelector('input:not([type="hidden"]), select, textarea');
+      // The first field, or in a group of radio buttons the chosen one.
+      const firstField = dialog.current?.querySelector('input:not([type="hidden"]):not([type="radio"]:not(:checked)), select, textarea');
       (firstField || dialog.current)?.focus();
     });
     return () => {
@@ -267,12 +314,21 @@ export function Modal({ open, onClose, title, subtitle, children, maxWidth = 'ma
   );
 }
 
+// Submit buttons save something, so they wait while the connection is lost (see lockChanges).
+function useSubmitLock(type) {
+  const { t } = useLanguage();
+  const locked = useChangesLocked() && type === 'submit';
+  return { locked, title: locked ? t(CHANGES_LOCKED_MESSAGE) : undefined };
+}
+
 export function PrimaryButton({ children, onClick, type = 'button', className = '', disabled = false }) {
+  const lock = useSubmitLock(type);
   return (
     <button
       type={type}
       onClick={onClick}
-      disabled={disabled}
+      disabled={disabled || lock.locked}
+      title={lock.title}
       className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#401457] hover:bg-[#320E45] active:scale-[0.99] text-white text-sm font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
     >
       {children}
@@ -280,12 +336,15 @@ export function PrimaryButton({ children, onClick, type = 'button', className = 
   );
 }
 
-export function SecondaryButton({ children, onClick, type = 'button', className = '', disabled = false }) {
+export function SecondaryButton({ children, onClick, type = 'button', className = '', disabled = false, 'aria-label': ariaLabel }) {
+  const lock = useSubmitLock(type);
   return (
     <button
       type={type}
       onClick={onClick}
-      disabled={disabled}
+      disabled={disabled || lock.locked}
+      title={lock.title}
+      aria-label={ariaLabel}
       className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-white hover:bg-[#F8F7FA] text-[#2D2638] border border-[#E4E0EC] text-sm font-semibold transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
     >
       {children}

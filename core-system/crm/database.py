@@ -1,29 +1,21 @@
 """Open CRM transactions and initialize the configured SQL schema."""
 
-from contextlib import closing, contextmanager
-import sqlite3
+import threading
+from contextlib import contextmanager
+
+from psycopg import Error, IntegrityError, connect
+from psycopg.rows import dict_row
 
 from .access import migrate_roles
 from .config import CORE_DIR, DATABASE
 
 SQL_DIR = CORE_DIR.parent / "database"
-SQLITE = DATABASE.mode == "test"
-ROW_ORDER = "rowid" if SQLITE else "created_seq"
-INTEGRITY_ERRORS: tuple[type[Exception], ...] = (sqlite3.IntegrityError,)
-CONNECTION_ERRORS: tuple[type[Exception], ...] = (sqlite3.Error,)
-
-if not SQLITE:
-    try:
-        from psycopg import Error, IntegrityError, connect
-        from psycopg.rows import dict_row
-    except ModuleNotFoundError as exc:
-        raise RuntimeError("Install the API requirements before using PostgreSQL.") from exc
-    INTEGRITY_ERRORS = (IntegrityError,)
-    CONNECTION_ERRORS = (Error,)
+INTEGRITY_ERRORS = (IntegrityError,)
+CONNECTION_ERRORS = (Error,)
 
 
 class PostgresConnection:
-    """Use the same positional parameters as the SQLite repository queries."""
+    """Translate the repository’s positional placeholders for psycopg."""
 
     def __init__(self, connection):
         self.connection = connection
@@ -36,60 +28,70 @@ class PostgresConnection:
 
 @contextmanager
 def get_connection(*, snapshot: bool = False):
-    if not SQLITE:
-        with connect(DATABASE.postgres_dsn, row_factory=dict_row, connect_timeout=5) as connection:
-            if snapshot:
-                connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            yield PostgresConnection(connection)
-        return
-
-    with closing(sqlite3.connect(DATABASE.sqlite_path, timeout=15)) as connection:
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        with connection:
-            if snapshot:
-                connection.execute("BEGIN")
-            yield connection
+    with connect(DATABASE.postgres_dsn, row_factory=dict_row, connect_timeout=5) as connection:
+        if snapshot:
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        yield PostgresConnection(connection)
 
 
 def lock_writes(connection, table: str) -> None:
     """Serialize writes that rely on a prior read in the same transaction."""
-    if SQLITE:
-        connection.execute("BEGIN IMMEDIATE")
-    else:
-        connection.execute(f"LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE")
+    connection.execute(f"LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE")
 
 
-def healthy() -> bool:
+_probe_lock = threading.Lock()
+_probe = {"thread": None, "ready": False}
+
+
+def _run_probe() -> None:
     try:
         with get_connection() as connection:
             connection.execute("SELECT 1").fetchone()
+        _probe["ready"] = True
     except CONNECTION_ERRORS:
-        return False
-    return True
+        _probe["ready"] = False
+
+
+def healthy(wait: float = 2.0) -> bool:
+    """Says whether the database answers, within about `wait` seconds.
+
+    When the database host is gone, a name lookup alone can take several seconds, longer
+    than the browser waits for /api/health. The probe runs in a thread, and only one runs at a
+    time, so frequent health checks never pile up connection attempts. A probe still running
+    after `wait` counts as not ready.
+    """
+    with _probe_lock:
+        thread = _probe["thread"]
+        if thread is None or not thread.is_alive():
+            thread = threading.Thread(target=_run_probe, name="database-health", daemon=True)
+            _probe["thread"] = thread
+            thread.start()
+    thread.join(wait)
+    return not thread.is_alive() and _probe["ready"]
 
 
 def init_db() -> None:
-    if not SQLITE:
-        with get_connection() as connection:
-            # Serialize schema setup across Gunicorn workers on first startup.
-            connection.execute("SELECT pg_advisory_xact_lock(410921507322)")
-            connection.execute((SQL_DIR / "schema" / "postgresql.sql").read_text(encoding="utf-8"))
-            migrate_roles(connection)
-        return
-
-    assert DATABASE.sqlite_path is not None
-    DATABASE.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
     with get_connection() as connection:
-        connection.executescript((SQL_DIR / "schema" / "sqlite.sql").read_text(encoding="utf-8"))
-        lock_writes(connection, "users")
-        # Upgrade existing copies of the test database from before password login.
-        columns = {row["name"] for row in connection.execute("PRAGMA table_info(users)")}
-        if "password_hash" not in columns:
-            connection.execute("ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''")
+        # Serialize schema setup across Gunicorn workers on first startup.
+        connection.execute("SELECT pg_advisory_xact_lock(410921507322)")
+        connection.execute((SQL_DIR / "schema" / "postgresql.sql").read_text(encoding="utf-8"))
         migrate_roles(connection)
-        seed = connection.execute("SELECT value FROM crm_metadata WHERE key = 'test_fixture'").fetchone()
+        _apply_data_migrations(connection)
 
-    if seed is None:
-        with get_connection() as connection:
-            connection.executescript((SQL_DIR / "seeds" / "sqlite.sql").read_text(encoding="utf-8"))
+
+def _apply_data_migrations(connection) -> None:
+    """Run each one-time data step once, in the transaction that records it in data_migrations.
+
+    A step that fails rolls back with its record, so the next start tries it again.
+    """
+    from . import primary_contacts  # imports the repository, which imports this module
+
+    steps = {
+        # Company admins: keep each existing company's primary contact login as its admin.
+        "company-admins": primary_contacts.backfill_admins,
+    }
+    for name, step in steps.items():
+        if connection.execute(
+            "INSERT INTO data_migrations (name) VALUES (?) ON CONFLICT (name) DO NOTHING RETURNING name", (name,)
+        ).fetchone():
+            step(connection)

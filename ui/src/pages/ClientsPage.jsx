@@ -1,30 +1,37 @@
+import SelectableList, { RowCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
 import { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { MoreHorizontal, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import {
   PageHeader,
   PrimaryButton,
-  SecondaryButton,
   SearchInput,
   FilterSelect,
   StatusBadge,
   AvatarMonogram,
 } from '../components/ui/Primitives';
+import RowMenu from '../components/ui/RowMenu';
+import TransferMenu from '../components/transfer/TransferMenu';
 
 const PAGE_SIZE = 7;
+const menuItem = 'w-full px-3.5 py-2 text-left text-xs font-medium text-[#1E1926] hover:bg-[#F8F7FA] cursor-pointer';
 
 export default function ClientsPage() {
   const { t, formatDate } = useLanguage();
   const navigate = useNavigate();
-  const { clients, engagements, services, activeRole, openModal, updateClient, notify } = useCrm();
+  const { clients, engagements, services, activeRole, openModal, updateClient, profileRequests } = useCrm();
+  // Companies waiting for someone to review a change they asked for in the portal.
+  const changeRequested = new Set(profileRequests.map((item) => item.clientId));
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [serviceFilter, setServiceFilter] = useState('ALL');
   const [page, setPage] = useState(1);
-  const [openMenuId, setOpenMenuId] = useState(null);
+  const permissions = activeRole.permissions;
+  // Without edit or service rights the menu would only repeat the row link.
+  const hasRowActions = permissions.clientsEdit || permissions.contractsManage;
   const serviceNames = [...new Set([...services.map((s) => s.shortName), ...clients.map((client) => client.primaryService)].filter(Boolean))];
 
   const filteredClients = useMemo(() => {
@@ -55,46 +62,16 @@ export default function ClientsPage() {
     currentPage * PAGE_SIZE
   );
 
-  const handleExportCsv = () => {
-    const headers = ['ID', 'Company Name', 'Registration No', 'Contact Person', 'Phone', 'Email', 'Primary Service', 'Status', 'Last Activity'];
-    const rows = filteredClients.map((c) => [
-      c.id,
-      c.companyName,
-      c.registrationNumber,
-      c.contactPerson,
-      c.phone,
-      c.email,
-      c.primaryService,
-      c.status,
-      c.lastActivity,
-    ]);
-    const cell = (value) => {
-      const text = String(value ?? '');
-      const safe = /^[=+@\-\t\r\n]/.test(text.trimStart()) ? `'${text}` : text;
-      return `"${safe.replaceAll('"', '""')}"`;
-    };
-    const csv = [headers, ...rows].map((row) => row.map(cell).join(',')).join('\r\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', 'shalom-clients-export.csv');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    notify(t`Exported ${filteredClients.length} client records to CSV.`);
-  };
-
   return (
     <div className="space-y-5">
       <PageHeader
         title={t("Clients")}
-        subtitle={t("Manage client profiles, contacts, and the relationship history.")}
+        subtitle={t("Companies you work for, with their details and services.")}
         actions={
           <>
-            <SecondaryButton onClick={handleExportCsv}>{t("Export")}</SecondaryButton>
-            {activeRole.permissions.clientsEdit && <PrimaryButton onClick={() => openModal('newClient')}>{t("New Client")}</PrimaryButton>}
+            <TransferMenu kind="clients" data={filteredClients} note={t('Exports the rows that match the current search and filters.')}
+              canExport={permissions.reportsExport} canImport={permissions.clientsEdit} />
+            {permissions.clientsEdit && <PrimaryButton onClick={() => openModal('newClient')}>{t("New client")}</PrimaryButton>}
           </>
         }
       />
@@ -154,139 +131,104 @@ export default function ClientsPage() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold tracking-wider text-[#8E869C] uppercase">
-                <th className="py-3.5 px-6">{t("Client")}</th>
-                <th className="py-3.5 px-4">{t("Contact Person")}</th>
-                <th className="py-3.5 px-4">{t("Phone")}</th>
-                <th className="py-3.5 px-4">{t("Service")}</th>
-                <th className="py-3.5 px-4">{t("Status")}</th>
-                <th className="py-3.5 px-4">{t("Last Activity")}</th>
-                <th className="py-3.5 px-6 text-right" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F1EFF5]">
-              {paginatedClients.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-sm text-[#766E84]">
-                    {t("No clients match your search or filters.")}
-                  </td>
+        <SelectableList rows={filteredClients} kind="clients" describe={r => r.companyName + ' · ' + r.code}>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold tracking-wider text-[#8E869C] uppercase">
+                  <th scope="col" className="w-9" aria-label={t('Select')} />
+                  <th className="py-3.5 pl-4 pr-3 sm:px-6">{t("Client")}</th>
+                  <th className="hidden md:table-cell py-3.5 px-4">{t("Contact Person")}</th>
+                  <th className="hidden lg:table-cell py-3.5 px-4">{t("Phone")}</th>
+                  <th className="hidden sm:table-cell py-3.5 px-4">{t("Service")}</th>
+                  <th className="py-3.5 px-3 sm:px-4">{t("Status")}</th>
+                  <th className="hidden xl:table-cell py-3.5 px-4">{t("Last Activity")}</th>
+                  {hasRowActions && <th className="py-3.5 pl-1 pr-3 sm:px-6 text-right"><span className="sr-only">{t("Actions")}</span></th>}
                 </tr>
-              ) : (
-                paginatedClients.map((client) => (
-                  <tr
-                    key={client.id}
-                    onClick={() => navigate(`/clients/${client.id}`)}
-                    className="hover:bg-[#FAF9FC] transition-colors cursor-pointer group"
-                  >
-                    <td className="py-4 px-6">
-                      <div className="flex items-center gap-3">
-                        <AvatarMonogram
-                          initials={client.initials}
-                          bg={client.avatarBg}
-                          text={client.avatarText}
-                          size="md"
-                        />
-                        <div>
-                          <p className="text-sm font-semibold text-[#1E1926] group-hover:text-[#401457] transition-colors">
-                            <Link to={`/clients/${client.id}`} onClick={(event) => event.stopPropagation()} className="hover:underline">{client.companyName}</Link>
-                          </p>
-                          <p className="text-xs text-[#8E869C]">{client.id}</p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-4 px-4 text-[13.5px] text-[#3E374B]">
-                      {client.contactPerson}
-                    </td>
-                    <td className="py-4 px-4 text-[13.5px] text-[#5A5268] tabular-nums">
-                      {client.phone}
-                    </td>
-                    <td className="py-4 px-4 text-[13.5px] text-[#3E374B]">
-                      {t(client.primaryService)}
-                    </td>
-                    <td className="py-4 px-4">
-                      <StatusBadge label={client.status} />
-                    </td>
-                    <td className="py-4 px-4 text-[13px] text-[#5A5268] whitespace-nowrap">
-                      {formatDate(client.lastActivity)}
-                    </td>
-                    <td
-                      className="py-4 px-6 text-right relative"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setOpenMenuId(openMenuId === client.id ? null : client.id)
-                        }
-                        className="p-1.5 rounded-lg text-[#766E84] hover:text-[#1E1926] hover:bg-[#F1EFF5] cursor-pointer"
-                        aria-label={t("Client actions")}
-                      >
-                        <MoreHorizontal className="w-4 h-4" />
-                      </button>
-
-                      {openMenuId === client.id && (
-                        <div className="absolute right-6 top-12 w-44 bg-white rounded-xl border border-[#ECE9F1] shadow-xl py-1.5 z-20 text-left">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              navigate(`/clients/${client.id}`);
-                            }}
-                            className="w-full px-3.5 py-2 text-xs font-medium text-[#1E1926] hover:bg-[#F8F7FA] cursor-pointer"
-                          >
-                            {t("View Profile")}
-                          </button>
-                          {activeRole.permissions.clientsEdit && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              openModal('editClient', client);
-                            }}
-                            className="w-full px-3.5 py-2 text-xs font-medium text-[#1E1926] hover:bg-[#F8F7FA] cursor-pointer"
-                          >
-                            {t("Edit Details")}
-                          </button>
-                          )}
-                          {activeRole.permissions.contractsManage && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              openModal('addService', { clientId: client.id });
-                            }}
-                            className="w-full px-3.5 py-2 text-xs font-medium text-[#1E1926] hover:bg-[#F8F7FA] cursor-pointer"
-                          >
-                            {t("Assign Service")}
-                          </button>
-                          )}
-                          {activeRole.permissions.clientsEdit && <>
-                          <div className="my-1 border-t border-[#F1EFF5]" />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const nextStatus =
-                                client.status === 'Active' ? 'Inactive' : 'Active';
-                              updateClient(client.id, { status: nextStatus });
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-3.5 py-2 text-xs font-medium text-[#401457] hover:bg-[#F8F5FB] cursor-pointer"
-                          >
-                            {t`Mark as ${t(client.status === 'Active' ? 'Inactive' : 'Active')}`}
-                          </button>
-                          </>}
-                        </div>
-                      )}
+              </thead>
+              <tbody className="divide-y divide-[#F1EFF5]">
+                {paginatedClients.length === 0 ? (
+                  <tr>
+                    <td colSpan={hasRowActions ? 8 : 7} className="py-10 text-center text-sm text-[#766E84]">
+                      {t("No clients match your search or filters.")}
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ) : (
+                  paginatedClients.map((client) => (
+                    <tr
+                      key={client.id}
+                      onClick={() => navigate(`/clients/${client.id}`)}
+                      className="hover:bg-[#FAF9FC] transition-colors cursor-pointer group"
+                    >
+                      <td className="w-9 pl-4"><RowCheck row={client} /></td>
+                      <td className="py-4 pl-4 pr-3 sm:px-6">
+                        <div className="flex items-center gap-3">
+                          <AvatarMonogram
+                            initials={client.initials}
+                            src={client.logo}
+                            bg={client.avatarBg}
+                            text={client.avatarText}
+                            size="md"
+                          />
+                          <div className="min-w-0">
+                            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-[#1E1926] group-hover:text-[#401457] transition-colors">
+                              <Link to={`/clients/${client.id}`} onClick={(event) => event.stopPropagation()} className="hover:underline">{client.companyName}</Link>
+                              {changeRequested.has(client.id) && <StatusBadge label="Update requested" variant="Pending" />}
+                            </p>
+                            <p className="text-xs text-[#8E869C]">{client.id}</p>
+                            {client.primaryService && <p className="text-xs text-[#766E84] sm:hidden">{t(client.primaryService)}</p>}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="hidden md:table-cell py-4 px-4 text-[13.5px] text-[#3E374B]">
+                        {client.contactPerson}
+                      </td>
+                      <td className="hidden lg:table-cell py-4 px-4 text-[13.5px] text-[#5A5268] tabular-nums">
+                        {client.phone}
+                      </td>
+                      <td className="hidden sm:table-cell py-4 px-4 text-[13.5px] text-[#3E374B]">
+                        {t(client.primaryService)}
+                      </td>
+                      <td className="py-4 px-3 sm:px-4">
+                        <StatusBadge label={client.status} />
+                      </td>
+                      <td className="hidden xl:table-cell py-4 px-4 text-[13px] text-[#5A5268] whitespace-nowrap">
+                        {formatDate(client.lastActivity)}
+                      </td>
+                      {hasRowActions && <td
+                        className="py-4 pl-1 pr-3 sm:px-6 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <RowMenu label={t`Actions for ${client.companyName}`}>
+                          <button type="button" onClick={() => navigate(`/clients/${client.id}`)} className={menuItem}>
+                            {t("Open")}
+                          </button>
+                          {permissions.clientsEdit && (
+                            <button type="button" onClick={() => openModal('editClient', client)} className={menuItem}>
+                              {t("Edit details")}
+                            </button>
+                          )}
+                          {permissions.contractsManage && (
+                            <button type="button" onClick={() => openModal('addService', { clientId: client.id })} className={menuItem}>
+                              {t("Add service")}
+                            </button>
+                          )}
+                          {permissions.clientsEdit && <>
+                            <div className="my-1 border-t border-[#F1EFF5]" />
+                            <button type="button" className="w-full px-3.5 py-2 text-left text-xs font-medium text-[#401457] hover:bg-[#F8F5FB] cursor-pointer"
+                              onClick={() => updateClient(client.id, { status: client.status === 'Active' ? 'Inactive' : 'Active' })}>
+                              {t`Mark as ${t(client.status === 'Active' ? 'Inactive' : 'Active')}`}
+                            </button>
+                          </>}
+                        </RowMenu>
+                      </td>}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </SelectableList>
 
         {/* Pagination Footer */}
         <div className="px-6 py-4 border-t border-[#F1EFF5] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#766E84]">

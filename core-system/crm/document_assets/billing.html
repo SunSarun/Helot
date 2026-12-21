@@ -1,0 +1,255 @@
+<!doctype html>
+{#-
+  Invoices and payment receipts, printed to PDF by crm/billing_documents.py with WeasyPrint.
+  Only data: addresses load (the two logos); the API image has Noto Sans, Noto Sans Khmer and
+  Droid Sans Fallback, so client names in Khmer or Chinese print correctly.
+-#}
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ title }} {{ number }}</title>
+<meta name="author" content="Shalom Solution Co., Ltd">
+<meta name="description" content="{{ title }} {{ number }} for {{ company.name }}">
+<style>
+  @page {
+    size: A4;
+    margin: 15mm 16mm 20mm;
+    @bottom-left {
+      content: "Shalom Solution Co., Ltd  ·  " string(document-number);
+      font: 7.5pt "Noto Sans", sans-serif;
+      color: #8E869C;
+    }
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font: 7.5pt "Noto Sans", sans-serif;
+      color: #8E869C;
+    }
+  }
+  html { font: 9.5pt/1.45 "Noto Sans", "Noto Sans Khmer", "Droid Sans Fallback", sans-serif; color: #1E1926; }
+  body { margin: 0; }
+  table { border-collapse: collapse; }
+  .split { width: 100%; table-layout: fixed; }
+  .split > tbody > tr > td, .split > tr > td { vertical-align: top; padding: 0; }
+  .wrap { overflow-wrap: anywhere; }
+  .muted { color: #6B6378; }
+  .label { font-size: 7.5pt; font-weight: bold; letter-spacing: 0.08em; text-transform: uppercase; color: #7A6E8A; margin-bottom: 1.5mm; }
+  .number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+  /* Letterhead */
+  .brand-logo { width: 19mm; height: auto; display: block; }
+  .brand-cell { width: 23mm; }
+  .brand-name { font-size: 13pt; font-weight: bold; color: #401457; }
+  .doc { text-align: right; }
+  .doc-kind { font-size: 16pt; font-weight: bold; letter-spacing: 0.06em; color: #401457; }
+  .doc-number { font-size: 10.5pt; font-weight: bold; string-set: document-number content(); }
+  .doc-date { color: #6B6378; }
+  .rule { border: 0; border-top: 1.6pt solid #401457; margin: 4mm 0 5mm; }
+
+  .notice { margin: 0 0 4mm; padding: 2.5mm 3.5mm; border-radius: 2mm; background: #FDF2DC; color: #7D4E0E; font-weight: bold; }
+
+  /* The amount panel */
+  .hero { background: #F5F0FA; border: 0.6pt solid #E4D9EF; border-radius: 3mm; padding: 4.5mm 5mm; margin-bottom: 5mm; }
+  .amount { font-size: 24pt; font-weight: bold; line-height: 1.15; color: #401457; }
+  .amount-note { margin-top: 1mm; }
+  .badge { display: inline-block; margin-top: 2.5mm; padding: 0.8mm 2.6mm; border-radius: 9mm; font-size: 8pt; font-weight: bold; }
+  .badge-paid { background: #DDF3E5; color: #1E6F43; }
+  .badge-open { background: #ECE7F2; color: #4E465C; }
+  .badge-late { background: #FCE9ED; color: #A42843; }
+  .facts { width: 100%; }
+  .facts th { text-align: left; font-weight: normal; color: #6B6378; padding: 0.7mm 3mm 0.7mm 0; width: 42%; vertical-align: top; }
+  .facts td { text-align: right; font-weight: bold; padding: 0.7mm 0; overflow-wrap: anywhere; }
+
+  /* Who and what */
+  .parties { margin-bottom: 5mm; }
+  .parties > tbody > tr > td { padding-right: 6mm; }
+  .parties > tbody > tr > td + td { padding-right: 0; padding-left: 6mm; border-left: 0.6pt solid #E9E4F0; }
+  .who-logo { width: 15mm; padding-right: 3mm; vertical-align: top; }
+  .who-logo img { width: 13mm; height: 13mm; border: 0.6pt solid #E9E4F0; border-radius: 2mm; display: block; }
+  .who-name { font-size: 11pt; font-weight: bold; }
+
+  /* Services */
+  h2 { font-size: 7.5pt; font-weight: bold; letter-spacing: 0.08em; text-transform: uppercase; color: #7A6E8A; margin: 0 0 1.5mm; }
+  .lines { width: 100%; margin-bottom: 5mm; }
+  .lines th { font-size: 7.5pt; font-weight: bold; color: #6B6378; text-align: left; padding: 2mm 2mm 2mm 0; border-bottom: 1pt solid #401457; }
+  .lines td { padding: 2.2mm 2mm 2.2mm 0; border-bottom: 0.6pt solid #ECE9F1; vertical-align: top; overflow-wrap: anywhere; }
+  .lines th:last-child, .lines td:last-child { padding-right: 0; }
+  .lines th.number { text-align: right; }
+  .lines .number { width: 27mm; }
+  .lines tr { break-inside: avoid; }
+
+  /* Totals */
+  .totals-row { break-inside: avoid; }
+  .totals { width: 82mm; margin-left: auto; }
+  .totals td { padding: 1.2mm 0; }
+  .totals .strong td { font-weight: bold; font-size: 10.5pt; border-top: 1pt solid #401457; padding-top: 2mm; }
+  .totals .later td { color: #6B6378; font-size: 8.5pt; }
+
+  .closing { margin-top: 8mm; padding-top: 3.5mm; border-top: 0.6pt solid #E9E4F0; break-inside: avoid; }
+  .thanks { font-size: 11pt; font-weight: bold; color: #401457; }
+</style>
+</head>
+<body>
+<table class="split">
+  <tr>
+    <td>
+      <table>
+        <tr>
+          <td class="brand-cell"><img class="brand-logo" src="{{ our_logo }}" alt="Shalom Solution Co., Ltd"></td>
+          <td><div class="brand-name">Shalom Solution Co., Ltd</div></td>
+        </tr>
+      </table>
+    </td>
+    <td class="doc">
+      <div class="doc-kind">{{ "RECEIPT" if kind == "receipt" else "INVOICE" }}</div>
+      <div class="doc-number">{{ number }}</div>
+      {% if kind == "receipt" %}
+      <div class="doc-date">Paid {{ payment.date | day }}</div>
+      {% else %}
+      <div class="doc-date">Issued {{ invoice.issuedFullDate | day }}</div>
+      {% endif %}
+    </td>
+  </tr>
+</table>
+<hr class="rule">
+
+{% if kind == "receipt" and payment.isPreview %}
+<p class="notice">Preview payment receipt. No money was charged or transferred.</p>
+{% endif %}
+
+<div class="hero">
+  <table class="split">
+    <tr>
+      <td>
+        {% if kind == "receipt" %}
+        <div class="label">Amount received</div>
+        <div class="amount">{{ payment.amount | money }}</div>
+        <div class="amount-note muted">US dollars</div>
+        {% if figures.balanceAfter <= 0 %}
+        <span class="badge badge-paid">Invoice paid in full</span>
+        {% else %}
+        <span class="badge badge-open">{{ figures.balanceAfter | money }} still to pay on {{ invoice.id }}</span>
+        {% endif %}
+        {% else %}
+        <div class="label">{{ "Balance due" if invoice.balance > 0 else "Paid in full" }}</div>
+        <div class="amount">{{ invoice.balance | money }}</div>
+        <div class="amount-note muted">US dollars</div>
+        {% if invoice.balance <= 0 %}
+        <span class="badge badge-paid">Paid in full</span>
+        {% elif invoice.isOverdue %}
+        <span class="badge badge-late">Overdue since {{ invoice.dueFullDate | day }}</span>
+        {% endif %}
+        {% endif %}
+      </td>
+      <td>
+        <table class="facts">
+          {% if kind == "receipt" %}
+          <tr><th>Payment date</th><td>{{ payment.date | day }}</td></tr>
+          <tr><th>Payment type</th><td>{{ "Partial payment" if payment.paymentType == "Partial" else "Full payment" }}</td></tr>
+          <tr><th>Method</th><td>{{ payment.method }}</td></tr>
+          {% if payment.reference %}<tr><th>Reference</th><td>{{ payment.reference }}</td></tr>{% endif %}
+          {% else %}
+          <tr><th>Invoice total</th><td>{{ invoice.total | money }}</td></tr>
+          <tr><th>Paid</th><td>{{ invoice.paidAmount | money }}</td></tr>
+          <tr><th>Status</th><td>{{ {"Paid": "Paid", "Partial": "Partly paid"}.get(invoice.status, "Not paid yet") }}{% if invoice.isOverdue %}, overdue{% endif %}</td></tr>
+          <tr><th>Due</th><td>{{ invoice.dueFullDate | day }}</td></tr>
+          {% endif %}
+        </table>
+      </td>
+    </tr>
+  </table>
+</div>
+
+<table class="split parties">
+  <tr>
+    <td>
+      <div class="label">{{ "Received from" if kind == "receipt" else "Billed to" }}</div>
+      <table>
+        <tr>
+          {% if company.logo %}<td class="who-logo"><img src="{{ company.logo }}" alt=""></td>{% endif %}
+          <td class="wrap">
+            <div class="who-name">{{ company.name }}</div>
+            {% if company.code %}<div class="muted">Client code {{ company.code }}</div>{% endif %}
+            {% if company.taxVatTin %}<div class="muted">VAT TIN {{ company.taxVatTin }}</div>{% endif %}
+            {% if company.address %}<div class="muted">{{ company.address }}</div>{% endif %}
+          </td>
+        </tr>
+      </table>
+    </td>
+    <td class="wrap">
+      {% if kind == "receipt" %}
+      <div class="label">Payment for</div>
+      <div class="who-name">Invoice {{ invoice.id }}</div>
+      <div class="muted">Issued {{ invoice.issuedFullDate | day }}</div>
+      <div class="muted">Due {{ invoice.dueFullDate | day }}</div>
+      {% else %}
+      <div class="label">How to pay</div>
+      <div class="who-name">Due {{ invoice.dueFullDate | day }}</div>
+      <div class="muted">Please quote {{ invoice.id }} with your payment.</div>
+      {% endif %}
+    </td>
+  </tr>
+</table>
+
+{% if kind == "receipt" %}
+<h2>Services paid by this payment</h2>
+<table class="lines">
+  <thead><tr><th>Service</th><th class="number">Paid now</th><th class="number">Still owed</th></tr></thead>
+  <tbody>
+    {% for item in allocations %}
+    <tr><td>{{ item.description }}</td><td class="number">{{ item.amount | money }}</td><td class="number">{{ item.balanceAfter | money }}</td></tr>
+    {% else %}
+    <tr><td>Invoice {{ invoice.id }}</td><td class="number">{{ payment.amount | money }}</td><td class="number">{{ figures.balanceAfter | money }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+<div class="totals-row">
+  <table class="totals">
+    <tr><td>Invoice total{% if invoice.vatAmount %}, VAT included{% endif %}</td><td class="number">{{ invoice.total | money }}</td></tr>
+    <tr><td>Paid before this receipt</td><td class="number">{{ figures.paidBefore | money }}</td></tr>
+    <tr><td>This payment</td><td class="number">{{ payment.amount | money }}</td></tr>
+    <tr class="strong"><td>Balance after this payment</td><td class="number">{{ figures.balanceAfter | money }}</td></tr>
+    {% if figures.balanceToday != figures.balanceAfter %}
+    <tr class="later"><td>Balance on {{ today }}</td><td class="number">{{ figures.balanceToday | money }}</td></tr>
+    {% endif %}
+  </table>
+</div>
+{% else %}
+<h2>Services</h2>
+<table class="lines">
+  <thead><tr><th>Service</th><th class="number">Amount{% if invoice.vatAmount %}, VAT included{% endif %}</th><th class="number">Paid</th><th class="number">Balance</th></tr></thead>
+  <tbody>
+    {% for line in invoice.lines %}
+    <tr><td>{{ line.description }}</td><td class="number">{{ line.total | money }}</td><td class="number">{{ line.paidAmount | money }}</td><td class="number">{{ line.balance | money }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+<div class="totals-row">
+  <table class="totals">
+    <tr><td>Subtotal</td><td class="number">{{ invoice.subtotal | money }}</td></tr>
+    {% if invoice.vatAmount %}
+    <tr><td>VAT ({{ "%g" | format(invoice.vatRate) }}%)</td><td class="number">{{ invoice.vatAmount | money }}</td></tr>
+    {% endif %}
+    <tr><td>Total</td><td class="number">{{ invoice.total | money }}</td></tr>
+    <tr><td>Paid</td><td class="number">{{ invoice.paidAmount | money }}</td></tr>
+    <tr class="strong"><td>Balance due</td><td class="number">{{ invoice.balance | money }}</td></tr>
+  </table>
+</div>
+{% if invoice.payments %}
+<h2 style="margin-top: 6mm">Payments received</h2>
+<table class="lines">
+  <thead><tr><th>Receipt</th><th>Date</th><th>Method</th><th class="number">Amount</th></tr></thead>
+  <tbody>
+    {% for item in invoice.payments %}
+    <tr><td>{{ item.receiptNumber }}{% if item.isPreview %} (preview){% endif %}</td><td>{{ item.date | day }}</td><td>{{ item.method }}</td><td class="number">{{ item.amount | money }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endif %}
+
+<div class="closing">
+  <div class="thanks">{{ "Thank you for your payment." if kind == "receipt" else "Thank you for your business." }}</div>
+  <div class="muted">Generated by Shalom Solution Co., Ltd on {{ generated }}. Amounts are in US dollars.</div>
+</div>
+</body>
+</html>

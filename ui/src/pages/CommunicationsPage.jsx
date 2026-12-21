@@ -1,12 +1,13 @@
+import SelectableList, { RowCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
 import { lazy, Suspense, useState, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { dateKey, dueWithin, todayKey } from '../lib/dates';
-import { Check, MessagesSquare, UsersRound } from 'lucide-react';
+import { Check, ClipboardList, MessagesSquare, Send, UsersRound } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
+import DeleteAction from '../components/ui/DeleteAction';
 import './CommunicationsPage.css';
 import {
-  PageHeader,
   PrimaryButton,
   SecondaryButton,
   KpiCard,
@@ -16,6 +17,7 @@ import {
   Modal,
 } from '../components/ui/Primitives';
 
+const TelegramChat = lazy(() => import('./TelegramChat'));
 const PortalMessagesPage = lazy(() => import('./portal/PortalMessagesPage'));
 
 export default function CommunicationsPage() {
@@ -26,33 +28,39 @@ export default function CommunicationsPage() {
   const view = params.get('view');
   const internal = !canMessageClients || view === 'internal';
   const log = !internal && (view === 'log' || params.has('record'));
+  const telegram = !internal && !log && view === 'telegram';
   const tabs = canMessageClients && (
-    <nav aria-label={t('Communications')} className="flex flex-wrap items-center gap-1">
-      <Link to="/communications" className="chat-tab" aria-current={!internal && !log ? 'page' : undefined}>
+    <nav aria-label={t('Messages')} className="flex flex-wrap items-center gap-1">
+      <Link to="/communications" className="chat-tab" aria-current={!internal && !log && !telegram ? 'page' : undefined}>
         <MessagesSquare size={16} aria-hidden="true" />{t('Client messages')}
       </Link>
       <Link to="/communications?view=internal" className="chat-tab" aria-current={internal ? 'page' : undefined}>
-        <UsersRound size={16} aria-hidden="true" />{t('Internal messages')}
+        <UsersRound size={16} aria-hidden="true" />{t('Team messages')}
+      </Link>
+      <Link to="/communications?view=telegram" className="chat-tab" aria-current={telegram ? 'page' : undefined}>
+        <Send size={16} aria-hidden="true" />{t('Telegram')}
+      </Link>
+      <Link to="/communications?view=log" className="chat-tab" aria-current={log ? 'page' : undefined}>
+        <ClipboardList size={16} aria-hidden="true" />{t('Call & meeting notes')}
       </Link>
     </nav>
   );
 
   return (
-    <div className="communications-messenger space-y-6" data-channel={internal ? 'internal' : 'client'}>
-      <PageHeader
-        title={t(log ? 'Interaction log' : canMessageClients ? 'Communications' : 'Internal messages')}
-        actions={log
-          ? <PrimaryButton onClick={() => openModal('logInteraction')}>{t('Log Interaction')}</PrimaryButton>
-          : (!internal && <Link to="/communications?view=log" className="auth-link text-sm">{t('Interaction log')}</Link>)}
-      />
+    <div className="communications-messenger chat-page flex flex-col" data-channel={internal ? 'internal' : 'client'}>
+      {/* The tab bar is the top of the page; the heading stays available to screen readers. */}
+      <h1 className="sr-only">{t(log ? 'Call & meeting notes' : canMessageClients ? 'Messages' : 'Team messages')}</h1>
       {log ? (
         <>
-          <div className="chat-toolbar rounded-xl border p-2.5">{tabs}</div>
-          <InteractionLog />
+          <div className="chat-toolbar flex flex-wrap items-center justify-between gap-3 border-b p-2.5">
+            {tabs}
+            <PrimaryButton onClick={() => openModal('logInteraction')} className="chat-primary min-h-10.5">{t('Add note')}</PrimaryButton>
+          </div>
+          <div className="chat-page-body"><InteractionLog /></div>
         </>
       ) : (
         <Suspense fallback={<p className="workspace-message" role="status">{t('Loading messages…')}</p>}>
-          <PortalMessagesPage key={internal ? 'internal' : 'client'} mode={internal ? 'internal' : 'client'} tabs={tabs} />
+          {telegram ? <TelegramChat tabs={tabs} /> : <PortalMessagesPage key={internal ? 'internal' : 'client'} mode={internal ? 'internal' : 'client'} tabs={tabs} />}
         </Suspense>
       )}
     </div>
@@ -61,7 +69,8 @@ export default function CommunicationsPage() {
 
 function InteractionLog() {
   const { t, formatDate } = useLanguage();
-  const { communications, completeFollowUp, setFollowUpReminder } = useCrm();
+  const { communications, completeFollowUp, setFollowUpReminder, deleteRecord, activeRole, clients } = useCrm();
+  const logos = new Map(clients.map((client) => [client.id, client.logo]));
   const [search, setSearch] = useState('');
   const [params, setParams] = useSearchParams();
   const [selectedId, setSelectedId] = useState(params.get('record'));
@@ -113,9 +122,9 @@ function InteractionLog() {
           code="I"
           iconBg="bg-[#F3ECF8]"
           iconText="text-[#4F2170]"
-          label={t("Interactions this month")}
+          label={t("Notes this month")}
           value={kpis.total}
-          subtext={t("Logged across client accounts")}
+          subtext={t("Across all clients")}
         />
         <KpiCard
           code="F"
@@ -165,58 +174,62 @@ function InteractionLog() {
             />
           </div>
 
-          <div className="divide-y divide-[#F1EFF5]">
-            {filteredComms.length === 0 ? (
-              <p className="py-8 text-center text-xs text-[#766E84]">
-                {t("No interactions match your search.")}
-              </p>
-            ) : (
-              filteredComms.map((item) => (
-                <div
-                  key={item.id}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      setSelectedId(item.id);
-                    }
-                  }}
-                  onClick={() => setSelectedId(item.id)}
-                  className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#FAF9FC] px-2 -mx-2 rounded-xl cursor-pointer transition-colors"
-                >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <AvatarMonogram
-                      initials={item.badgeLetter}
-                      bg={item.badgeBg}
-                      text={item.badgeText}
-                      size="md"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-[#1E1926]">{item.clientName}</p>
-                      <p className="text-[13px] text-[#4E465C] mt-0.5">{item.summary}</p>
-                      <p className="text-xs text-[#8E869C] mt-1">
-                        {item.employee} &nbsp; {formatDate(item.date)}
-                      </p>
+          <SelectableList rows={filteredComms} kind="communications" describe={r => r.clientName + ' · ' + r.summary}>
+            <div className="divide-y divide-[#F1EFF5]">
+              {filteredComms.length === 0 ? (
+                <p className="py-8 text-center text-xs text-[#766E84]">
+                  {t("No interactions match your search.")}
+                </p>
+              ) : (
+                filteredComms.map((item) => (
+                  <div
+                    key={item.id}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setSelectedId(item.id);
+                      }
+                    }}
+                    onClick={() => setSelectedId(item.id)}
+                    className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#FAF9FC] px-2 -mx-2 rounded-xl cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <RowCheck row={item} />
+                      <AvatarMonogram
+                        initials={item.badgeLetter}
+                        src={logos.get(item.clientId)}
+                        bg={item.badgeBg}
+                        text={item.badgeText}
+                        size="md"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#1E1926]">{item.clientName}</p>
+                        <p className="text-[13px] text-[#4E465C] mt-0.5">{item.summary}</p>
+                        <p className="text-xs text-[#8E869C] mt-1">
+                          {item.employee} &nbsp; {formatDate(item.date)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="shrink-0">
+                      <StatusBadge
+                        label={item.statusType === 'followup' ? t`Follow-up ${formatDate(item.followUpFullDate, false, item.followUpDate)}` : item.status}
+                        variant={
+                          item.statusType === 'followup'
+                            ? 'followup'
+                            : item.statusType === 'awaiting'
+                            ? 'Awaiting reply'
+                            : 'Completed'
+                        }
+                        className="min-w-[126px]"
+                      />
                     </div>
                   </div>
-                  <div className="shrink-0">
-                    <StatusBadge
-                      label={item.statusType === 'followup' ? t`Follow-up ${formatDate(item.followUpFullDate, false, item.followUpDate)}` : item.status}
-                      variant={
-                        item.statusType === 'followup'
-                          ? 'followup'
-                          : item.statusType === 'awaiting'
-                          ? 'Awaiting reply'
-                          : 'Completed'
-                      }
-                      className="min-w-[126px]"
-                    />
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+                ))
+              )}
+            </div>
+          </SelectableList>
         </div>
 
         {/* Follow-up Calendar */}
@@ -226,41 +239,44 @@ function InteractionLog() {
             <p className="text-xs text-[#766E84] mt-0.5">{t("Upcoming commitments")}</p>
           </div>
 
-          <div className="divide-y divide-[#F1EFF5]">
-            {followUpSchedule.map((item) => (
-              <div
-                key={item.id}
-                className="py-3.5 flex items-start justify-between gap-3"
-              >
-                <div>
-                  <span
-                    className={`inline-block px-3 py-1 rounded-full text-[11px] font-semibold mb-2 ${getDatePillStyle(
-                      item
-                    )}`}
-                  >
-                    {item.isToday ? t`Today • ${formatDate(item.followUpFullDate, false, item.followUpDate)}` : formatDate(item.followUpFullDate, false, item.followUpDate)}
-                  </span>
-                  <p className="text-sm font-bold text-[#1E1926]">{item.clientName}</p>
-                  <p className="text-xs text-[#766E84] mt-0.5">
-                    {item.calendarTask || item.summary}
-                  </p>
-                </div>
+          <SelectableList rows={followUpSchedule} kind="communications" describe={r => r.clientName + ' · ' + r.summary}>
+            <div className="divide-y divide-[#F1EFF5]">
+              {followUpSchedule.map((item) => (
+                <div
+                  key={item.id}
+                  className="py-3.5 flex items-start justify-between gap-3"
+                >
+                  <RowCheck row={item} />
+                  <div className="flex-1">
+                    <span
+                      className={`inline-block px-3 py-1 rounded-full text-[11px] font-semibold mb-2 ${getDatePillStyle(
+                        item
+                      )}`}
+                    >
+                      {item.isToday ? t`Today • ${formatDate(item.followUpFullDate, false, item.followUpDate)}` : formatDate(item.followUpFullDate, false, item.followUpDate)}
+                    </span>
+                    <p className="text-sm font-bold text-[#1E1926]">{item.clientName}</p>
+                    <p className="text-xs text-[#766E84] mt-0.5">
+                      {item.calendarTask || item.summary}
+                    </p>
+                  </div>
 
-                {item.statusType !== 'completed' ? (
-                  <button
-                    type="button"
-                    onClick={() => completeFollowUp(item.id)}
-                    title={t("Mark follow-up complete")}
-                    className="mt-1 p-1.5 rounded-lg border border-[#E5E1ED] text-[#766E84] hover:text-[#1E6F43] hover:border-[#1E6F43]/30 hover:bg-[#E6F4EC] transition-colors cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                  </button>
-                ) : (
-                  <span className="text-[11px] font-semibold text-[#1E6F43] mt-1">{t("Done")}</span>
-                )}
-              </div>
-            ))}
-          </div>
+                  {item.statusType !== 'completed' ? (
+                    <button
+                      type="button"
+                      onClick={() => completeFollowUp(item.id)}
+                      title={t("Mark follow-up complete")}
+                      className="mt-1 p-1.5 rounded-lg border border-[#E5E1ED] text-[#766E84] hover:text-[#1E6F43] hover:border-[#1E6F43]/30 hover:bg-[#E6F4EC] transition-colors cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                  ) : (
+                    <span className="text-[11px] font-semibold text-[#1E6F43] mt-1">{t("Done")}</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </SelectableList>
         </div>
       </div>
 
@@ -299,14 +315,22 @@ function InteractionLog() {
                 </p>
               </div>
             )}
-            <div className="flex justify-end gap-2.5 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+              {activeRole?.permissions.recordsDelete && (
+                <DeleteAction inline name={`${selectedComm.clientName} · ${selectedComm.channel}`} className="mr-auto"
+                  onDelete={async () => {
+                    if (!await deleteRecord('communications', selectedComm.id, 'Interaction deleted.')) return false;
+                    closeInteraction();
+                    return true;
+                  }} />
+              )}
               {selectedComm.statusType !== 'completed' && (
                 <SecondaryButton
                   onClick={async () => {
                     if (await completeFollowUp(selectedComm.id)) closeInteraction();
                   }}
                 >
-                  {t("Mark Completed")}
+                  {t("Mark as done")}
                 </SecondaryButton>
               )}
               {selectedComm.statusType !== 'completed' && selectedComm.followUpFullDate && (

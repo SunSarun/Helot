@@ -1,8 +1,2 @@
-[database]
-mode = "test"
-
-[database.test]
-sqlite_path = "shalom_crm.db"
-
 [database.production]
-dsn_env = "SHALOM_DATABASE_URL"
+dsn_env = "HELOT_DATABASE_URL"

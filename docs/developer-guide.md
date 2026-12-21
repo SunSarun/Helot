@@ -4,10 +4,26 @@ The React frontend runs on Vite and uses the same-origin `/api` proxy. The Pytho
 
 ## API and database
 
-The API source and reference are in [core-system/api](../core-system/api/README.md). Workspace persistence is in [repository.py](../core-system/crm/repository.py). [config.toml](../core-system/config.toml) switches between SQLite test storage and PostgreSQL production storage. The API initializes from the [SQL templates](../database/README.md).
+The API source and reference are in [core-system/api](../core-system/api/README.md). Workspace persistence is in [repository.py](../core-system/crm/repository.py). PostgreSQL is the only database. The API initializes it from the [schema](../database/README.md).
 
 ## Local verification
 
-Run `npm run lint` and `npm run build` in `ui/`. With the API running, `npm run preview` serves the built app and proxies API requests. To verify writes without changing the local database, run the API with `SHALOM_DB_PATH` pointed at a copy of the SQLite file.
+Run `npm run lint` and `npm run build` in `ui/`. With the API running, `npm run preview` serves the built app and proxies API requests.
 
-Run `SHALOM_DB_MODE=test python -m unittest discover -s tests` in `core-system/` to check customer access, service milestones, chat attachments, and reservation conversion against a temporary database.
+### PostgreSQL flow tests
+
+Set `HELOT_TEST_DATABASE_URL` to a PostgreSQL database for integration tests. Give the test role permission to create a schema. The suite creates a uniquely named schema, loads the preview seed, and drops that schema after the run.
+
+From `core-system/`, with the Python requirements installed:
+
+```sh
+HELOT_DATABASE_URL="$HELOT_TEST_DATABASE_URL" python -m unittest discover -s tests
+```
+
+With the local Compose backend already running, you can also run the tests in a one-off API container. It uses a temporary schema in the local PostgreSQL database:
+
+```sh
+docker compose run --rm --no-deps \
+  -v "$PWD/database/seeds:/app/database/seeds:ro" core-system \
+  sh -ec 'HELOT_TEST_DATABASE_URL="dbname=$PGDATABASE" python -m unittest discover -s tests'
+```

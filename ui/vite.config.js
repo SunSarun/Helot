@@ -14,13 +14,4 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: { proxy },
   preview: { proxy },
-  build: {
-    rolldownOptions: {
-      output: {
-        codeSplitting: {
-          groups: [{ name: 'languages', test: /\/src\/locales\/[^/]+[.]json$/ }],
-        },
-      },
-    },
-  },
 });

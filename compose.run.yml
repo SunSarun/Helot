@@ -1,7 +1,15 @@
+x-postgres-environment: &postgres-environment
+  HELOT_DATABASE_URL: "${HELOT_DATABASE_URL:-}"
+  PGHOST: db
+  PGDATABASE: "${POSTGRES_DB:-helot_crm}"
+  PGUSER: "${POSTGRES_USER:-helot}"
+  PGPASSWORD: "${POSTGRES_PASSWORD:-}"
+
 services:
   ui:
     profiles: [docker-ui]
-    image: "${SHALOM_UI_IMAGE:-shalom-crm-ui:local}"
+    image: "${HELOT_UI_IMAGE:-helot-crm-ui:${HELOT_IMAGE_TAG:-latest}}"
+    pull_policy: never
     depends_on:
       core-system:
         condition: service_healthy
@@ -9,11 +17,12 @@ services:
     environment:
       CRM_API_UPSTREAM: "${CRM_API_UPSTREAM:-core-system:5000}"
     ports:
-      - "${SHALOM_UI_BIND:-127.0.0.1}:${SHALOM_UI_PORT:-8080}:80"
+      - "${HELOT_UI_BIND:-127.0.0.1}:${HELOT_UI_PORT:-8080}:80"
     restart: unless-stopped
 
   core-system:
-    image: "${SHALOM_API_IMAGE:-shalom-crm-api:local}"
+    image: "${HELOT_API_IMAGE:-helot-crm-api:${HELOT_IMAGE_TAG:-latest}}"
+    pull_policy: never
     depends_on:
       db:
         condition: service_healthy
@@ -22,27 +31,92 @@ services:
         condition: service_healthy
         required: false
     environment:
-      SHALOM_DB_MODE: "${SHALOM_DB_MODE:-production}"
-      SHALOM_DATABASE_URL: "${SHALOM_DATABASE_URL:-}"
-      PGHOST: db
-      PGDATABASE: "${POSTGRES_DB:-shalom_crm}"
-      PGUSER: "${POSTGRES_USER:-shalom}"
-      PGPASSWORD: "${POSTGRES_PASSWORD:-}"
-      SHALOM_REDIS_URL: "${SHALOM_REDIS_URL-redis://redis:6379/0}"
-      SHALOM_REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
-      SHALOM_SECURE_COOKIE: "${SHALOM_SECURE_COOKIE:-}"
-    volumes:
-      - shalom_data:/app/storage
+      <<: *postgres-environment
+      HELOT_REDIS_URL: "${HELOT_REDIS_URL-redis://redis:6379/0}"
+      HELOT_REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+      HELOT_SECURE_COOKIE: "${HELOT_SECURE_COOKIE:-}"
+      # Preview only: let a portal customer record a simulated full or partial payment.
+      HELOT_PREVIEW_PAYMENTS: "${HELOT_PREVIEW_PAYMENTS:-0}"
+      HELOT_TELEGRAM_BOT_TOKEN: "${HELOT_TELEGRAM_BOT_TOKEN:-}"
+      HELOT_TELEGRAM_TOKEN_FILE: /app/secrets/telegram-token
+      # Email campaigns are sent through the Stalwart mailbox server over SMTP.
+      HELOT_STALWART_SMTP_HOST: "${HELOT_STALWART_SMTP_HOST:-stalwart}"
+      HELOT_STALWART_SMTP_PORT: "${HELOT_STALWART_SMTP_PORT:-465}"
+      HELOT_STALWART_SMTP_SECURITY: "${HELOT_STALWART_SMTP_SECURITY:-tls}"
+      HELOT_STALWART_SMTP_PASSWORD: "${HELOT_STALWART_SMTP_PASSWORD:-}"
+      HELOT_STALWART_SMTP_CA_PEM: "${HELOT_STALWART_SMTP_CA_PEM:-}"
+      # Uploaded files (crm/files.py) are stored in the host folder mounted here.
+      HELOT_FILE_DIR: /app/data
     ports:
-      - "127.0.0.1:${SHALOM_API_PORT:-5001}:5000"
+      - "127.0.0.1:${HELOT_API_PORT:-5001}:5000"
+    volumes:
+      - crm_secrets:/app/secrets
+      # Host folder for uploaded files. It must exist and be writable by UID 1000 (the API's
+      # appuser); create it first with `mkdir -m 700 ~/helot-data`. Docker will not create it.
+      - type: bind
+        source: "${HELOT_FILE_DIR_HOST:-${HOME}/helot-data}"
+        target: /app/data
+        bind:
+          create_host_path: false
     networks: [default, database, cache]
     restart: unless-stopped
 
-  db:
-    image: "${SHALOM_DB_IMAGE:-shalom-crm-postgres:local}"
+  tax-calendar-sync:
+    profiles: [tax-calendar]
+    image: "${HELOT_API_IMAGE:-helot-crm-api:${HELOT_IMAGE_TAG:-latest}}"
+    pull_policy: never
+    command: ["python", "-m", "scripts.sync_tax_deadlines", "--watch"]
+    depends_on:
+      core-system:
+        condition: service_healthy
+    environment: *postgres-environment
+    networks: [default, database]
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+
+  # Reads Telegram /start messages with long polling. It idles until a bot token is saved,
+  # needs outbound HTTPS to api.telegram.org, and only one copy polls at a time.
+  telegram-bot:
+    image: "${HELOT_API_IMAGE:-helot-crm-api:${HELOT_IMAGE_TAG:-latest}}"
+    pull_policy: never
+    command: ["python", "-m", "scripts.telegram_bot"]
+    depends_on:
+      core-system:
+        condition: service_healthy
     environment:
-      POSTGRES_DB: "${POSTGRES_DB:-shalom_crm}"
-      POSTGRES_USER: "${POSTGRES_USER:-shalom}"
+      <<: *postgres-environment
+      HELOT_TELEGRAM_BOT_TOKEN: "${HELOT_TELEGRAM_BOT_TOKEN:-}"
+      HELOT_TELEGRAM_TOKEN_FILE: /app/secrets/telegram-token
+    volumes:
+      - crm_secrets:/app/secrets:ro
+    networks: [default, database]
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+
+  stalwart:
+    profiles: [mail]
+    image: "${HELOT_STALWART_IMAGE:-stalwartlabs/stalwart:v1}"
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${HELOT_STALWART_SETUP_PORT:-8082}:8080"
+      - "127.0.0.1:${HELOT_STALWART_HTTPS_PORT:-8443}:443"
+    volumes:
+      - stalwart_config:/etc/stalwart
+      - stalwart_data:/var/lib/stalwart
+    networks:
+      default:
+        aliases:
+          - "${HELOT_STALWART_SMTP_HOST:-stalwart}"
+
+  db:
+    image: "${HELOT_DB_IMAGE:-helot-crm-postgres:${HELOT_IMAGE_TAG:-latest}}"
+    pull_policy: never
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-helot_crm}"
+      POSTGRES_USER: "${POSTGRES_USER:-helot}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
     volumes:
       - pgdata:/var/lib/postgresql
@@ -50,7 +124,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:8.4-alpine
+    image: "${HELOT_REDIS_IMAGE:-redis:8.4-alpine}"
     environment:
       REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
     command:
@@ -73,8 +147,10 @@ services:
     restart: unless-stopped
 
 volumes:
-  shalom_data:
+  crm_secrets:
   pgdata:
+  stalwart_config:
+  stalwart_data:
 
 networks:
   database:

@@ -8,3 +8,16 @@ gunicorn==23.0.0
 psycopg[binary]==3.2.13
 redis==7.3.0
 Pillow==13.0.0
+# Invoice and receipt PDFs (crm/billing_documents.py) and what WeasyPrint needs, pinned.
+weasyprint==70.0
+pydyf==0.13.0
+tinyhtml5==2.1.0
+tinycss2==1.5.1
+cssselect2==0.10.1
+webencodings==0.6.1
+Pyphen==0.19.0
+fonttools==4.69.1
+brotli==1.2.1
+zopfli==0.4.3
+cffi==2.1.1
+pycparser==3.12

@@ -1,53 +1,26 @@
-# CRM database templates
+# PostgreSQL schema and preview data
 
-Set the database profile in [core-system/config.toml](../core-system/config.toml). The API applies the SQL schema for the selected profile on startup.
+The API applies [the PostgreSQL schema](schema/postgresql.sql) at startup. The database image also applies it when initializing a fresh volume. Create the first administrator interactively for an empty deployment. See the [deployment guide](../docs/deployment.md).
 
-| SQL file | Database | Contents |
+## Load the local preview
+
+[preview.sql](seeds/preview.sql) adds 12 fictional Cambodian companies and examples of active and completed services, document checklists, work deadlines, consultations, invoices with their lines, payments, a service request waiting for an answer, and client and staff chats. Dates are relative to the initial import. The seed runs in a single transaction and preserves existing rows and passwords on repeat use.
+
+From the repository root, with the local PostgreSQL stack running:
+
+```sh
+docker compose exec -T db sh -ec 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' < database/seeds/preview.sql
+```
+
+Use the seed only in a local preview or isolated test database. These example credentials are public.
+
+| Role | Email | Password |
 | --- | --- | --- |
-| [schema/sqlite.sql](schema/sqlite.sql) | SQLite test | CRM tables and a fixture initialization marker |
-| [seeds/sqlite.sql](seeds/sqlite.sql) | SQLite test | Sample clients, engagements, documents, tasks, communications, invoices, payments, activity, and local review accounts |
-| [schema/postgresql.sql](schema/postgresql.sql) | PostgreSQL production | CRM tables and constraints for a fresh production database |
-| [seeds/postgresql.sql](seeds/postgresql.sql) | PostgreSQL | Optional fictional CRM records, including clients, service milestones, invoices, and a campaign draft |
-| [seeds/postgresql-test-accounts.sql](seeds/postgresql-test-accounts.sql) | PostgreSQL preview | Separate repeatable logins for all five CRM roles |
+| Administrator | `admin@email.com` | `admin` |
+| Manager | `manager@email.com` | `manager` |
+| Agent | `agent@email.com` | `agent` |
+| Finance Employee | `finance@email.com` | `finance` |
+| Client, company admin | `client@email.com` | `client` |
+| Client, colleague | `colleague@email.com` | `colleague` |
 
-## Build a separate SQLite test database
-
-From the project root:
-
-~~~sh
-sqlite3 -bail /tmp/shalom-test.db \
-  '.read database/schema/sqlite.sql' \
-  '.read database/seeds/sqlite.sql'
-~~~
-
-Point the API at the new file with `SHALOM_DB_PATH=/tmp/shalom-test.db` in test mode. The fixture script preserves matching records and existing passwords when applied again. The API applies it once to the configured test database.
-
-The fixture includes `admin@email.com` / `admin` and `user@email.com` / `user`. The employee account is assigned to ABC Company and Mekong Trading.
-
-## Initialize PostgreSQL
-
-Create a PostgreSQL database and set `SHALOM_DATABASE_URL` to its connection string. Start the API in production mode to apply `schema/postgresql.sql`, or apply the schema separately:
-
-~~~sh
-psql "$SHALOM_DATABASE_URL" -v ON_ERROR_STOP=1 -f database/schema/postgresql.sql
-~~~
-
-For the Compose PostgreSQL service, the [database Dockerfile](Dockerfile) also installs the schema during first initialization. Production starts with an empty workspace, and switching profiles keeps records in their original databases. See the [deployment guide](../docs/deployment.md) to create the first administrator.
-
-## Load optional PostgreSQL sample records
-
-Apply the seed explicitly to the running Compose database after schema initialization:
-
-~~~sh
-docker compose exec -T db sh -ec 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' < database/seeds/postgresql.sql
-~~~
-
-Sample companies have a `(Sample)` suffix. The seed uses dates relative to the first import and preserves existing matching records on repeat runs. Accounts and invitations are managed separately.
-
-For local review, apply the optional [employee account seed](seeds/postgresql-test-account.sql) after the sample records. It provisions the same review employee login as SQLite and assigns two sample clients and their tasks.
-
-~~~sh
-docker compose exec -T db sh -ec 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' < database/seeds/postgresql-test-account.sql
-~~~
-
-Apply `seeds/postgresql-test-accounts.sql` before and after the sample records. The first application creates the preview users so the CRM sample records assign tasks to the Agent. The second links the client login to the first sample company. Logins are `admin.preview@shalom.example` / `admin-preview`, `manager.preview@shalom.example` / `manager-preview`, `agent.preview@shalom.example` / `agent-preview`, `finance.preview@shalom.example` / `finance-preview`, and `client.preview@shalom.example` / `client-preview`. These are preview credentials. Sign-in upgrades their legacy password hashes.
+Both client logins open the Lantern Supply portal: `client@email.com` is its company admin (the primary contact's login), and `colleague@email.com` is a User who can see the company's records but not change its details or colleagues. The Agent and Finance accounts have limited company assignments. PostgreSQL and the API image do not load the seed at startup. Use an empty, separately provisioned PostgreSQL database for deployment.

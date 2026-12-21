@@ -4,7 +4,6 @@ import argparse
 from getpass import getpass
 from uuid import uuid4
 
-from crm.config import DATABASE
 from crm.database import get_connection, init_db, lock_writes
 from crm.repository import hash_password
 
@@ -15,9 +14,6 @@ def main() -> None:
     parser.add_argument("--name", required=True)
     args = parser.parse_args()
 
-    if DATABASE.mode != "production":
-        parser.error("Select production mode to provision a production administrator.")
-
     name = args.name.strip()
     email = args.email.strip().lower()
     local_part, separator, domain = email.partition("@")
@@ -25,8 +21,8 @@ def main() -> None:
         parser.error("Enter a name and a valid work email address.")
 
     password = getpass("Administrator password: ")
-    if not 12 <= len(password) <= 256:
-        parser.error("Use a password with 12 to 256 characters.")
+    if not 8 <= len(password) <= 256:
+        parser.error("Use a password with 8 to 256 characters.")
     if getpass("Confirm administrator password: ") != password:
         parser.error("The passwords do not match.")
     password_hash = hash_password(password)

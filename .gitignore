@@ -1,5 +1,5 @@
 .env
 
-# Local SQLite workspace. Recreated from database/seeds/sqlite.sql.
-/core-system/shalom_crm.db
-/core-system/shalom_crm.db-*
+# Preserve the ignore rules for local database backups.
+/core-system/*.db
+/core-system/*.db-*

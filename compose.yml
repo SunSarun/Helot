@@ -1,27 +1,60 @@
+x-build-args: &build-args
+  HELOT_VERSION: "${HELOT_VERSION:-0.1.0}"
+
 services:
   ui:
     extends:
       file: compose.run.yml
       service: ui
+    image: "${HELOT_UI_IMAGE:-helot-crm-ui:${HELOT_VERSION:-0.1.0}}"
     build:
       context: ./ui
       dockerfile: Dockerfile
+      args: *build-args
+      tags:
+        - "helot-crm-ui:${HELOT_VERSION:-0.1.0}"
+        - "helot-crm-ui:latest"
 
   core-system:
     extends:
       file: compose.run.yml
       service: core-system
+    image: "${HELOT_API_IMAGE:-helot-crm-api:${HELOT_VERSION:-0.1.0}}"
     build:
       context: .
       dockerfile: core-system/Dockerfile
+      args: *build-args
+      tags:
+        - "helot-crm-api:${HELOT_VERSION:-0.1.0}"
+        - "helot-crm-api:latest"
+
+  tax-calendar-sync:
+    extends:
+      file: compose.run.yml
+      service: tax-calendar-sync
+
+  telegram-bot:
+    extends:
+      file: compose.run.yml
+      service: telegram-bot
+
+  stalwart:
+    extends:
+      file: compose.run.yml
+      service: stalwart
 
   db:
     extends:
       file: compose.run.yml
       service: db
+    image: "${HELOT_DB_IMAGE:-helot-crm-postgres:${HELOT_VERSION:-0.1.0}}"
     build:
       context: ./database
       dockerfile: Dockerfile
+      args: *build-args
+      tags:
+        - "helot-crm-postgres:${HELOT_VERSION:-0.1.0}"
+        - "helot-crm-postgres:latest"
 
   redis:
     extends:
@@ -29,8 +62,10 @@ services:
       service: redis
 
 volumes:
-  shalom_data:
+  crm_secrets:
   pgdata:
+  stalwart_config:
+  stalwart_data:
 
 networks:
   database:

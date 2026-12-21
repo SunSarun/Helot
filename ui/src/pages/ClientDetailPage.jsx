@@ -1,25 +1,32 @@
+import SelectableList, { RowCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
 import { useState, useMemo } from 'react';
 import { Link, useParams, useNavigate, useSearchParams } from 'react-router';
-import { ArrowLeft, Plus, Lock } from 'lucide-react';
+import { ArrowLeft, Plus, Lock, Users, Link2 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import {
-  PageHeader,
+  Modal,
   SecondaryButton,
   PrimaryButton,
   KpiCard,
   StatusBadge,
   AvatarMonogram,
+  PersonChip,
 } from '../components/ui/Primitives';
 import { ProgressSummary } from '../components/ui/ServiceProgress';
+import { formatMoney } from '../lib/money';
+import ReceiptLinkSettings from './ReceiptLinkSettings';
+import ClientUsersTab from './ClientUsersTab';
+import ClientProfileRequest from './ClientProfileRequest';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'services', access: 'servicesManage', label: 'Services' },
   { id: 'documents', access: 'confidentialDocs', label: 'Documents' },
   { id: 'tasks', access: 'tasksManage', label: 'Tasks' },
-  { id: 'communication', access: 'communicationsManage', label: 'Communication' },
+  { id: 'communication', access: 'communicationsManage', label: 'Notes' },
   { id: 'billing', access: 'billingManage', label: 'Billing' },
+  { id: 'users', label: 'Users' },
 ];
 
 export default function ClientDetailPage() {
@@ -35,6 +42,8 @@ export default function ClientDetailPage() {
     invoices,
     activeRole,
     activities,
+    portalAccounts,
+    photoByName,
     openModal,
     updateDocument,
     updateTask,
@@ -43,6 +52,7 @@ export default function ClientDetailPage() {
 
   const [params] = useSearchParams();
   const tabs = TABS.filter((tab) => !tab.access || activeRole.permissions[tab.access]);
+  const [showLinks, setShowLinks] = useState(false);
   const [activeTab, setActiveTab] = useState(tabs.find((tab) => tab.id === params.get('tab'))?.id || 'overview');
 
   const client = clients.find((c) => c.id === id);
@@ -67,8 +77,14 @@ export default function ClientDetailPage() {
     ).length;
     const outstandingAmount = cInvoices.reduce((s, i) => s + i.balance, 0);
     const unpaidCount = cInvoices.filter((i) => i.balance > 0).length;
+    // The client's agent first, then everyone working on its services that are not completed yet.
+    const agents = [...new Set([
+      client.assignedManager,
+      ...cEngagements.filter((e) => e.status !== 'Completed').flatMap((e) => (e.owners?.length ? e.owners : [e.owner])),
+    ].filter(Boolean))];
 
     return {
+      agents,
       engagements: cEngagements,
       documents: cDocs,
       tasks: cTasks,
@@ -97,7 +113,11 @@ export default function ClientDetailPage() {
     );
   }
 
+  const companyAccounts = portalAccounts.filter((account) => account.clientId === client.id);
+  const activeLogins = companyAccounts.filter((account) => account.status === 'Active').length;
+  const invitedLogins = companyAccounts.filter((account) => account.status === 'Invited').length;
   const canViewConfidential = activeRole?.permissions?.confidentialDocs ?? true;
+  const recent = activities.filter((activity) => activity.clientId === client.id).slice(0, 6);
   const canManageContracts = activeRole.permissions.contractsManage;
   const visibleTab = tabs.some(({ id: tabId }) => tabId === activeTab) ? activeTab : 'overview';
 
@@ -110,53 +130,61 @@ export default function ClientDetailPage() {
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#766E84] hover:text-[#401457] cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          {t("Back to Clients Directory")}
+          {t("All clients")}
         </button>
       </div>
 
-      <PageHeader
-        title={t`Clients / ${client.companyName}`}
-        subtitle={t("A consolidated view of this client's relationship with Shalom Solution.")}
-      />
 
       {/* Profile Header Card */}
       <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)] flex flex-col md:flex-row md:items-center justify-between gap-5">
         <div className="flex items-start sm:items-center gap-4">
           <AvatarMonogram
             initials={client.profileInitials || client.initials}
+            src={client.logo}
             bg={client.avatarBg}
             text={client.avatarText}
             size="lg"
           />
           <div>
-            <h2 className="text-xl font-bold text-[#1E1926]">{client.companyName}</h2>
+            <h1 className="text-xl font-bold text-[#1E1926]">{client.companyName}</h1>
             <p className="text-xs text-[#766E84] mt-0.5">
               {t("Client ID")} {client.code} • {client.businessType}
             </p>
-            <div className="mt-2.5 flex items-center gap-2">
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <StatusBadge label={client.status} />
-              <span className="text-xs text-[#766E84]">{t("Owner:")} {client.assignedManager}</span>
+              {clientData.agents.length > 0 && (
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#766E84]">
+                  {t(clientData.agents.length === 1 ? "Agent:" : "Agents:")}
+                  {clientData.agents.map((name) => (
+                    <span key={name} className="text-[#3E374B]"><PersonChip name={name} photo={photoByName[name]} /></span>
+                  ))}
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-5 md:gap-8">
-          <div className="text-xs space-y-1">
-            <p className="font-semibold text-[#1E1926]">
-              {t("Primary contact:")} {client.contactPerson} • {client.phone}
-            </p>
-            <p className="text-[#766E84]">{client.email}</p>
-            <Link to={`/contacts?client=${encodeURIComponent(client.id)}`} className="inline-block font-semibold text-[#401457] hover:underline">
-              {t(activeRole.permissions.contactsManage ? "Manage contacts" : "Contacts")}
-            </Link>
-          </div>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 md:gap-5">
+          {/* Contact persons live in the Users tab; the header shows how many people can sign in. */}
+          <button type="button" onClick={() => setActiveTab('users')}
+            className="flex items-center gap-2.5 rounded-xl border border-[#ECE9F1] px-3.5 py-2 text-left transition-colors hover:border-[#D7CEE4] hover:bg-[#FAF9FC]">
+            <Users className="h-4 w-4 shrink-0 text-[#4F2170]" aria-hidden="true" />
+            <span className="text-xs">
+              <span className="block font-semibold text-[#1E1926]">
+                {activeLogins === 1 ? t('1 portal login') : t`${activeLogins} portal logins`}
+              </span>
+              {invitedLogins > 0 && <span className="block text-[#9A6314]">{invitedLogins === 1 ? t('1 invitation pending') : t`${invitedLogins} invitations pending`}</span>}
+            </span>
+          </button>
           {activeRole?.permissions?.clientsEdit && (
             <SecondaryButton onClick={() => openModal('editClient', client)}>
-              {t("Edit Profile")}
+              {t("Edit details")}
             </SecondaryButton>
           )}
         </div>
       </div>
+
+      <ClientProfileRequest client={client} />
 
       {/* Sub-navigation Tabs */}
       <div className="border-b border-[#E5E1ED] flex items-center gap-6 overflow-x-auto px-1">
@@ -224,7 +252,7 @@ export default function ClientDetailPage() {
                 iconBg="bg-[#FCE9ED]"
                 iconText="text-[#A42843]"
                 label={t("Outstanding")}
-                value={`$${clientData.outstandingAmount.toLocaleString()}`}
+                value={formatMoney(clientData.outstandingAmount)}
                 subtext={t`${clientData.unpaidCount} unpaid invoices`}
                 subtextColor="text-[#A42843]"
                 onClick={() => setActiveTab('billing')}
@@ -286,7 +314,7 @@ export default function ClientDetailPage() {
                   onClick={() => openModal('addService', { clientId: client.id })}
                   className="text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
                 >
-                  {t("+ Add Service")}
+                  {t("+ New service")}
                 </button>}
               </div>
               <div className="divide-y divide-[#F1EFF5]">
@@ -295,7 +323,7 @@ export default function ClientDetailPage() {
                 ) : (
                   clientData.engagements.map((eng) => (
                     <div key={eng.id} className="py-3 flex items-center justify-between gap-3">
-                      <div>
+                      <div className="flex-1">
                         <p className="text-[13.5px] font-semibold text-[#1E1926]">
                           {t(eng.serviceName)}
                         </p>
@@ -320,12 +348,12 @@ export default function ClientDetailPage() {
           <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
             <h3 className="text-[16px] font-bold text-[#1E1926] mb-4">{t("Recent activity")}</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-[#5A5268]">
-              {activities.filter((activity) => activity.clientId === client.id).slice(0, 6).map((activity) => (
+              {recent.map((activity) => (
                 <div key={activity.id}>
                   <span className="font-semibold text-[#1E1926]">{formatDate(activity.time)}</span> · {activity.text}
                 </div>
               ))}
-              {!activities.some((activity) => activity.clientId === client.id) && <p>{t("No recent activity to show.")}</p>}
+              {!recent.length && <p>{t("No recent activity to show.")}</p>}
             </div>
           </div>
         </div>
@@ -340,47 +368,68 @@ export default function ClientDetailPage() {
               <p className="text-xs text-[#766E84]">{t`All active, pending, and completed services for ${client.companyName}.`}</p>
             </div>
             {canManageContracts && <PrimaryButton onClick={() => openModal('addService', { clientId: client.id })}>
-              <Plus className="w-4 h-4" /> {t("Assign Service")}
+              <Plus className="w-4 h-4" /> {t("Add service")}
             </PrimaryButton>}
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">
-                  <th className="py-3 pr-4">{t("Service")}</th>
-                  <th className="py-3 px-4">{t("Cycle")}</th>
-                  <th className="py-3 px-4">{t("Owner")}</th>
-                  <th className="py-3 px-4">{t("Contract Start")}</th>
-                  <th className="py-3 px-4">{t("Expiration")}</th>
-                  <th className="py-3 px-4">{t("Progress")}</th>
-                  <th className="py-3 px-4">{t("Status")}</th>
-                  {canManageContracts && <th className="py-3 pl-4 text-right">{t("Action")}</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F1EFF5] text-sm">
-                {clientData.engagements.map((eng) => (
-                  <tr key={eng.id}>
-                    <td className="py-3.5 pr-4 font-semibold text-[#1E1926]">{t(eng.serviceName)}</td>
-                    <td className="py-3.5 px-4 text-xs text-[#5A5268]">{t(eng.cycleLabel)}</td>
-                    <td className="py-3.5 px-4 text-xs text-[#3E374B]">{eng.owner}</td>
-                    <td className="py-3.5 px-4 text-xs text-[#5A5268]">{formatDate(eng.contractStart)}</td>
-                    <td className="py-3.5 px-4 text-xs text-[#5A5268]">{formatDate(eng.contractEnd)}</td>
-                    <td className="py-3.5 px-4">
-                      <Link to={`/services?progress=${encodeURIComponent(eng.id)}`} className="block rounded-lg p-1 hover:bg-[#E6F4F2]"
-                        aria-label={t`Track progress for ${eng.clientName} · ${t(eng.serviceName)}`}>
-                        <ProgressSummary percent={eng.progress?.percent} />
-                      </Link>
-                    </td>
-                    <td className="py-3.5 px-4"><StatusBadge label={eng.status} /></td>
-                    {canManageContracts && <td className="py-3.5 pl-4 text-right">
-                      <button type="button" className="text-xs font-semibold text-[#401457] hover:underline"
-                        onClick={() => openModal('editService', { engagement: eng })}>{t("Edit contract")}</button>
-                    </td>}
+          <SelectableList rows={clientData.engagements} kind="engagements" describe={r => r.clientName + ' · ' + t(r.serviceName)}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">
+                    <th scope="col" className="w-9" aria-label={t('Select')} />
+                    <th className="py-3 pr-3 sm:pr-4">{t("Service")}</th>
+                    <th className="hidden md:table-cell py-3 px-4">{t("Cycle")}</th>
+                    <th className="hidden lg:table-cell py-3 px-4">{t("Agent")}</th>
+                    <th className="hidden xl:table-cell py-3 px-4">{t("Contract Start")}</th>
+                    <th className="hidden sm:table-cell py-3 px-4">{t("Expiration")}</th>
+                    <th className="py-3 px-2 sm:px-4">{t("Progress")}</th>
+                    <th className="py-3 pl-2 sm:px-4">{t("Status")}</th>
+                    {canManageContracts && <th className="hidden sm:table-cell py-3 pl-4 text-right">{t("Action")}</th>}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[#F1EFF5] text-sm">
+                  {clientData.engagements.map((eng) => (
+                    <tr key={eng.id}>
+                      <td className="w-9 pl-4"><RowCheck row={eng} /></td>
+                      <td className="py-3.5 pr-3 sm:pr-4">
+                        <p className="font-semibold text-[#1E1926]">{t(eng.serviceName)}</p>
+                        <p className="text-xs text-[#766E84] md:hidden">
+                          {t(eng.cycleLabel)}<span className="sm:hidden"> · {formatDate(eng.contractEnd)}</span>
+                        </p>
+                      </td>
+                      <td className="hidden md:table-cell py-3.5 px-4 text-xs text-[#5A5268]">{t(eng.cycleLabel)}</td>
+                      <td className="hidden lg:table-cell py-3.5 px-4 text-xs text-[#3E374B]">
+                        <span className="flex flex-col gap-1">
+                          {(eng.owners?.length ? eng.owners : [eng.owner]).filter(Boolean).map((name) => (
+                            <PersonChip key={name} name={name} photo={photoByName[name]} />
+                          ))}
+                        </span>
+                      </td>
+                      <td className="hidden xl:table-cell py-3.5 px-4 text-xs text-[#5A5268] whitespace-nowrap">{formatDate(eng.contractStart)}</td>
+                      <td className="hidden sm:table-cell py-3.5 px-4 text-xs text-[#5A5268] whitespace-nowrap">{formatDate(eng.contractEnd)}</td>
+                      <td className="py-3.5 px-2 sm:px-4">
+                        <Link to={`/services?progress=${encodeURIComponent(eng.id)}`} className="block rounded-lg p-1 hover:bg-[#E6F4F2]"
+                          aria-label={t`Track progress for ${eng.clientName} · ${t(eng.serviceName)}`}>
+                          <ProgressSummary percent={eng.progress?.percent} />
+                        </Link>
+                      </td>
+                      <td className="py-3.5 pl-2 sm:px-4">
+                        <StatusBadge
+                          label={eng.status}
+                          actionLabel={canManageContracts ? t`Edit ${t(eng.serviceName)} for ${eng.clientName}` : undefined}
+                          onClick={canManageContracts ? () => openModal('editService', { engagement: eng }) : undefined}
+                        />
+                      </td>
+                      {canManageContracts && <td className="hidden sm:table-cell py-3.5 pl-4 text-right">
+                        <button type="button" className="text-xs font-semibold text-[#401457] hover:underline"
+                          onClick={() => openModal('editService', { engagement: eng })}>{t("Edit contract")}</button>
+                      </td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </SelectableList>
         </div>
       )}
 
@@ -395,49 +444,62 @@ export default function ClientDetailPage() {
               </p>
             </div>
             <PrimaryButton onClick={() => openModal('uploadDocument', { clientId: client.id })}>
-              <Plus className="w-4 h-4" /> {t("Upload Document")}
+              <Plus className="w-4 h-4" /> {t("Add document")}
             </PrimaryButton>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">
-                  <th className="py-3 pr-4">{t("Required Document")}</th>
-                  <th className="py-3 px-4">{t("Service")}</th>
-                  <th className="py-3 px-4">{t("File")}</th>
-                  <th className="py-3 px-4">{t("Received Date")}</th>
-                  <th className="py-3 px-4">{t("Status")}</th>
-                  <th className="py-3 pl-4 text-right">{t("Update")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F1EFF5] text-sm">
-                {clientData.documents.map((doc) => (
-                  <tr key={doc.id}>
-                    <td className="py-3.5 pr-4 font-semibold text-[#1E1926]">{doc.documentName}</td>
-                    <td className="py-3.5 px-4 text-xs text-[#5A5268]">{t(doc.serviceName)}</td>
-                    <td className="py-3.5 px-4 text-xs text-[#5A5268]">{doc.hasAttachment ? (
-                      <button type="button" className="text-[#401457] hover:underline" onClick={() => downloadDocument(doc.id)}>
-                        {doc.fileName}
-                      </button>
-                    ) : doc.fileName || '—'}</td>
-                    <td className="py-3.5 px-4 text-xs text-[#5A5268]">{formatDate(doc.receivedDate)}</td>
-                    <td className="py-3.5 px-4"><StatusBadge label={doc.status} /></td>
-                    <td className="py-3.5 pl-4 text-right">
-                      <select
-                        value={doc.status}
-                        onChange={(e) => updateDocument(doc.id, { status: e.target.value })}
-                        className="text-xs border border-[#E5E1ED] rounded-lg px-2 py-1 bg-white text-[#2D2638]"
-                      >
-                        <option value="Received">{t("Received")}</option>
-                        <option value="Pending">{t("Pending")}</option>
-                        <option value="Missing">{t("Missing")}</option>
-                      </select>
-                    </td>
+          <SelectableList rows={clientData.documents} kind="documents" describe={r => r.clientName + ' · ' + t(r.documentName)}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">
+                    <th scope="col" className="w-9" aria-label={t('Select')} />
+                    <th className="py-3 pr-3 sm:pr-4">{t("Required Document")}</th>
+                    <th className="hidden md:table-cell py-3 px-4">{t("Service")}</th>
+                    <th className="hidden lg:table-cell py-3 px-4">{t("File")}</th>
+                    <th className="hidden xl:table-cell py-3 px-4">{t("Received Date")}</th>
+                    <th className="hidden sm:table-cell py-3 px-4">{t("Status")}</th>
+                    <th className="py-3 pl-2 sm:pl-4 text-right">{t("Update")}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[#F1EFF5] text-sm">
+                  {clientData.documents.map((doc) => (
+                    <tr key={doc.id}>
+                      <td className="w-9 pl-4"><RowCheck row={doc} /></td>
+                      <td className="py-3.5 pr-3 sm:pr-4">
+                        <p className="font-semibold text-[#1E1926]">{doc.documentName}</p>
+                        <p className="text-xs text-[#766E84] md:hidden">{t(doc.serviceName)}</p>
+                        {doc.hasAttachment && (
+                          <button type="button" className="break-all text-left text-xs text-[#401457] hover:underline lg:hidden" onClick={() => downloadDocument(doc.id)}>
+                            {doc.fileName}
+                          </button>
+                        )}
+                      </td>
+                      <td className="hidden md:table-cell py-3.5 px-4 text-xs text-[#5A5268]">{t(doc.serviceName)}</td>
+                      <td className="hidden lg:table-cell py-3.5 px-4 text-xs text-[#5A5268]">{doc.hasAttachment ? (
+                        <button type="button" className="text-[#401457] hover:underline" onClick={() => downloadDocument(doc.id)}>
+                          {doc.fileName}
+                        </button>
+                      ) : doc.fileName || '—'}</td>
+                      <td className="hidden xl:table-cell py-3.5 px-4 text-xs text-[#5A5268] whitespace-nowrap">{formatDate(doc.receivedDate)}</td>
+                      <td className="hidden sm:table-cell py-3.5 px-4"><StatusBadge label={doc.status} /></td>
+                      <td className="py-3.5 pl-2 sm:pl-4 text-right">
+                        <select
+                          aria-label={t`Status for ${doc.documentName}`}
+                          value={doc.status}
+                          onChange={(e) => updateDocument(doc.id, { status: e.target.value })}
+                          className="text-xs border border-[#E5E1ED] rounded-lg px-2 py-1 bg-white text-[#2D2638]"
+                        >
+                          <option value="Received">{t("Received")}</option>
+                          <option value="Pending">{t("Pending")}</option>
+                          <option value="Missing">{t("Missing")}</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </SelectableList>
         </div>
       )}
 
@@ -446,42 +508,45 @@ export default function ClientDetailPage() {
         <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
-              <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Assigned Tasks & Deadlines")}</h3>
+              <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Tasks")}</h3>
               <p className="text-xs text-[#766E84]">{t`Track employee responsibilities and deadlines for ${client.companyName}.`}</p>
             </div>
             {activeRole.permissions.tasksAssign && <PrimaryButton onClick={() => openModal('createTask', { clientId: client.id })}>
-              <Plus className="w-4 h-4" /> {t("Create Task")}
+              <Plus className="w-4 h-4" /> {t("New task")}
             </PrimaryButton>}
           </div>
-          <div className="divide-y divide-[#F1EFF5]">
-            {clientData.tasks.length === 0 ? (
-              <p className="text-xs text-[#766E84] py-4">{t("No tasks assigned to this client.")}</p>
-            ) : (
-              clientData.tasks.map((task) => (
-                <div key={task.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-semibold text-[#1E1926]">{task.title}</p>
-                    <p className="text-xs text-[#766E84]">
-                      {task.assignee} {t("• Due")} {formatDate(task.dueFullDate)} • {t(task.serviceName)}
-                    </p>
+          <SelectableList rows={clientData.tasks} kind="tasks" describe={r => [r.title, r.clientName, t(r.status)].filter(Boolean).join(' · ')}>
+            <div className="divide-y divide-[#F1EFF5]">
+              {clientData.tasks.length === 0 ? (
+                <p className="text-xs text-[#766E84] py-4">{t("No tasks assigned to this client.")}</p>
+              ) : (
+                clientData.tasks.map((task) => (
+                  <div key={task.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <RowCheck row={task} />
+                    <div>
+                      <p className="text-sm font-semibold text-[#1E1926]">{task.title}</p>
+                      <p className="text-xs text-[#766E84]">
+                        {task.assignee} {t("• Due")} {formatDate(task.dueFullDate)} • {t(task.serviceName)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <StatusBadge label={task.isOverdue ? 'Overdue' : task.priority} />
+                      <select
+                        value={task.status}
+                        onChange={(e) => updateTask(task.id, { status: e.target.value })}
+                        className="text-xs border border-[#E5E1ED] rounded-lg px-2.5 py-1.5 bg-white text-[#2D2638]"
+                      >
+                        <option value="Not Started">{t("Not Started")}</option>
+                        <option value="In Progress">{t("In Progress")}</option>
+                        <option value="Review">{t("Review")}</option>
+                        <option value="Completed">{t("Completed")}</option>
+                      </select>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2.5">
-                    <StatusBadge label={task.isOverdue ? 'Overdue' : task.priority} />
-                    <select
-                      value={task.status}
-                      onChange={(e) => updateTask(task.id, { status: e.target.value })}
-                      className="text-xs border border-[#E5E1ED] rounded-lg px-2.5 py-1.5 bg-white text-[#2D2638]"
-                    >
-                      <option value="Not Started">{t("Not Started")}</option>
-                      <option value="In Progress">{t("In Progress")}</option>
-                      <option value="Review">{t("Review")}</option>
-                      <option value="Completed">{t("Completed")}</option>
-                    </select>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+                ))
+              )}
+            </div>
+          </SelectableList>
         </div>
       )}
 
@@ -490,47 +555,50 @@ export default function ClientDetailPage() {
         <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
-              <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Communication & Follow-up Log")}</h3>
-              <p className="text-xs text-[#766E84]">{t("Meeting notes, client requests, and follow-up dates.")}</p>
+              <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Call & meeting notes")}</h3>
+              <p className="text-xs text-[#766E84]">{t("What was discussed, what the client asked for, and when to follow up.")}</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <Link to={`/communications?view=chat&client=${encodeURIComponent(client.id)}`} className="text-sm font-semibold text-[#401457] hover:underline">
                 {t("Client messages")}
               </Link>
               <PrimaryButton onClick={() => openModal('logInteraction', { clientId: client.id })}>
-                <Plus className="w-4 h-4" /> {t("Log Interaction")}
+                <Plus className="w-4 h-4" /> {t("Add note")}
               </PrimaryButton>
             </div>
           </div>
-          <div className="divide-y divide-[#F1EFF5]">
-            {clientData.communications.length === 0 ? (
-              <p className="text-xs text-[#766E84] py-4">{t("No communication history recorded yet.")}</p>
-            ) : (
-              clientData.communications.map((c) => (
-                <div key={c.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-[#1E1926]">{c.summary}</span>
-                      <span className="text-[11px] font-medium text-[#766E84]">({c.channel})</span>
-                    </div>
-                    <p className="text-xs text-[#5A5268] mt-1">{c.meetingNotes}</p>
-                    {c.pendingRequest && (
-                      <p className="text-xs text-[#9A6314] font-medium mt-1">
-                        {t("Pending request:")} {c.pendingRequest}
+          <SelectableList rows={clientData.communications} kind="communications" describe={r => r.clientName + ' · ' + r.summary}>
+            <div className="divide-y divide-[#F1EFF5]">
+              {clientData.communications.length === 0 ? (
+                <p className="text-xs text-[#766E84] py-4">{t("No notes yet.")}</p>
+              ) : (
+                clientData.communications.map((c) => (
+                  <div key={c.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <RowCheck row={c} />
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-[#1E1926]">{c.summary}</span>
+                        <span className="text-[11px] font-medium text-[#766E84]">({c.channel})</span>
+                      </div>
+                      <p className="text-xs text-[#5A5268] mt-1">{c.meetingNotes}</p>
+                      {c.pendingRequest && (
+                        <p className="text-xs text-[#9A6314] font-medium mt-1">
+                          {t("Pending request:")} {c.pendingRequest}
+                        </p>
+                      )}
+                      <p className="text-[11px] text-[#8E869C] mt-1">
+                        {c.employee} • {formatDate(c.date)}
                       </p>
-                    )}
-                    <p className="text-[11px] text-[#8E869C] mt-1">
-                      {c.employee} • {formatDate(c.date)}
-                    </p>
+                    </div>
+                    <StatusBadge
+                      label={c.statusType === 'followup' ? t`Follow-up ${formatDate(c.followUpFullDate, false, c.followUpDate)}` : c.status}
+                      variant={c.statusType === 'followup' ? 'followup' : c.status}
+                    />
                   </div>
-                  <StatusBadge
-                    label={c.statusType === 'followup' ? t`Follow-up ${formatDate(c.followUpFullDate, false, c.followUpDate)}` : c.status}
-                    variant={c.statusType === 'followup' ? 'followup' : c.status}
-                  />
-                </div>
-              ))
-            )}
-          </div>
+                ))
+              )}
+            </div>
+          </SelectableList>
         </div>
       )}
 
@@ -541,51 +609,70 @@ export default function ClientDetailPage() {
             <div>
               <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Invoices & Payments")}</h3>
               <p className="text-xs text-[#766E84]">
-                {t`Total outstanding balance: $${clientData.outstandingAmount.toLocaleString()}`}
+                {t`Total outstanding balance: ${formatMoney(clientData.outstandingAmount)}`}
               </p>
             </div>
-            <PrimaryButton onClick={() => openModal('createInvoice', { clientId: client.id })}>
-              <Plus className="w-4 h-4" /> {t("Create Invoice")}
-            </PrimaryButton>
+            <div className="flex flex-wrap gap-2">
+              <SecondaryButton onClick={() => setShowLinks(true)}>
+                <Link2 size={16} aria-hidden="true" />{t('Manage receipt links')}
+              </SecondaryButton>
+              <PrimaryButton onClick={() => openModal('createInvoice', { clientId: client.id })}>
+                <Plus className="w-4 h-4" /> {t("Create bill")}
+              </PrimaryButton>
+            </div>
+            {showLinks && <Modal open title={t('Manage receipt links')} subtitle={client.companyName} onClose={() => setShowLinks(false)}>
+              <ReceiptLinkSettings key={client.id} clientId={client.id} />
+            </Modal>}
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">
-                  <th className="py-3 pr-4">{t("Invoice")}</th>
-                  <th className="py-3 px-4">{t("Service")}</th>
-                  <th className="py-3 px-4">{t("Due Date")}</th>
-                  <th className="py-3 px-4">{t("Total")}</th>
-                  <th className="py-3 px-4">{t("Balance")}</th>
-                  <th className="py-3 px-4">{t("Status")}</th>
-                  <th className="py-3 pl-4 text-right">{t("Action")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F1EFF5] text-sm">
-                {clientData.invoices.map((inv) => (
-                  <tr key={inv.id}>
-                    <td className="py-3.5 pr-4 font-semibold text-[#1E1926]">{inv.id}</td>
-                    <td className="py-3.5 px-4 text-xs text-[#5A5268]">{t(inv.serviceName)}</td>
-                    <td className="py-3.5 px-4 text-xs text-[#5A5268]">{formatDate(inv.dueFullDate)}</td>
-                    <td className="py-3.5 px-4 font-medium text-[#1E1926]">${inv.total.toLocaleString()}</td>
-                    <td className="py-3.5 px-4 font-semibold text-[#1E1926]">${inv.balance.toLocaleString()}</td>
-                    <td className="py-3.5 px-4"><StatusBadge label={inv.status} /></td>
-                    <td className="py-3.5 pl-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => openModal('recordPayment', { invoiceId: inv.id })}
-                        className="text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
-                      >
-                        {inv.balance > 0 ? t("Record Payment") : t("View Receipt")}
-                      </button>
-                    </td>
+          <SelectableList rows={clientData.invoices} kind="billing" describe={r => r.id + ' · ' + r.clientName + ' · ' + t(r.status)}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">
+                    <th scope="col" className="w-9" aria-label={t('Select')} />
+                    <th className="py-3 pr-3 sm:pr-4">{t("Invoice")}</th>
+                    <th className="hidden md:table-cell py-3 px-4">{t("Service")}</th>
+                    <th className="hidden sm:table-cell py-3 px-4">{t("Due Date")}</th>
+                    <th className="hidden lg:table-cell py-3 px-4 text-right">{t("Total")}</th>
+                    <th className="py-3 px-2 sm:px-4 text-right">{t("Balance")}</th>
+                    <th className="hidden sm:table-cell py-3 px-4">{t("Status")}</th>
+                    <th className="py-3 pl-2 sm:pl-4 text-right">{t("Action")}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[#F1EFF5] text-sm">
+                  {clientData.invoices.map((inv) => (
+                    <tr key={inv.id}>
+                      <td className="w-9 pl-4"><RowCheck row={inv} /></td>
+                      <td className="py-3.5 pr-3 sm:pr-4">
+                        <p className="font-semibold text-[#1E1926]">{inv.id}</p>
+                        <p className="text-xs text-[#766E84] md:hidden">{t(inv.serviceName)}<span className="sm:hidden"> · {formatDate(inv.dueFullDate)}</span></p>
+                        <StatusBadge label={inv.status} className="mt-1 sm:hidden" />
+                      </td>
+                      <td className="hidden md:table-cell py-3.5 px-4 text-xs text-[#5A5268]">{t(inv.serviceName)}</td>
+                      <td className="hidden sm:table-cell py-3.5 px-4 text-xs text-[#5A5268] whitespace-nowrap">{formatDate(inv.dueFullDate)}</td>
+                      <td className="hidden lg:table-cell py-3.5 px-4 text-right font-medium tabular-nums text-[#1E1926]">{formatMoney(inv.total)}</td>
+                      <td className="py-3.5 px-2 sm:px-4 text-right font-semibold tabular-nums text-[#1E1926]">{formatMoney(inv.balance)}</td>
+                      <td className="hidden sm:table-cell py-3.5 px-4"><StatusBadge label={inv.status} /></td>
+                      <td className="py-3.5 pl-2 sm:pl-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => openModal('recordPayment', { invoiceId: inv.id })}
+                          className="text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
+                        >
+                          {inv.balance > 0 ? t("Record payment") : t("View receipt")}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </SelectableList>
         </div>
       )}
+
+      {/* TAB 7: USERS */}
+      {visibleTab === 'users' && <ClientUsersTab client={client} />}
     </div>
   );
 }

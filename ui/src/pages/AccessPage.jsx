@@ -1,6 +1,6 @@
 import { useLanguage } from '../locales/language';
 import { useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, LockKeyhole, Mail, Send } from 'lucide-react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useCrm } from '../context/CrmContext';
 import { SERVICE_CATALOG } from '../data/serviceCatalog';
@@ -17,7 +17,7 @@ const fields = [
 ];
 
 export default function AccessPage() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { loginWithCredentials, acceptInvitation, submitReservation, activeUser } = useCrm();
   const [params] = useSearchParams();
   const location = useLocation();
@@ -37,7 +37,8 @@ export default function AccessPage() {
     setPending(true);
     try {
       if (reservation) {
-        setConfirmation(await submitReservation(form));
+        // The form's language lets staff answer in it.
+        setConfirmation(await submitReservation({ ...form, language }));
       } else {
         const user = token
           ? await acceptInvitation(token, form.password)
@@ -73,6 +74,15 @@ export default function AccessPage() {
               <CheckCircle2 className="text-[#1E6F43]" aria-hidden="true" />
               <h1 id="auth-title">{t("Consultation requested")}</h1>
               <p>{t`We received your request for ${t(confirmation.serviceInterest)}. Your reference is ${confirmation.referenceId}.`}</p>
+              {confirmation.telegramLink && (
+                <div className="space-y-2 rounded-xl bg-[#E4EFFB] p-4 text-sm text-[#245888]">
+                  <p className="font-bold">{t("Get updates on Telegram")}</p>
+                  <p>{t("Open our Telegram bot and press Start. We will send news about your consultation there.")}</p>
+                  <a className="inline-flex items-center gap-1.5 font-semibold underline" href={confirmation.telegramLink} target="_blank" rel="noopener noreferrer">
+                    <Send size={15} aria-hidden="true" />{t("Open Telegram")}
+                  </a>
+                </div>
+              )}
               <Link className="auth-link" to="/login">{t("Go to sign in")}</Link>
             </div>
           ) : (
@@ -125,7 +135,7 @@ export default function AccessPage() {
                           name="password"
                           type={showPassword ? 'text' : 'password'}
                           autoComplete={token ? 'new-password' : 'current-password'}
-                          minLength={token ? 12 : undefined}
+                          minLength={token ? 8 : undefined}
                           maxLength={256}
                           className="pl-10! pr-12!"
                           required
@@ -139,7 +149,7 @@ export default function AccessPage() {
                           {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                         </button>
                       </div>
-                      {token && <p className="font-normal text-xs text-[#665D74]">{t("Use at least 12 characters.")}</p>}
+                      {token && <p className="font-normal text-xs text-[#665D74]">{t("Use at least 8 characters.")}</p>}
                     </div>
                   </>
                 )}
