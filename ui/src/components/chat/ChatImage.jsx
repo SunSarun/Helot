@@ -47,14 +47,14 @@ export function ChatImage({ fileName, fileBytes = 0, source, onDownload, onLoad 
   if (fileBytes > MAX_PREVIEW_BYTES || state.status === 'unsupported') return null;
   if (state.status === 'failed') {
     return (
-      <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-[#665D74]">
+      <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-muted">
         <ImageOff size={14} aria-hidden="true" />{t('The image could not be shown.')}
       </p>
     );
   }
   if (state.status !== 'ready') {
     return (
-      <div ref={box} role="status" className="chat-image-placeholder mt-1.5 flex h-36 w-52 max-w-full items-center justify-center rounded-lg bg-white/70 text-xs text-[#665D74]">
+      <div ref={box} role="status" className="chat-image-placeholder mt-1.5 flex h-36 w-52 max-w-full items-center justify-center rounded-lg bg-surface/70 text-xs text-muted">
         {t('Loading image…')}
       </div>
     );
@@ -62,7 +62,7 @@ export function ChatImage({ fileName, fileBytes = 0, source, onDownload, onLoad 
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} aria-label={t`Open image ${fileName}`}
-        className="chat-image mt-1.5 block max-w-full overflow-hidden rounded-lg border border-[#E7E0ED] bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#401457]">
+        className="chat-image mt-1.5 block max-w-full overflow-hidden rounded-lg border border-line bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-border">
         <img src={state.url} alt={fileName} onLoad={onLoad} className="block max-h-64 max-w-full object-contain" />
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title={fileName} maxWidth="max-w-4xl">

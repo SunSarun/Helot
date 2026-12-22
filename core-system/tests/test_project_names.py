@@ -22,17 +22,13 @@ class ProjectNamesTest(unittest.TestCase):
             self.assertEqual(getenv("HELOT_REDIS_URL", "fallback"), "")
             self.assertEqual(getenv("HELOT_MISSING", "fallback"), "fallback")
 
-    def test_previous_database_environment_and_config_remain_readable(self):
-        with TemporaryDirectory() as directory:
-            config = Path(directory) / "config.toml"
-            config.write_text('[database.production]\ndsn_env = "HELOT_DATABASE_URL"\n')
-            with patch.dict(os.environ, {"SHALOM_DB_CONFIG": str(config), "SHALOM_DATABASE_URL": "dbname=previous"}, clear=True):
-                self.assertEqual(load_database_config().postgres_dsn, "dbname=previous")
-                os.environ["HELOT_DATABASE_URL"] = "dbname=current"
-                self.assertEqual(load_database_config().postgres_dsn, "dbname=current")
-                # An existing custom TOML can still name the former environment variable.
-                config.write_text('[database.production]\ndsn_env = "SHALOM_DATABASE_URL"\n')
-                self.assertEqual(load_database_config().postgres_dsn, "dbname=current")
+    def test_previous_database_environment_remains_readable(self):
+        with patch.dict(os.environ, {"SHALOM_DATABASE_URL": "dbname=previous"}, clear=True):
+            self.assertEqual(load_database_config().postgres_dsn, "dbname=previous")
+            os.environ["HELOT_DATABASE_URL"] = "dbname=current"
+            self.assertEqual(load_database_config().postgres_dsn, "dbname=current")
+        with patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(RuntimeError, "HELOT_DATABASE_URL"):
+            load_database_config()
 
     def test_secret_files_survive_the_default_state_directory_rename(self):
         with TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_STATE_HOME": directory}, clear=True):

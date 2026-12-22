@@ -64,7 +64,7 @@ flowchart LR
 | Admin sending settings | `ui/src/pages/SettingsPage.jsx`, `TelegramSettings.jsx`, `TelegramMiniAppSettings.jsx`, `EmailConnectionSettings.jsx` |
 | Government tax deadlines | `core-system/crm/tax_calendar.py`, `core-system/scripts/sync_tax_deadlines.py` |
 | Tables and indexes | `database/schema/postgresql.sql` |
-| Database selection and connections | `core-system/crm/config.py`, `core-system/config.toml`, `core-system/crm/database.py` |
+| Database selection and connections | `core-system/crm/config.py`, `core-system/crm/database.py` (settings in the project-root `.env`) |
 | Routes and page guards in the UI | `ui/src/App.jsx` |
 | Sidebar groups and labels | `ui/src/components/layout/WorkspaceLayout.jsx` (staff), `ui/src/components/layout/PortalLayout.jsx` (portal) |
 | Dashboards and charts | `ui/src/pages/OverviewPage.jsx`, `ui/src/pages/portal/PortalRecords.jsx` (`PortalOverviewPage`), `ui/src/components/dashboard/DashboardParts.jsx`, `ui/src/lib/dashboard.js`, `ui/src/pages/ReportsPage.jsx` |
@@ -94,8 +94,7 @@ The backend is a single Python process in `core-system/`. It serves a JSON-only 
 | `core-system/crm/export_documents.py` | **PDF exports** of a table chosen in the export window (`export_pdf`). `checked` validates the request; `layout` sizes the page, text and columns from the text itself (`_measure`, `_balance`); `_breakable` marks where Khmer lines may wrap. |
 | `core-system/crm/printing.py` | Shared WeasyPrint printing for invoices, receipts and exported tables: the Jinja environment for `document_assets/` (autoescaped, with `money` and `day` filters), the logo as a `data:` URL, and `print_pdf`, which prints one document at a time and fetches nothing but `data:` URLs. |
 | `core-system/crm/access.py` | Role names, the permission sets per role, legacy role aliases, and `permissions()`, `allows()` and `migrate_roles()`. |
-| `core-system/crm/config.py` | Loads `config.toml` plus environment overrides into a frozen `DatabaseConfig`, stored as module-level `DATABASE` and evaluated at import. |
-| `core-system/config.toml` | PostgreSQL DSN environment variable name under `[database.production]`. |
+| `core-system/crm/config.py` | Reads `HELOT_DATABASE_URL` (or libpq's `PG*` variables) into a frozen `DatabaseConfig`, stored as module-level `DATABASE` and evaluated at import. |
 
 ### Process startup
 
@@ -103,8 +102,7 @@ The backend is a single Python process in `core-system/`. It serves a JSON-only 
    - `python3 -m api`, or `python app.py`, calls `run()`. It reads `HOST` (default `127.0.0.1`) and `PORT` (default `5000`).
    - The container (`core-system/Dockerfile`) runs `gunicorn --bind 0.0.0.0:5000 --workers 2 api.server:app`.
 2. **Config resolution.** Importing `crm.config` runs `load_database_config()`:
-   - The config file is `HELOT_DB_CONFIG` if set, otherwise `core-system/config.toml`.
-   - The PostgreSQL DSN is read from the variable named by `dsn_env` (`HELOT_DATABASE_URL`). If that is empty, all of `PGHOST`, `PGDATABASE`, `PGUSER` and `PGPASSWORD` must be set, or startup fails with `RuntimeError`. An empty DSN lets libpq read the `PG*` variables.
+   - The PostgreSQL DSN is read from `HELOT_DATABASE_URL`. If that is empty, all of `PGHOST`, `PGDATABASE`, `PGUSER` and `PGPASSWORD` must be set, or startup fails with `RuntimeError`. An empty DSN lets libpq read the `PG*` variables.
    - `postgres_dsn` is declared `repr=False` so the DSN, which can contain credentials, never appears in a logged `repr`.
 3. **Driver imports.** `crm/database.py` requires `psycopg`. `crm/cache.py` imports `redis` when `HELOT_REDIS_URL` is set. The Redis password comes from the URL or from `HELOT_REDIS_PASSWORD`.
 4. **Schema setup (`init_db()`, called at import of `api/server.py`).**
@@ -114,8 +112,8 @@ The backend is a single Python process in `core-system/`. It serves a JSON-only 
 
 Deployment topology (`compose.run.yml`, `ui/docker/nginx.conf.template`):
 - The UI container's nginx serves the SPA and proxies `/api/` to `CRM_API_UPSTREAM` (default `core-system:5000`). It uses `client_max_body_size 14m` for JSON (matching `MAX_REQUEST`) and `1025m` for `location = /api/uploads`, and sets `X-Forwarded-Proto`.
-- The API port is published on host `127.0.0.1:5001`.
-- The Vite dev and preview proxy targets `VITE_API_TARGET` (default `http://127.0.0.1:5001`). A bare `python3 -m api` listens on 5000, so for local development set `PORT=5001` or `VITE_API_TARGET`.
+- The API port is published on host `127.0.0.1:5001` (`HELOT_API_BIND`, `HELOT_API_PORT`).
+- The Vite dev and preview proxy targets `VITE_API_TARGET` from the project-root `.env` (default `http://127.0.0.1:5001`). A bare `python3 -m api` listens on 5000, so for local development set `PORT=5001` or `VITE_API_TARGET`.
 
 ### HTTP server model
 
@@ -536,7 +534,7 @@ All persistence goes through a small hand-written data layer in `core-system/crm
 
 | Module | Responsibility |
 | --- | --- |
-| `crm/config.py` | Reads `core-system/config.toml` and the environment to choose the database once, at import time (`DATABASE`). |
+| `crm/config.py` | Reads the environment to choose the database once, at import time (`DATABASE`). |
 | `crm/database.py` | Connections, placeholder conversion, `lock_writes`, `healthy()`, `init_db()`. |
 | `crm/repository.py` | Clients, services, engagements, documents, tasks, communications, invoices and payments, users, sessions, invitations, settings, reservations, activity, the staff bootstrap, and the portal workspace. |
 | `crm/chat.py` | Client conversations (portal and staff) and private staff-to-staff conversations, including replies, drafts and attachments. |
@@ -555,7 +553,7 @@ All persistence goes through a small hand-written data layer in `core-system/crm
 
 ### PostgreSQL configuration and transactions
 
-`crm/config.py` reads the variable named by `[database.production].dsn_env` in `core-system/config.toml`. It defaults to `HELOT_DATABASE_URL`. With an empty DSN, psycopg connects using `PGHOST`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD`.
+`crm/config.py` reads `HELOT_DATABASE_URL`. With an empty DSN, psycopg connects using `PGHOST`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD`.
 
 `get_connection(*, snapshot=False)` opens one psycopg connection with a five-second connect timeout and dictionary rows. The context manager commits on normal exit, rolls back on exceptions, and closes the connection. Snapshot reads use `REPEATABLE READ READ ONLY` for staff and portal workspaces, chat, attachments, and campaigns.
 
@@ -847,7 +845,7 @@ Bodies are stored as plain text. The server never parses, stores or returns HTML
 - **Service balances and receipts.** `crm/billing_allocations.py` enriches staff and portal invoice reads with per-line gross `total`, `vatAmount`, `paidAmount`, `balance`, and Paid/Partial/Unpaid `status`. All sums are whole cents. VAT is split proportionally, distributing leftover cents by largest fractional remainder with original-position ties. Payments settle the smallest remaining charge first, with original line order breaking ties. Issued line amounts are immutable, so replaying cumulative payments in ascending original gross-charge order gives the same result. Payment arrays carry `allocations` with applied amount and balance after that payment, replayed in record order (`created_seq`), independent of backdated payment dates. Any legacy paid credit without a payment row is treated as opening credit. Paid lines leave collection lists but remain in history and invoice documents. The shared UI `InvoiceServices.jsx` shows balances and a paid-line toggle; `lib/paymentPlan.js` previews the next allocation. Printable receipts include historical allocations plus clearly labelled current service balances.
 - **Invoice and receipt PDFs.** `crm/billing_documents.py` lays out both with one Jinja template, `crm/document_assets/billing.html`, and `crm/printing.py` prints them with WeasyPrint: A4, with the company name, document number and "Page X of Y" in the footer. The letterhead carries the Shalom Solution logo (`crm/document_assets/shalom-logo.png`, a 9.5 KB palette PNG made from `ui/src/assets/logo.webp`), and the client's logo from `client_logos` sits beside its name when it has one. Jinja autoescaping escapes every value. Images are embedded as `data:` URLs and WeasyPrint's URL fetcher allows only `data:`, so printing never reads a file or a network address. One document prints at a time (`_PRINTING` lock in `crm/printing.py`, shared with exported tables). A receipt shows the amount, payment date, type, method and reference, the services this payment paid with what is still owed on each, then the invoice total, what was paid before this receipt, this payment and the balance after it; when later payments changed the balance, it adds the balance today. `receipt_figures` works these out from the invoice's payments in record order, counting any legacy paid credit as paid before. Preview receipts say no money was charged. An invoice shows its lines, subtotal, VAT (only when charged), total, paid, balance due and every receipt. PDFs are in English. The API image includes Noto Sans, Noto Sans Khmer and Droid Sans Fallback, so Khmer and Chinese names and services print correctly.
 - **Receipt share links.** `crm/receipt_links.py` keeps links in `receipt_links`. A link is a 32-character `secrets.token_urlsafe(24)` token with a configurable lifetime (default 30 days). Stopped links remain revoked. The sharing-off policy pauses all public links. A payment has at most one working link: `share` locks the payment row (`SELECT … FOR UPDATE`) and returns the working link if there is one, so the company and billing staff see the same link and two simultaneous requests make one. `stop` sets `stopped_at` and `stopped_by`; rows are never deleted. Making and stopping a link record the activities "shared a payment receipt link" and "stopped sharing a payment receipt link", with the receipt number as the target; Managers do not see them, as with other payment activities. The public routes check the token's format, then join a working link to its payment, an invoice that is not deleted and a client that is not deleted; anything else is 404 with the same message. The public JSON holds only what the receipt shows. The UI's `/receipt/:token` route (lazy `pages/SharedReceiptPage.jsx`, outside the workspace guard) shows the receipt in the browser's language with both logos and a **Download PDF** button, sets a `noindex` robots meta tag, and does not call the server for a malformed token. `components/billing/ReceiptActions.jsx` (Download PDF, Share link) and `ReceiptShareDialog.jsx` (create, copy, share, open, stop with confirmation) serve both the portal and the staff invoice dialog.
-- **Billing page.** `ui/src/pages/BillingPage.jsx` opens on **Clients to collect** (`lib/receivables.js`): one row per client with an open balance or completed services to bill, never anyone else. Columns are Client, Ready to bill, Due, Balance due and Action, with monetary totals. Due uses the earliest unpaid invoice's date; expanding a row shows the open invoice (or, with two or more, one **Combined invoice** card: summed balance, each invoice number and balance, and every service still owed) and unbilled services. With two or more open invoices, **Record Payment** opens `CombinedPaymentModal` (`components/modals/BillingModals.jsx`): the invoices in the bill, remaining services, Invoiced / Paid / Balance due, and the shared `PaymentForm` (also used by `RecordPaymentModal`) with a preview from `combinedPlan` in `lib/receivables.js` (`openInvoicesOf` matches the server's oldest-due-first order). An invoice's payment history notes "Part of one $X payment across …" for rows that share a `batchId`. **All invoices** still lists each issued invoice. `components/ui/InvoiceDue.jsx` displays a due date plus whole calendar days overdue, Due today, or days remaining. `daysPastDue` uses Cambodia's current date and UTC date arithmetic; missing or invalid due dates show a dash. Paid invoices show their original date without a running count. The same component is used by **All invoices** and the invoice/payment window. KPIs: Ready to bill, Outstanding, Overdue amount, Paid with the share collected. Sums run in whole cents (`lib/money.js`).
+- **Billing page.** `ui/src/pages/BillingPage.jsx` opens on **Clients to collect** (`lib/receivables.js`): one row per client with an open balance or completed services to bill, never anyone else. Columns are Client, Ready to bill, Due, Balance due and Action, with monetary totals. Due uses the earliest unpaid invoice's date; expanding a row shows the open invoice (or, with two or more, one **Combined invoice** card: summed balance, each invoice number and balance, and every service still owed) and unbilled services. With two or more open invoices, **Record payment** opens `CombinedPaymentModal` (`components/modals/BillingModals.jsx`): the invoices in the bill, remaining services, Invoiced / Paid / Balance due, and the shared `PaymentForm` (also used by `RecordPaymentModal`) with a preview from `combinedPlan` in `lib/receivables.js` (`openInvoicesOf` matches the server's oldest-due-first order). An invoice's payment history notes "Part of one $X payment across …" for rows that share a `batchId`. **All invoices** still lists each issued invoice. `components/ui/InvoiceDue.jsx` displays a due date plus whole calendar days overdue, Due today, or days remaining. `daysPastDue` uses Cambodia's current date and UTC date arithmetic; missing or invalid due dates show a dash. Paid invoices show their original date without a running count. The same component is used by **All invoices** and the invoice/payment window. KPIs: Ready to bill, Outstanding, Overdue amount, Paid with the share collected. Sums run in whole cents (`lib/money.js`).
 - **Dialogs** (`components/modals/BillingModals.jsx`). `CreateBillModal` ticks the client's unbilled services (amounts editable), adds extra lines, toggles 10% VAT and shows Subtotal, VAT and Total before **Issue bill**. `RecordPaymentModal` shows the invoice as the client would read it (lines, subtotal, VAT, total, paid, balance due), **Download invoice PDF**, the payment history with each type and, for each payment, its receipt number with **Download PDF** and **Share link**, and a Full or Partial payment form.
 - **Reminders.** The sidebar Billing badge counts clients with services to bill (plus any old drafts), and the bell lists "Ready to bill" per client, linking to `/billing?bill=CLIENT_ID`.
 - **Older drafts.** Completing a task no longer creates an invoice: per-task drafts billed a full fee for every task. Drafts made before this change still show under **Drafts to review** (`pages/DraftInvoices.jsx`) and can be issued (`POST /api/invoices/{id}/issue`) or discarded.
@@ -884,16 +882,16 @@ The frontend lives in `ui/`. It is a single-page React app that serves two produ
 
 The scripts are `npm run dev`, `build`, `lint` and `preview`. The UI has no unit test runner. Backend integration tests are in `core-system/tests/`.
 
-- **API proxy.** `vite.config.js` proxies `/api` to `VITE_API_TARGET`, which defaults to `http://127.0.0.1:5001`, for both `dev` and `preview`. The browser always calls a same-origin prefix: `VITE_API_BASE`, default `/api`, read in `src/lib/workspaceApi.js`.
+- **API proxy.** `vite.config.js` reads its `VITE_` settings from the project-root `.env` (`envDir`; a value set in the shell wins) and proxies `/api` to `VITE_API_TARGET`, which defaults to `http://127.0.0.1:5001`, for both `dev` and `preview`. The browser always calls a same-origin prefix: `VITE_API_BASE`, default `/api`, read in `src/lib/workspaceApi.js`.
 - **Code splitting.**
-  - Every page except sign-in (`AccessPage`) and the 503 page is a `React.lazy` chunk, as is the messenger, so sign-in and the client portal never download the staff workspace.
+  - Every page except sign-in (`AccessPage`) and the 503 page is a `React.lazy` chunk, as is the messenger, so sign-in and the client portal never download the staff workspace. `page(load, ...lists)` in `App.jsx` registers each page in `staffPages` or `portalPages` (Settings in both). Once a signed-in workspace is on screen, `usePreloadedPages` downloads that workspace's other pages in idle time (`requestIdleCallback`, else after 1.5 s), so moving between pages never waits for a download. A staff account never preloads portal pages, nor a client account staff pages.
   - Each dictionary (`km.json`, `zh-CN.json`) is its own chunk, fetched the first time its language is shown (see Translations). An English page loads neither.
 - **Production image** (`ui/Dockerfile`).
   - A multi-stage build: `node:22-alpine` runs `npm ci && npm run build`, and `nginx:stable-alpine` serves `dist/`.
   - `ui/docker/nginx.conf.template` proxies `/api/` to `${CRM_API_UPSTREAM}` (default `core-system:5000`). It falls back to `index.html` for SPA routes (`try_files ... /index.html`).
   - It sets `client_max_body_size 14m` for JSON, and `1025m` with 300 s timeouts on `location = /api/uploads`. nginx buffers the whole upload before passing it on, and `proxy_max_temp_file_size 1100m` lets it buffer a 1 GB download, so slow clients never hold an API worker.
 - **Static assets.**
-  - `public/logo-white.png` and the self-hosted Noto fonts in `public/fonts/` (with their OFL licenses).
+  - `public/logo-white.png` and the self-hosted Noto fonts in `public/fonts/` (with their OFL licenses). `ui/scripts/subset-chinese-font.py` rebuilds the Chinese one (see Localization).
   - `src/assets/*.webp` holds the sign-in photo.
   - Inter loads from Google Fonts in `ui/index.html`.
 
@@ -909,7 +907,7 @@ StrictMode > BrowserRouter > CrmProvider > LanguageProvider > App
 
 `App` (in `src/App.jsx`) handles failures in two layers:
 
-1. **Backend offline.** If `backendStatus === 'offline'` (from `useBackendStatus`), `App` renders only `ServiceUnavailablePage`. Nothing under `<Routes>` is mounted, so the URL stays as it was. When health recovers, the same route renders again, `CrmProvider` refreshes the bootstrap data, and a "Connection restored." toast appears.
+1. **Backend offline.** If `backendStatus === 'offline'` (from `useBackendStatus`) and nobody is signed in, `App` renders only `ServiceUnavailablePage`. A signed-in session keeps its page instead: `CrmContext` sets `changesLocked`, changes are refused before they are sent, and `ConnectionNotice` appears at the top centre of the page (see the layout below). The rest of this item is about the 503 page. Nothing under `<Routes>` is mounted, so the URL stays as it was. When health recovers, the same route renders again, `CrmProvider` refreshes the bootstrap data, and a "Connection restored." toast appears.
    - **Reconnect status.** A live panel shows "Checking the connection…", "Reconnecting automatically. Next attempt in N s." (counting down to `nextCheckAt`), or "Waiting for this device to come back online." when `navigator.onLine` is false. Below that it lists failed attempts since the last success, how long the server has been unavailable, the last connected time, and whether the server answers. **Retry now** runs a check at once.
    - **Connection log.** A list of up to 50 entries, newest first, kept only in that browser tab's memory: time, source (health check or loading the workspace), likely cause, HTTP status and duration. Causes, from `checkHealth` in `lib/workspaceApi.js`:
      - `offline`: the device has no network;
@@ -943,6 +941,11 @@ A user counts as a customer exactly when `activeUser.permissions.portalAccess` i
 
 After sign-in, `AccessPage` sends the user to `location.state.from`. It only accepts a value that starts with `/` and not `//`, which blocks open redirects. Otherwise it uses `/portal` or `/overview`.
 
+**Sign-in pages.** From 960 px wide, `AccessPage` shows a brand panel (the photo under a plum gradient, a headline and three points) beside the form. Narrower screens show the form alone under the wordmark. Every one of these pages has `AuthPreferences` (`components/layout/AuthPreferences.jsx`) at the top right: a language menu with each language's own name, and the dark mode button.
+- Signed out, a choice applies at once. `rememberLanguage` writes `helot-language` and `rememberTheme` writes `helot-theme`, and both tell `LanguageProvider`, so the page keeps the choice after a reload and `index.html` paints the theme before anything is drawn.
+- The choice is also held in `sessionStorage` `helot-signin-picks` (`lib/signinPicks.js`). The account that signs in next in that tab, with a password or by accepting an invitation, takes it: `keepPicks` saves whatever differs from the account in one `updateOwnSettings`, behind `chooseLanguage` and `chooseTheme`, so the workspace opens the way the page looked and never flashes the account's old settings. Picks end with the tab, and only picks count, so a choice left on a shared computer is never saved into the next person's account.
+- Signed in (the pages then link back to the workspace), the controls save to the account straight away, like the top bar.
+
 **Staff routes.** Each page is wrapped in `<Access permission=...>`. `Access` reads `activeRole.permissions`, and those permissions come from the server.
 
 | Path | Page | Permission |
@@ -955,14 +958,14 @@ After sign-in, `AccessPage` sends the user to `location.state.from`. It only acc
 | `/services` | `ServicesPage`: the engagements table with a service-type filter and search. Users with `contractsManage` open the **Service catalog** window (add and edit service types) and select an Agent cell to change the agents (stored as `owners`). | `servicesManage` |
 | `/documents` | `DocumentsPage` | `confidentialDocs` |
 | `/tasks` | `TasksPage` | `tasksManage` |
-| `/files?place=` / `?folder=` | `FilesPage` → `components/files/FileBrowser.jsx`: places rail (a menu on phones), path, search, New folder, Upload files (drop files too; `driveUpload` shows progress), and per item preview (images), download, share (`ShareDialog.jsx`), rename and delete. A banner lists who an open folder is shared with, in amber when a client company can see it. **Clients** lists a folder per client (`place=client:<id>`, then `sent:<id>`), and the rail keeps Clients selected inside them; the share dialog offers no client companies for items in a client folder. | Any staff role |
+| `/files?place=` / `?folder=` | `FilesPage` → `components/files/FileBrowser.jsx`: places rail (a menu on phones), path, search, New folder, Upload files (drop files too; the files go one after another under one bar that fills once for all of them), and per item preview (images), download, share (`ShareDialog.jsx`), rename and delete. A banner lists who an open folder is shared with, in amber when a client company can see it. **Clients** lists a folder per client (`place=client:<id>`, then `sent:<id>`), and the rail keeps Clients selected inside them; the share dialog offers no client companies for items in a client folder. | Any staff role |
 | `/communications` | `CommunicationsPage` (**Messages**) | `internalChat` |
 | `/campaigns` | `CampaignsPage` (lazy) | `campaignsManage` |
 | `/reservations` | `ReservationsPage` (lazy; **Consultations**) | `reservationsManage` |
 | `/archive` | `ArchivePage` (lazy; **History**) | `historyView` |
 | `/billing` | `BillingPage` (**Billing**) | `billingManage` |
 | `/reports` | `ReportsPage`: all charts (see [Dashboards](#dashboards)) | `reportsExport` |
-| `/users` | `UsersAccessPage` (**User accounts**). **Workspace members** filters by role (All roles / each role, with counts) and by search, with an empty state. | `userAdmin` |
+| `/users` | `UsersAccessPage` (**User accounts**). **Members** has two tabs: **Staff** (by name, filtered by role: All roles / each role, with counts) and **Portal logins** (client users by company, **Company admin** marked). Both search, with an empty state. **Access roles** shows each role's permissions as cards. | `userAdmin` |
 
 **Contacts.** Each visible contact, including primary and read-only contacts, has Contact client. `lib/contactChannels.js` offers usable phone/SMS links and Email/Telegram composer buttons. `ContactMessageComposer.jsx` reads server sending options and sends only when the user submits. Email uses the saved email and configured Stalwart server; Telegram uses only the linked active subscriber. Company-scoped routes allow `communicationsManage` or `billingManage`, so Finance can send to assigned contacts without gaining company-chat access. `contact_messages` stores the actor, contact/company, destination, subject/body and status under a unique sender/request key. A durable Sending claim commits before provider delivery. Duplicate requests never call the provider again; definite refusals become Failed, confirmed acceptance Sent, and ambiguous provider/network outcomes Unknown. The composer locks an uncertain payload and uses GET status rather than resubmitting it. Settings/subscription errors are explained without returning credentials. A Client messages link remains limited to `communicationsManage` and opens `/communications?client=ID`. Phone/SMS still open device apps.
 
@@ -1012,8 +1015,16 @@ Client-side guards only shape the UI. The API checks role and client scope on ev
   Assignment is matched by account **name**, not by ID.
 - **Header.** Search, today's date, the reminders bell, and the account menu (name and role; Settings, Sign out). There is no breadcrumb: the page heading says where you are.
   - The popovers share one `panel` state. A `pointerdown` outside the header or Escape closes them.
-- **Page remount.** Children render inside `<Fragment key={location.pathname + location.search}>`. Any change to the path or the query string **remounts the page** and resets its local state. In Communications this means that selecting a thread (`?thread=`) remounts the messenger and the inbox is fetched again.
-- **Toasts and modals.** The layout renders the toast stack (`aria-live="polite"`) and `<CrmModals />`.
+- **Page remount.** `App.jsx` (`Workspace`) keys a plain `<div className="page-enter">` with `pageKey` **inside** the `Suspense` boundary. Navigation runs as a transition (React Router's default), so the page on screen stays until the next page's code is ready; then it goes at once and the new page fades in (`.page-enter`, 0.16 s), so two pages never show through each other. The "Opening your workspace…" placeholder only shows on the first page after sign-in. Before 0.1.5 the page sat in a React `<ViewTransition>` that cross-faded old and new pages, which flashed both on tab and folder clicks. `usePageKey` decides when a page starts afresh (remounts and resets its local state):
+  - another path always restarts the page;
+  - in the staff workspace, a push or back/forward that changes the query string restarts it too, because several pages read the query only when they open (`?record=`, `?progress=`, `?tab=`), so a search result for a record on the page you are on still opens it;
+  - a **replace** keeps the page: a page tidying its own address (dropping `?record=` when a record closes) or a filter writing to it (Campaigns, Contacts). Before 0.1.3 these remounted the page, so the campaign search lost focus after every character and closing a record reset the page;
+  - the parameters a page follows by itself never count (`FOLLOWED_PARAMS`): on `/communications` the messenger's `view`, `thread`, `tab` and `client`, and on `/files` the `place` and `folder`. Choosing a messenger tab, a conversation or a folder keeps the page, so it does not blank and redraw or reload the inbox;
+  - in the portal only the path counts.
+  Both layouts scroll a new path to the top in a layout effect, before it is drawn (a link with a `#hash` keeps its place).
+- **Toasts, the connection notice and modals.** The layout renders `<ConnectionNotice />` right after the header, the toast stack (`aria-live="polite"`, bottom right) and `<CrmModals />`. `PortalLayout` renders the notice and the toast stack the same way.
+  - The notice's holder (`.connection-notice` in `index.css`) is a zero-height sticky element at `top: 70px`, the header's height, with `display: flow-root` so the card's margin cannot shift the page. While the connection is lost, its card hangs 12px under the header, centred over the page beside the sidebar (26rem wide, full width less 16px a side on phones), and stays there as the page scrolls.
+  - Layers: the notice is z-70, above dialogs (z-50), which open below it (see the `Modal` primitive). The header is z-30, raised to z-80 by `.workspace-toolbar:has(.workspace-popover)` while one of its popovers is open, so search results, reminders and the account menu draw over the notice.
 
 **`components/layout/PortalLayout.jsx` (customer)**
 
@@ -1038,7 +1049,7 @@ The staff and client dashboards share `components/dashboard/DashboardParts.jsx` 
   - **Coming up** (14 days, leaving out anything already in To do): government tax deadlines, scheduled consultations, other tasks, documents due from clients, invoice due dates (`billingManage`) and contract ends (`servicesManage`).
   - **Key numbers.** With `clientsAll`: Active clients, Open tasks, Documents to collect, Unpaid invoices (with `billingManage`). Otherwise: My clients, My open tasks, Services in progress, Ready to bill, Unpaid invoices, as permissions allow.
   - **Recent activity** (5 entries, link to History) with `historyView`. **New task** (`tasksAssign`) and **New client** (`clientsEdit`) in the header.
-- **Client (`PortalOverviewPage` in `pages/portal/PortalRecords.jsx`).** The plum header with the company name, greeting, "We need N things from you." and **Message your team**; tiles for Services in progress, Documents to send (note: how many are being checked) and Amount due (`/portal/invoices`, note: how many are overdue); **What we need from you** (the first 5 `needsUpload` documents with their upload buttons, and every invoice with a balance); **Coming up** (`upcomingPortalEvents` plus government tax deadlines for 14 days); **Your services** (4 cards); and **Consultation requests** (`#consultations`) when there are any.
+- **Client (`PortalOverviewPage` in `pages/portal/PortalRecords.jsx`).** The plum header (the `banner` gradient) with the company name, greeting, "We need N things from you." and a gold **Message your team** button; tiles for Services in progress, Documents to send (note: how many are being checked) and Amount due (`/portal/invoices`, note: how many are overdue); **What we need from you** (the first 5 `needsUpload` documents with their upload buttons, and every invoice with a balance); **Coming up** (`upcomingPortalEvents` plus government tax deadlines for 14 days); **Your services** (4 cards); and **Consultation requests** (`#consultations`) when there are any.
 - **Reports (`pages/ReportsPage.jsx`).** All charts, each shown only to roles that can use it, in a two-column grid where an odd last chart spans both columns: Clients by service type (`servicesManage`), New clients and services (new clients, plus service starts with `servicesManage`, from `activitySeries`), Tasks by status (`tasksManage`, every visible task by status, with the overdue count), Employee task progress (`tasksManage`) and Payment collection (`billingManage`). **Export summary** downloads the CSV summary.
 
 ### Data loading
@@ -1126,7 +1137,15 @@ Passing `null` as the path disables the fetch. This is how pages skip endpoints 
 
 - **`crmFiles.js`.**
   - `uploadFile(file, onProgress)`: streams 1 byte to 1 GB to `POST /api/uploads` with `XMLHttpRequest` (for progress) and resolves `{ uploadId, … }`. `filePayload(file, onProgress)` returns `{ uploadId }` for the attaching request. `inlineFilePayload(file)` is the base64 form, kept for profile photos.
-  - Progress: `CrmContext` exposes `uploadProgress` (`{ name, percent, target }`). `target` is the portal checklist item's ID or `document-form`. `InlineUploadProgress` (in `components/ui/UploadProgress.jsx`) shows a bar where the file was chosen: the checklist row, whose button also reads "Uploading N%", and the staff document dialog. It registers itself through `showUploadAt`, and while it is on screen the corner card (`UploadProgress`, shown with the toasts) stays hidden. The messenger shows a `ProgressBar` above its buttons and reuses an already uploaded file if sending needs a retry. At 100% every bar shows "Finishing upload…" while the server saves the file.
+  - Progress (`lib/uploadProgress.js`): the upload in progress is a small store outside React state, so a progress tick re-renders only the bars that show it (as `CrmContext` state, every tick re-rendered the whole workspace and the bars stuttered).
+    - `startUpload(target, files)` returns `{ step(file), end() }`. `step` is called just before each file is sent and returns its progress callback. The percent counts bytes across all the files, so the bar fills once and stays up between files; only a new whole percent publishes. `end()` marks the upload `ended`, and it goes 240 ms later so its bar can close smoothly.
+    - `target` is where the progress shows: `drive` (Files), `document-form` (the Add a document window), a document's ID (its details window, or the portal checklist row), the conversation's path (the messenger) or `report:<task id>`. `CrmContext.changeWithFile` streams the file inside the change and keeps the bar up until the record is saved; Files, the messenger and the task report call `startUpload` themselves.
+    - `useUploadSpot(target)` marks a spot as on screen and returns its upload. While one is mounted, the corner card (`UploadProgress`, with the toasts) leaves that upload to it; `useUnspottedUpload` feeds the card, and an upload that ended in its spot never moves to the card (a window closing).
+  - Progress UI (`components/ui/UploadProgress.jsx`):
+    - `FileName` keeps a name on one line and drops its middle, not its end ("Quarterly_VAT_Reconcil…D_v12.pdf"), never splitting a letter from its marks or a Khmer subscript. The full name is in the tooltip and read whole by screen readers.
+    - `UploadStatus` reads "2 of 3 · 45% uploaded"; hidden copies of the longest labels hold its width so nothing beside it shifts. `UploadTrack` is the `progressbar`: its fill slides with a transform, and a sheen runs across it at 100% ("Finishing upload…") while the server saves the file.
+    - `UploadSpot` (Files, the portal checklist row on a line of its own, the task report) opens and closes its height smoothly; give it spacing as padding (`innerClassName`). `UploadField` is the dashed file box of the Add a document and document details windows; it shows the progress inside without changing size. The messenger shows it in the attachment row, and reuses an already uploaded file if sending needs a retry. The portal's upload button keeps one size and reads "Uploading…".
+    - At 100% every bar shows "Finishing upload…" while the server saves the file.
   - `downloadFile(path)`: clicks an `<a>` pointing at the API path, so the browser's download manager streams the file. Nothing is held in memory.
   - `looksLikeImage(fileName)` and `imageBlob(path)`: the messenger previews PNG, JPEG, GIF, WebP, BMP and AVIF attachments up to 25 MB (`MAX_PREVIEW_BYTES`, using the message's `fileBytes`). The blob type comes from the file's magic bytes, so a renamed non-image is never rendered, and SVG is never shown inline.
 - **`spreadsheet.js`** (loaded on first use). Writes and reads files without a library.
@@ -1154,6 +1173,7 @@ Passing `null` as the path disables the fetch. This is how pages skip endpoints 
   - Locks body scroll and focuses the first field on the next animation frame.
   - Traps Tab and Shift+Tab, and closes on Escape and on a backdrop click.
   - Returns focus to the element that was focused before it opened.
+  - Keeps clear of the connection notice. While the notice shows, it sets `--connection-notice-bottom` on `<html>`. The backdrop (`.modal-overlay`) pads its top to that + 12px, and the dialog's height is capped to the space left (`max-h-[min(90vh,100%)]`), so the dialog opens below the notice with its close button in view. Otherwise dialogs sit where they always did.
 - **Other modals.** Some pages use `Modal` directly. `ServiceProgressModal` in `components/ui/ServiceProgress.jsx` and the interaction detail in `CommunicationsPage` are examples.
 
 ### Shared UI primitives
@@ -1163,11 +1183,18 @@ Passing `null` as the path disables the fetch. This is how pages skip endpoints 
 - `StatusBadge`, with colours from `STATUS_STYLES` keyed by the English status label;
 - `StatusSelect`, `StatusChoice`;
 - `KpiCard`, with the icon chosen from a short code in `KPI_ICONS`;
+- `KpiRow` (four cards a row on wide screens, two on phones, where `KpiCard` hides its icon);
+- `Card`, `CardHeader` (heading, description and controls; an `id` for `aria-labelledby`), `Toolbar` (search and filters with a result count on the right) and `Pagination`;
+- `SegmentedTabs` (`role="tablist"`, `aria-selected`): views inside one card, such as Billing's **Clients to collect** / **All invoices**, User accounts' **Staff** / **Portal logins** and the portal's **Invoices** / **Receipts**;
 - `AvatarMonogram`, `SearchInput`, `FilterSelect`, `PageHeader`, `Modal`, `PrimaryButton`, `SecondaryButton`.
+
+**Page layout.** Staff pages are built the same way, top to bottom: `PageHeader` (the `text-2xl font-semibold` title, one line saying what the page is for, and its actions on the right), an optional `KpiRow`, then cards. A list's card has a `CardHeader` and/or a `Toolbar`, then a `data-table` and `Pagination`. Section headings are `text-base font-semibold`. Cards are `rounded-2xl` (12 px) with `shadow-card`, fields and tiles 10 px, buttons `rounded-lg` (8 px); a page's sections are `space-y-6` apart. Labels, headings, table headers and options are in sentence case. Lists are sorted for reading: activity, invoices, consultations and history newest first, people and companies by name (contacts by company, the primary contact first). A page shows its "Loading…" line only while it has nothing to show (`loading && !data`): `useWorkspaceData` keeps the last answer on screen while it refreshes, so a refresh never blanks the page. The staff calendar's **Dates this month** shows the first 12 dates, with **Show all** for the rest.
 
 `components/ui/RowMenu.jsx` is a row's "more actions" menu (Clients, Documents). It is fixed to the window, so a table's `overflow-x-auto` box cannot clip it. It opens upward near the bottom of the screen and closes on a choice, an outside click, Escape, scroll, or resize.
 
-**Tables on small screens.** Data tables keep the first column, status and actions at every width and hide secondary columns with `hidden sm:table-cell` (or `md`/`lg`/`xl`). The hidden values appear as small lines in the first cell (`sm:hidden`, `md:hidden`, …), so phones show a readable row without sideways scrolling. Tables that follow this: Clients, Contacts, Services, Documents, Billing (both views), Reservations, Campaigns, the Tasks list, and client detail Services, Documents and Billing. In Billing's **Clients to collect**, the action buttons also move into the client cell on phones.
+**Tables.** Record tables share one look from `.data-table` in `index.css` (in `@layer components`, so a utility class on a cell still wins): header and cell padding, 12 px muted sentence-case headers, row lines and hover, and the column classes `cell-check` (selection, with `SelectAllCheck` in its header), `cell-num` (right-aligned, tabular digits), `cell-actions` and `cell-primary`. A total row starts with `<th scope="row">`. The table is `position: relative`, so its screen-reader-only header labels cannot widen the page.
+
+**Tables on small screens.** Data tables keep the first column and actions at every width and hide secondary columns with `hidden sm:table-cell` (or `md`/`lg`/`xl`). The hidden values appear as small lines in the first cell (`sm:hidden`, `md:hidden`, …), so phones show a readable row without sideways scrolling; on Clients and User accounts the status badge moves there too. Under 640 px the cells pad 10 px (16 px at the table's edges), leaving the first column room for a name. Tables that follow this: Clients, Contacts, Services, Documents, Billing (both views), Consultations, Campaigns, History, User accounts, the Tasks list, and client detail Services, Documents and Billing. In Billing's **Clients to collect**, the action buttons also move into the client cell on phones.
 
 `components/ui/DataCharts.jsx` (`TimeCountChart`, `CountRows`, `CollectionChart`, `ChartLegend`) draws zero-based bar charts with plain DOM elements. The visual chart is `aria-hidden`. A `<details>` "View chart data" table gives the same numbers as text.
 
@@ -1198,7 +1225,7 @@ One component tree, `pages/portal/PortalMessagesPage.jsx`, serves four modes:
 - Roles without `communicationsManage` see only Team messages, with no tabs. Finance Employee has `internalChat` but not `communicationsManage`.
 - The tabs element is passed into the messenger as the `tabs` prop so it shares the messenger's toolbar row.
 - The messenger is lazy-loaded and keyed by mode, so switching tabs remounts it.
-- The page sets `data-channel="client|internal"`. `CommunicationsPage.css` uses it to switch the `--chat-*` colour variables: plum for client, teal for internal.
+- The page sets `data-channel="client|internal"`. `CommunicationsPage.css` uses it to switch the `--chat-*` colour variables between palette tokens: brand plum for client, teal for internal.
 
 **Layout**
 
@@ -1436,7 +1463,8 @@ On the staff side, `DocumentsPage` shows a "Client upload" badge when `doc.clien
 
 - **Files.**
   - `src/locales/language.js`: `languages`, `translator`, `localizedDate`, `useLanguage`, and on-demand loading: `loadLanguage` (one shared download per language, retried after a failure), `languageReady`, `useLanguageReady` (renders again when the words arrive) and `preferredLanguage`. These are kept apart from the provider component so the file stays compatible with react-refresh.
-  - `LanguageProvider.jsx`, `LanguageSelect.jsx`.
+  - The language store, also in `language.js`: `rememberLanguage` and `useBrowserLanguage` (this browser's language, `helot-language`), `chooseLanguage` and `useLanguageChoice` (a choice shown while it saves).
+  - `LanguageProvider.jsx`, `LanguageSelect.jsx`, and for the sign-in pages `components/layout/AuthPreferences.jsx` with `lib/signinPicks.js`.
   - `km.json` and `zh-CN.json`.
 - **English is the source language.** No `en.json` exists. The English string in the code is the key.
 - **`t('string')`.** Looks the string up with `Object.hasOwn` and falls back to the English source.
@@ -1444,29 +1472,42 @@ On the staff side, `DocumentsPage` shows a "Client upload" badge when `doc.clien
 - **Server error messages.** Error text from the server goes through `t(error)` at render time. An English API error is translated if its exact text exists as a key.
 - **Dates and numbers.**
   - `formatDate` builds Khmer and Chinese dates from the dictionaries' month keys (`"Jan"`, …).
+  - `formatDateTime` (`localizedDateTime`) writes a moment as "20 Dec 2026, 9:30 AM" in Phnom Penh time, or only the time when it is today: message times, consultation updates, campaign history and Telegram chats.
   - Numbers, percentages and times use `Intl` with the active language code.
 - **Choosing the language.** The first match wins:
-  1. `activeUser.settings.language` from the server;
-  2. `localStorage['helot-language']`. `readProjectStorage` migrates a former `shalom-language` value on first read, preserving the existing preference.
-  3. `navigator.language` (`zh*` → `zh-CN`, `km*` → `km`);
-  4. `en`.
+  1. a choice that is still saving (`chooseLanguage`, below);
+  2. `activeUser.settings.language` from the server;
+  3. `localStorage['helot-language']`. `readProjectStorage` migrates a former `shalom-language` value on first read, preserving the existing preference.
+  4. `navigator.language` (`zh*` → `zh-CN`, `km*` → `km`);
+  5. `en`.
 
-  Users change the language only in Settings: `LanguageSelect` calls `updateOwnSettings({ language })`. The sign-in pages have no selector. A signed-in session saves its language to `helot-language`, so the next visit on that browser opens in it.
-- **Loading a language.** `main.jsx` fetches `preferredLanguage()` before the first render, so a translated page never opens in English. When the wanted language changes (sign-in, Settings), `LanguageProvider` keeps showing the previous one until the new dictionary arrives. The consultation update window writes in the booking's language, which may differ from the workspace's: `useConsultationUpdate` keeps **Send update** off until that dictionary is loaded.
+  The language is changed from the top-bar globe (`QuickPreferences`), **Settings → Preferences** (`LanguageSelect`) or the sign-in pages (`AuthPreferences`, see "Sign-in pages"). Signed in, each calls `chooseLanguage(language, () => updateOwnSettings({ language }))`: the page and the menu switch without waiting for the server (`useLanguageChoice`; `LanguageProvider` gives menus `selected`), and the account's language comes back if the save fails. Signed out, `rememberLanguage` writes `helot-language` and tells `useBrowserLanguage`. A signed-in session also saves its language there, so the next visit on that browser opens in it.
+- **Loading a language.** `main.jsx` fetches `preferredLanguage()` before the first render, so a translated page never opens in English. When the wanted language changes (sign-in, a language menu), `LanguageProvider` keeps showing the previous one until the new dictionary arrives. The consultation update window writes in the booking's language, which may differ from the workspace's: `useConsultationUpdate` keeps **Send update** off until that dictionary is loaded.
 - **Document language.** `LanguageProvider` sets `<html lang>`. `index.css` then picks the font:
   - `:lang(km)` uses Noto Sans Khmer, with taller line height for nav links, headings, `th` and `label`.
   - `:lang(zh-CN)` uses Noto Sans SC.
-  - Both fonts are self-hosted subsets limited by `unicode-range`.
+  - Both fonts are self-hosted and limited by `unicode-range`. The Khmer file holds the whole Khmer and Khmer Symbols blocks.
+  - The Chinese file, `noto-sans-sc-ui.woff2` (about 190 kB), holds only the characters the interface uses: every `zh-CN.json` value, Chinese in the code, and the CJK punctuation and full-width forms. A character it lacks is drawn in a system font, in a different typeface from its neighbours, so rebuild it with `ui/scripts/subset-chinese-font.py` whenever Chinese translations add characters (`ui/README.md`, "Fonts"). Until 0.1.6 it lacked 257 of the 665 characters in use.
 
-**Sync rule.** Every user-visible English string, including `aria-label` text, toast messages and statuses shown through `t(status)`, must have the same key in both `km.json` and `zh-CN.json`. Right now both files hold the same 2,200 keys. Backend error messages are shown through `t(error.message)`, so they need keys too. No script enforces this. Compare the key sets whenever strings are added, and remove keys that nothing references. A missing key does not break anything. It just shows English on a Khmer or Chinese screen.
+**Sync rule.** Every user-visible English string, including `aria-label` text, toast messages and statuses shown through `t(status)`, must have the same key in both `km.json` and `zh-CN.json`. Right now both files hold the same 2,258 keys. Backend error messages are shown through `t(error.message)`, so they need keys too. No script enforces this. Compare the key sets whenever strings are added, and remove keys that nothing references. A missing key does not break anything. It just shows English on a Khmer or Chinese screen. A Chinese translation that brings a new character also needs the font rebuilt (above).
 
 ### Theming and dark mode
 
-- **Selection.** `activeUser.settings.theme` is `light`, `dark` or `system`. `LanguageProvider` sets `document.documentElement.dataset.theme` to `light` or `dark`. For `system` it follows `matchMedia('(prefers-color-scheme: dark)')` and listens for changes.
-- **Light palette.** `index.css` defines `@theme` tokens (`--color-plum-50…950`, `--color-canvas`, `--color-teal-700`, Inter) and a few `:root` variables (`--workspace-plum`, `--workspace-muted`, `--workspace-border`, `--workspace-input`).
-- **Dark mode is applied as an override.** Components use fixed hex Tailwind classes such as `text-[#665D74]`, `bg-[#F3ECF8]` and `border-[#ECE9F1]`. `src/appearance.css` remaps those exact class names under `:root[data-theme="dark"]` with selectors like `[class~="text-[#665D74]"]`, alongside `bg-white`, hover variants and `divide-*`.
-- **Consequence.** A new hex colour class stays light in dark mode until a matching rule is added to `appearance.css`. Reuse an existing hex value where you can.
-- **Messenger overrides.** `PortalMessagesPage.css` and `CommunicationsPage.css` carry their own `:root[data-theme="dark"]` rules for `.chat-quote`, `.rich-*` and the `--chat-*` channel variables.
+- **Selection.** `activeUser.settings.theme` is `light`, `dark` or `system`. `LanguageProvider` sets `document.documentElement.dataset.theme` to `light` or `dark` through `paintTheme` (`lib/theme.js`). For `system` it follows `matchMedia('(prefers-color-scheme: dark)')` and listens for changes.
+  - **Instant.** The top-bar toggle, the Settings choice and, when signed in, the sign-in pages' button call `chooseTheme(theme, save)`: the new theme shows at once (`useThemeChoice`) and saves in the background; if the save fails, the account's theme comes back.
+  - **Remembered.** The account's theme is kept in this browser (`localStorage` `helot-theme`, written by `rememberTheme` and followed by `useStoredTheme`). An inline script in `index.html` applies it before anything is drawn, and `LanguageProvider` uses it until the account loads (a choice that is saving wins, then the account, then this browser, then `system`), so a reload never flashes the other theme. Signed out, the sign-in pages' button sets it directly (see "Sign-in pages").
+  - **Cross-fade.** A change while the page is open runs `document.startViewTransition` (where supported, not with reduced motion), and `.theme-switching` holds back elements' own colour transitions meanwhile, so the page changes as one.
+- **Palette tokens.** `index.css` defines the whole palette in `@theme static`, with values chosen in OKLCH:
+  - neutrals with a warm porcelain tint: `canvas`, `surface`, `inset`, `tint`, `tint-strong`, `field`, `line-soft`, `line`, `line-strong`, and the text steps `ink`, `body`, `muted`, `faint`, `placeholder`;
+  - brand plum: `brand` is `#401457`, with `brand-hover`, `brand-strong`, `brand-text`, `brand-border`, `brand-soft`, `brand-softer`, `brand-line`, `brand-bright` (chart bars, marks), `focus` and `on-brand-muted`;
+  - a gold accent: `gold` with `on-gold` text, for sidebar badges, the current-page marker and the portal greeting's button;
+  - statuses: `success`, `teal`, `warning`, `danger`, `info` and `orange`, each with `-soft`, `-line` and `-solid`, plus `teal-strong`, `warning-strong`, `warning-softer` and `danger-solid-hover`;
+  - surfaces: `inverse` and `inverse-*` for dark toasts, `scrim` for backdrops, `sidebar`…`sidebar-muted` for the sidebar gradient, and `banner`/`banner-end` for large plum panels.
+- **Use the token classes.** Tailwind's default colours are switched off (`--color-*: initial`; only `white` and `black` are kept), so a class such as `text-gray-500` or `bg-[#F3ECF8]` changes nothing in dark mode or produces nothing at all. Write `bg-surface`, `text-muted`, `border-line`, `bg-brand`, `bg-danger-soft text-danger` and so on. Every text token meets WCAG AA on the backgrounds it is used on.
+- **Dark mode.** `appearance.css` gives the same tokens dark values under `:root[data-theme="dark"]`. Components need no dark rules of their own: a screen built from tokens is right in both modes.
+- **Hand-written CSS.** The component rules in `index.css`, `DataCharts.css` and the two messenger stylesheets use `var(--color-…)`. The staff messenger's `--chat-*` variables take brand tokens for client chats and teal tokens for internal ones.
+- **Colours from the API.** Avatars and badges take their class names from the server: `clients.avatar_bg/avatar_text`, `activities.avatar_bg/avatar_text`, `communications.badge_bg/badge_text` and the service catalogue's `badgeBg/badgeText`. `crm/repository.py` writes token classes (`PLUM_BG`, `PLUM_TEXT`, `TEAL_BG`, `TEAL_TEXT`). Tailwind only sees classes in the UI source, so `index.css` keeps these generated with `@source inline`. Rows from before 0.1.1 held hex classes, and the one-time `palette-tokens` data step renamed them.
+- **Outside the UI.** The PDF templates (`crm/document_assets/billing.html` and `export.html`) use the light palette's hex values. `lib/telegramWebApp.js` reads `--color-surface` and `--color-canvas` to colour Telegram's header and background.
 
 ### Accessibility conventions
 
@@ -1479,14 +1520,14 @@ On the staff side, `DocumentsPage` shows a "Client upload" badge when `doc.clien
   - `role="log"` on the transcript.
   - `role="status"` for loading messages and the draft status line.
   - `role="alert"` for errors.
-  - `aria-live="polite"` on the toast stack.
+  - `aria-live="polite"` on the toast stack, and on the connection notice's holder, which is always rendered so the notice is announced once when it appears. Its countdown is `aria-live="off"`.
 - **Composite widgets.**
   - The recipient picker is an ARIA 1.2 combobox: `role="combobox"`, a `listbox` of `option` elements, and `aria-activedescendant`, with arrow keys, Enter and Escape. Mouse-down is prevented so the input does not blur before a click registers.
   - The formatting toolbar uses a roving tabindex.
 - **Focus management.**
   - Modals trap focus and restore it on close.
   - The messenger moves focus between panes on small screens and focuses the target of a quote jump.
-- **Motion.** Smooth scrolling respects `prefers-reduced-motion`.
+- **Motion.** Everything that moves respects `prefers-reduced-motion`: smooth scrolling, and every animation in the Motion section of `index.css`. A new page fades in (`.page-enter`) and the one it replaces goes at once; tabs, folders and filters within a page do not animate. Dialogs (`.modal-overlay`, `.modal-panel`), popovers and menus (`.workspace-popover`, `.menu-pop`), toasts (`.toast`, sliding out as `.toast-leave`) and the phone drawer animate as they open. Upload bars glide, shimmer while the server saves the file, and open and close their space (`.upload-fill`, `.upload-finishing`, `.upload-spot`). With reduced motion none of them run and page changes are instant. Colour fades on hover stay.
 - **Charts.** They have a `<details>` data table as the text alternative.
 - **Forms.** Labels use `htmlFor`/`id`, often generated with `useId`. Invalid input sets `aria-invalid` and `aria-describedby`, as in the link panel.
 
@@ -1508,7 +1549,7 @@ Keep these patterns when adding code, and do not add more `eslint-disable` comme
 
 ## Running, deploying and testing
 
-This section covers how the CRM is packaged, configured, started, rebuilt and tested. The files involved are `compose.yml`, `compose.run.yml`, the three Dockerfiles, `ui/docker/nginx.conf.template`, `core-system/config.toml`, `core-system/crm/config.py`, `core-system/crm/database.py`, `core-system/crm/cache.py`, `core-system/api/server.py`, the admin and seed scripts, and `core-system/tests/test_workspace_flows.py`.
+This section covers how the CRM is packaged, configured, started, rebuilt and tested. The files involved are `compose.yml`, `compose.run.yml`, the three Dockerfiles, `ui/docker/nginx.conf.template`, `.env.example` (with the ignored `.env`), `core-system/crm/config.py`, `core-system/crm/database.py`, `core-system/crm/cache.py`, `core-system/api/server.py`, the admin and seed scripts, and `core-system/tests/test_workspace_flows.py`.
 
 ### Container topology
 
@@ -1573,9 +1614,21 @@ To raise the file limit, change `MAX_UPLOAD_BYTES`, the nginx upload location, a
 
 ### Configuration and precedence
 
+#### Where settings live
+
+Every setting lives in the project-root `.env`. The committed `.env.example` lists all 32 with their defaults and what each does: copy it to `.env` and set the two passwords. Docker Compose reads `.env` for every service (the Compose files keep inline defaults only as fallbacks), and `ui/vite.config.js` reads its `VITE_` settings from it. Moving the settings there in 0.1.7 changed no running value: every service's resolved Compose configuration was identical before and after.
+
+Deliberately not in `.env`:
+- **Wiring between the containers**, which must match the Compose file: `PGHOST=db`, `HELOT_FILE_DIR=/app/data` and `HELOT_TELEGRAM_TOKEN_FILE=/app/secrets/telegram-token` (the mount targets), and the ports inside containers.
+- **Tuning that ships with the images**: Gunicorn's 2 workers, 8 threads and 300 s timeout (`core-system/Dockerfile`), nginx's request size limits (`ui/docker/nginx.conf.template`) and Redis's 128 MB memory cap (`compose.run.yml`).
+- **Settings admins change in the CRM**: the Telegram bot token saved in Settings (in the `crm_secrets` volume; `HELOT_TELEGRAM_BOT_TOKEN` is only the fallback) and the email username and sender (database). Stalwart keeps its own configuration in its volume.
+- **Test and direct-run values**: `HELOT_TEST_DATABASE_URL`, and `HOST`/`PORT` for `python -m api`.
+
+Until 0.1.7 `core-system/config.toml` named the variable holding the DSN; it is gone, and `HELOT_DB_CONFIG` with it.
+
 #### Database and cache settings
 
-The PostgreSQL connection and optional Redis URL are read at import. Change them by restarting the API. Set `HELOT_DB_CONFIG` for an alternate TOML file. `HELOT_REDIS_URL` enables the cache, and `HELOT_REDIS_PASSWORD` supplies the password separately when needed.
+The PostgreSQL connection and optional Redis URL are read at import. Change them by restarting the API. `HELOT_REDIS_URL` enables the cache, and `HELOT_REDIS_PASSWORD` supplies the password separately when needed.
 
 #### Compose interpolation and container environment
 
@@ -1592,8 +1645,7 @@ Notable Compose wiring:
 
 | Variable | Read by | Purpose |
 | --- | --- | --- |
-| `HELOT_DB_CONFIG` | `crm/config.py` | Path to an alternate TOML file |
-| `HELOT_DATABASE_URL` | `crm/config.py` | PostgreSQL DSN. The name can be changed with `dsn_env` in the TOML file. |
+| `HELOT_DATABASE_URL` | `crm/config.py` | PostgreSQL DSN. Empty uses the `PG*` variables. |
 | `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` | `crm/config.py`, libpq | Used when there is no DSN |
 | `HELOT_REDIS_URL`, `HELOT_REDIS_PASSWORD` | `crm/cache.py` | Cache connection. Use `rediss://` for TLS. |
 | `HELOT_SECURE_COOKIE` | `api/routes.py` `_cookie` | `1` adds `Secure` to the `helot_session` cookie, and makes Telegram Mini App cookies `SameSite=None; Secure; Partitioned`. Set it when the CRM is served over HTTPS. |
@@ -1601,14 +1653,18 @@ Notable Compose wiring:
 | `HELOT_STALWART_SMTP_HOST`, `_PORT`, `_SECURITY`, `_PASSWORD`, `_CA_PEM` | `crm/stalwart_settings.py` (`core-system` only) | SMTP endpoint (default `stalwart:465`, `tls`), the mailbox password, and an optional CA certificate for Email campaigns. |
 | `HOST`, `PORT` | `api/server.py` `run()` | Direct-run bind address. Defaults are `127.0.0.1` and `5000`. Gunicorn in Docker ignores them. |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | Compose | Credentials for the bundled services |
-| `HELOT_API_PORT`, `HELOT_UI_PORT`, `HELOT_UI_BIND` | Compose | Published host ports and the UI bind address |
-| `HELOT_API_IMAGE`, `HELOT_DB_IMAGE`, `HELOT_UI_IMAGE` | Compose | Image tags shared by build and run |
+| `HELOT_API_BIND`, `HELOT_API_PORT`, `HELOT_UI_BIND`, `HELOT_UI_PORT` | Compose | Published host ports and their bind addresses (default `127.0.0.1`, ports `5001` and `8080`) |
+| `HELOT_STALWART_BIND`, `HELOT_STALWART_SETUP_PORT`, `HELOT_STALWART_HTTPS_PORT` | Compose (`mail` profile) | Stalwart's published setup and HTTPS ports (default `127.0.0.1`, `8082` and `8443`) |
+| `HELOT_FILE_DIR_HOST` | Compose | Host folder for uploaded files, mounted at `/app/data` (default `~/helot-data`) |
+| `HELOT_PREVIEW_PAYMENTS` | `api/routes.py` | `1` lets portal customers record simulated payments (preview only; default `0`) |
+| `HELOT_VERSION`, `HELOT_IMAGE_TAG` | Compose | Release number given to built images (default `0.1.0`; usually set on the command line) and the version to run (default `latest`) |
+| `HELOT_API_IMAGE`, `HELOT_DB_IMAGE`, `HELOT_UI_IMAGE`, `HELOT_REDIS_IMAGE`, `HELOT_STALWART_IMAGE` | Compose | Full image overrides. Empty project ones use the images built here. |
 | `CRM_API_UPSTREAM` | nginx template | API `host:port` for the UI container. Default `core-system:5000`. |
-| `VITE_API_TARGET` | `ui/vite.config.js` | Proxy target for `/api` in `dev` and `preview`. Default `http://127.0.0.1:5001`. |
+| `VITE_API_TARGET` | `ui/vite.config.js` (from the root `.env`) | Proxy target for `/api` in `dev` and `preview`. Default `http://127.0.0.1:5001`. |
 | `VITE_API_BASE` | `ui/src/lib/workspaceApi.js` | Path prefix the browser uses. Default `/api`. |
 
 
-**The project-root `.env`** is gitignored and excluded from Docker builds. It defines `POSTGRES_PASSWORD`, `REDIS_PASSWORD` and `HELOT_UI_PORT`. It also defines `HELOT_LOCAL_ADMIN_EMAIL` and `HELOT_LOCAL_ADMIN_PASSWORD`, but no code reads those two. They are notes for whoever runs the stack, and the administrator still has to be created with `scripts.create_admin`.
+**The project-root `.env`** is gitignored, excluded from Docker builds (`**/.env*` in `.dockerignore`) and mode 600. On this host it sets every setting in `.env.example`, in the same layout. It also keeps `HELOT_LOCAL_ADMIN_EMAIL` and `HELOT_LOCAL_ADMIN_PASSWORD` at the end, but no code reads those two. They are notes for whoever runs the stack, and the administrator still has to be created with `scripts.create_admin`.
 
 #### Cookies and same-origin
 
@@ -1635,7 +1691,7 @@ cd ui && npm ci && npm run dev -- --host 127.0.0.1 --port 8081
 
 Vite proxies `/api` to `VITE_API_TARGET`, which defaults to `http://127.0.0.1:5001` (the Docker API). The proxy uses `changeOrigin: true`. `npm run preview` serves the built `dist/` through the same proxy.
 
-The UI calls `checkHealth()`, which fetches `/api/health` with a 3s timeout and expects `service === "helot-crm"` and `status === "ok"`. If the check fails, the UI shows a 503 page with the reconnect status, a connection log and Retry now. While a session is active, `CrmContext` refreshes the workspace every 30s and on window focus.
+The UI calls `checkHealth()`, which fetches `/api/health` with a 3s timeout and expects `service === "helot-crm"` and `status === "ok"`. If the check fails before anyone is signed in, the UI shows a 503 page with the reconnect status, a connection log and Retry now. A signed-in session keeps its page, with the Connection lost notice at the top centre and changes locked until the connection is back. While a session is active, `CrmContext` refreshes the workspace every 30s and on window focus.
 
 If the Docker UI already uses port 8081, choose a free Vite port.
 

@@ -1,14 +1,15 @@
-import SelectableList, { RowCheck } from '../components/ui/SelectableList';
+import SelectableList, { RowCheck, SelectAllCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
 import { useState, useMemo } from 'react';
 import { Link, useParams, useNavigate, useSearchParams } from 'react-router';
-import { ArrowLeft, Plus, Lock, Users, Link2 } from 'lucide-react';
+import { ArrowLeft, BriefcaseBusiness, FileStack, Link2, ListTodo, Lock, Plus, Users, Wallet } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import {
   Modal,
   SecondaryButton,
   PrimaryButton,
   KpiCard,
+  KpiRow,
   StatusBadge,
   AvatarMonogram,
   PersonChip,
@@ -104,8 +105,8 @@ export default function ClientDetailPage() {
 
   if (!client || !clientData) {
     return (
-      <div className="bg-white rounded-2xl border border-[#ECE9F1] p-10 text-center">
-        <p className="text-sm text-[#766E84]">{t("Client record not found.")}</p>
+      <div className="bg-surface rounded-2xl border border-line p-10 text-center">
+        <p className="text-sm text-muted">{t("Client record not found.")}</p>
         <SecondaryButton className="mt-4" onClick={() => navigate('/clients')}>
           {t("Back to Clients")}
         </SecondaryButton>
@@ -127,7 +128,7 @@ export default function ClientDetailPage() {
         <button
           type="button"
           onClick={() => navigate('/clients')}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#766E84] hover:text-[#401457] cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-brand-text cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           {t("All clients")}
@@ -136,7 +137,7 @@ export default function ClientDetailPage() {
 
 
       {/* Profile Header Card */}
-      <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)] flex flex-col md:flex-row md:items-center justify-between gap-5">
+      <div className="rounded-2xl border border-line bg-surface p-5 shadow-card flex flex-col md:flex-row md:items-center justify-between gap-5">
         <div className="flex items-start sm:items-center gap-4">
           <AvatarMonogram
             initials={client.profileInitials || client.initials}
@@ -146,17 +147,17 @@ export default function ClientDetailPage() {
             size="lg"
           />
           <div>
-            <h1 className="text-xl font-bold text-[#1E1926]">{client.companyName}</h1>
-            <p className="text-xs text-[#766E84] mt-0.5">
+            <h1 className="text-xl font-semibold text-ink">{client.companyName}</h1>
+            <p className="text-xs text-muted mt-0.5">
               {t("Client ID")} {client.code} • {client.businessType}
             </p>
             <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <StatusBadge label={client.status} />
               {clientData.agents.length > 0 && (
-                <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#766E84]">
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
                   {t(clientData.agents.length === 1 ? "Agent:" : "Agents:")}
                   {clientData.agents.map((name) => (
-                    <span key={name} className="text-[#3E374B]"><PersonChip name={name} photo={photoByName[name]} /></span>
+                    <span key={name} className="text-body"><PersonChip name={name} photo={photoByName[name]} /></span>
                   ))}
                 </span>
               )}
@@ -167,13 +168,13 @@ export default function ClientDetailPage() {
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 md:gap-5">
           {/* Contact persons live in the Users tab; the header shows how many people can sign in. */}
           <button type="button" onClick={() => setActiveTab('users')}
-            className="flex items-center gap-2.5 rounded-xl border border-[#ECE9F1] px-3.5 py-2 text-left transition-colors hover:border-[#D7CEE4] hover:bg-[#FAF9FC]">
-            <Users className="h-4 w-4 shrink-0 text-[#4F2170]" aria-hidden="true" />
+            className="flex items-center gap-2.5 rounded-xl border border-line px-3.5 py-2 text-left transition-colors hover:border-line-strong hover:bg-inset">
+            <Users className="h-4 w-4 shrink-0 text-brand-text" aria-hidden="true" />
             <span className="text-xs">
-              <span className="block font-semibold text-[#1E1926]">
+              <span className="block font-semibold text-ink">
                 {activeLogins === 1 ? t('1 portal login') : t`${activeLogins} portal logins`}
               </span>
-              {invitedLogins > 0 && <span className="block text-[#9A6314]">{invitedLogins === 1 ? t('1 invitation pending') : t`${invitedLogins} invitations pending`}</span>}
+              {invitedLogins > 0 && <span className="block text-warning">{invitedLogins === 1 ? t('1 invitation pending') : t`${invitedLogins} invitations pending`}</span>}
             </span>
           </button>
           {activeRole?.permissions?.clientsEdit && (
@@ -187,18 +188,20 @@ export default function ClientDetailPage() {
       <ClientProfileRequest client={client} />
 
       {/* Sub-navigation Tabs */}
-      <div className="border-b border-[#E5E1ED] flex items-center gap-6 overflow-x-auto px-1">
+      <div role="tablist" aria-label={t('Client sections')} className="border-b border-line flex items-center gap-6 overflow-x-auto px-1">
         {tabs.map((tab) => {
           const isActive = visibleTab === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={isActive}
               onClick={() => setActiveTab(tab.id)}
-              className={`pb-3 text-[13.5px] font-semibold whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+              className={`-mb-px pb-3 text-sm font-semibold whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
                 isActive
-                  ? 'border-[#401457] text-[#1E1926]'
-                  : 'border-transparent text-[#766E84] hover:text-[#1E1926]'
+                  ? 'border-brand-border text-ink'
+                  : 'border-transparent text-muted hover:text-ink'
               }`}
             >
               {t(tab.label)}
@@ -210,12 +213,12 @@ export default function ClientDetailPage() {
       {/* TAB 1: OVERVIEW */}
       {visibleTab === 'overview' && (
         <div className="space-y-5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <KpiRow>
             {activeRole.permissions.servicesManage && (
               <KpiCard
-                code="SV"
-                iconBg="bg-[#F3ECF8]"
-                iconText="text-[#4F2170]"
+                icon={BriefcaseBusiness}
+                iconBg="bg-brand-soft"
+                iconText="text-brand-text"
                 label={t("Active services")}
                 value={clientData.activeServices}
                 subtext={t`${clientData.recurringServices} recurring services`}
@@ -224,113 +227,113 @@ export default function ClientDetailPage() {
             )}
             {activeRole.permissions.confidentialDocs && (
               <KpiCard
-                code="DOC"
-                iconBg="bg-[#FDF4E3]"
-                iconText="text-[#9A6314]"
+                icon={FileStack}
+                iconBg="bg-warning-soft"
+                iconText="text-warning"
                 label={t("Documents received")}
                 value={`${clientData.receivedDocs} / ${clientData.totalDocs}`}
                 subtext={t`${clientData.outstandingDocs} outstanding`}
-                subtextColor="text-[#9A6314]"
+                subtextColor={clientData.outstandingDocs ? 'text-warning' : 'text-muted'}
                 onClick={() => setActiveTab('documents')}
               />
             )}
             {activeRole.permissions.tasksManage && (
               <KpiCard
-                code="TSK"
-                iconBg="bg-[#E6F4F2]"
-                iconText="text-[#0F6B66]"
+                icon={ListTodo}
+                iconBg="bg-teal-soft"
+                iconText="text-teal"
                 label={t("Open tasks")}
                 value={clientData.openTasks}
-                subtext={t`${clientData.highPriorityTasks} approaching deadline`}
-                subtextColor="text-[#9A6314]"
+                subtext={t`${clientData.highPriorityTasks} high priority or overdue`}
+                subtextColor={clientData.highPriorityTasks ? 'text-warning' : 'text-muted'}
                 onClick={() => setActiveTab('tasks')}
               />
             )}
             {activeRole.permissions.billingManage && (
               <KpiCard
-                code="$"
-                iconBg="bg-[#FCE9ED]"
-                iconText="text-[#A42843]"
+                icon={Wallet}
+                iconBg="bg-danger-soft"
+                iconText="text-danger"
                 label={t("Outstanding")}
                 value={formatMoney(clientData.outstandingAmount)}
                 subtext={t`${clientData.unpaidCount} unpaid invoices`}
-                subtextColor="text-[#A42843]"
+                subtextColor={clientData.unpaidCount ? 'text-danger' : 'text-muted'}
                 onClick={() => setActiveTab('billing')}
               />
             )}
-          </div>
+          </KpiRow>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Company Information */}
-            <div className="lg:col-span-6 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
+            <div className="lg:col-span-6 rounded-2xl border border-line bg-surface p-5 shadow-card">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Company information")}</h3>
+                <h3 className="text-base font-semibold text-ink">{t("Company information")}</h3>
                 {!canViewConfidential && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#9A6314] bg-[#FDF2DC] px-2.5 py-1 rounded-full">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-warning bg-warning-soft px-2.5 py-1 rounded-full">
                     <Lock className="w-3 h-3" /> {t("Restricted TIN")}
                   </span>
                 )}
               </div>
               <dl className="space-y-3.5 text-[13px]">
                 <div className="grid grid-cols-3 gap-2">
-                  <dt className="text-[#766E84]">{t("Registration no.")}</dt>
-                  <dd className="col-span-2 font-medium text-[#1E1926]">
+                  <dt className="text-muted">{t("Registration no.")}</dt>
+                  <dd className="col-span-2 font-medium text-ink">
                     {canViewConfidential ? (client.registrationNumber || '—') : t("Restricted")}
                   </dd>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
-                  <dt className="text-[#766E84]">{t("Tax / VAT TIN")}</dt>
-                  <dd className="col-span-2 font-medium text-[#1E1926]">
+                  <dt className="text-muted">{t("Tax / VAT TIN")}</dt>
+                  <dd className="col-span-2 font-medium text-ink">
                     {canViewConfidential ? (client.taxVatTin || '—') : t("Restricted")}
                   </dd>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
-                  <dt className="text-[#766E84]">{t("Business type")}</dt>
-                  <dd className="col-span-2 font-medium text-[#1E1926]">{client.businessType}</dd>
+                  <dt className="text-muted">{t("Business type")}</dt>
+                  <dd className="col-span-2 font-medium text-ink">{client.businessType}</dd>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
-                  <dt className="text-[#766E84]">{t("Address")}</dt>
-                  <dd className="col-span-2 font-medium text-[#1E1926]">{client.address}</dd>
+                  <dt className="text-muted">{t("Address")}</dt>
+                  <dd className="col-span-2 font-medium text-ink">{client.address}</dd>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
-                  <dt className="text-[#766E84]">{t("Primary email")}</dt>
-                  <dd className="col-span-2 font-medium text-[#1E1926]">
+                  <dt className="text-muted">{t("Primary email")}</dt>
+                  <dd className="col-span-2 font-medium text-ink">
                     {client.companyEmail || client.email}
                   </dd>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
-                  <dt className="text-[#766E84]">{t("Created on")}</dt>
-                  <dd className="col-span-2 font-medium text-[#1E1926]">{formatDate(client.createdOn)}</dd>
+                  <dt className="text-muted">{t("Created on")}</dt>
+                  <dd className="col-span-2 font-medium text-ink">{formatDate(client.createdOn)}</dd>
                 </div>
               </dl>
             </div>
 
             {activeRole.permissions.servicesManage && (
-            <div className="lg:col-span-6 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
+            <div className="lg:col-span-6 rounded-2xl border border-line bg-surface p-5 shadow-card">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Service portfolio")}</h3>
+                <h3 className="text-base font-semibold text-ink">{t("Service portfolio")}</h3>
                 {canManageContracts && <button
                   type="button"
                   onClick={() => openModal('addService', { clientId: client.id })}
-                  className="text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
+                  className="text-xs font-semibold text-brand-text hover:underline cursor-pointer"
                 >
                   {t("+ New service")}
                 </button>}
               </div>
-              <div className="divide-y divide-[#F1EFF5]">
+              <div className="divide-y divide-line-soft">
                 {clientData.engagements.length === 0 ? (
-                  <p className="text-xs text-[#766E84] py-4">{t("No services assigned yet.")}</p>
+                  <p className="text-xs text-muted py-4">{t("No services assigned yet.")}</p>
                 ) : (
                   clientData.engagements.map((eng) => (
                     <div key={eng.id} className="py-3 flex items-center justify-between gap-3">
                       <div className="flex-1">
-                        <p className="text-[13.5px] font-semibold text-[#1E1926]">
+                        <p className="text-[13.5px] font-semibold text-ink">
                           {t(eng.serviceName)}
                         </p>
-                        <p className="text-xs text-[#766E84] mt-0.5">{t(eng.cycleLabel)}</p>
+                        <p className="text-xs text-muted mt-0.5">{t(eng.cycleLabel)}</p>
                       </div>
                       <div className="flex flex-wrap items-center justify-end gap-2">
-                        <Link to={`/services?progress=${encodeURIComponent(eng.id)}`} className="rounded-lg p-1 hover:bg-[#E6F4F2]"
+                        <Link to={`/services?progress=${encodeURIComponent(eng.id)}`} className="rounded-lg p-1 hover:bg-teal-soft"
                           aria-label={t`Track progress for ${eng.clientName} · ${t(eng.serviceName)}`}>
                           <ProgressSummary percent={eng.progress?.percent} />
                         </Link>
@@ -345,27 +348,29 @@ export default function ClientDetailPage() {
           </div>
 
           {/* Recent Activity */}
-          <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-            <h3 className="text-[16px] font-bold text-[#1E1926] mb-4">{t("Recent activity")}</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-[#5A5268]">
-              {recent.map((activity) => (
-                <div key={activity.id}>
-                  <span className="font-semibold text-[#1E1926]">{formatDate(activity.time)}</span> · {activity.text}
-                </div>
-              ))}
-              {!recent.length && <p>{t("No recent activity to show.")}</p>}
-            </div>
-          </div>
+          <section aria-labelledby="client-activity-title" className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+            <h3 id="client-activity-title" className="border-b border-line px-5 py-4 text-base font-semibold text-ink">{t("Recent activity")}</h3>
+            {recent.length ? (
+              <ul className="divide-y divide-line-soft">
+                {recent.map((activity) => (
+                  <li key={activity.id} className="flex items-baseline justify-between gap-4 px-5 py-3 text-sm">
+                    <span className="min-w-0 break-words text-ink">{activity.text}</span>
+                    <time className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted">{formatDate(activity.time)}</time>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="px-5 py-6 text-sm text-muted">{t("No recent activity to show.")}</p>}
+          </section>
         </div>
       )}
 
       {/* TAB 2: SERVICES */}
       {visibleTab === 'services' && (
-        <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
             <div>
-              <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Client Service History & Contracts")}</h3>
-              <p className="text-xs text-[#766E84]">{t`All active, pending, and completed services for ${client.companyName}.`}</p>
+              <h3 className="text-base font-semibold text-ink">{t("Services")}</h3>
+              <p className="mt-0.5 text-[13px] text-muted">{t`All active, pending, and completed services for ${client.companyName}.`}</p>
             </div>
             {canManageContracts && <PrimaryButton onClick={() => openModal('addService', { clientId: client.id })}>
               <Plus className="w-4 h-4" /> {t("Add service")}
@@ -373,55 +378,55 @@ export default function ClientDetailPage() {
           </div>
           <SelectableList rows={clientData.engagements} kind="engagements" describe={r => r.clientName + ' · ' + t(r.serviceName)}>
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="data-table">
                 <thead>
-                  <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">
-                    <th scope="col" className="w-9" aria-label={t('Select')} />
-                    <th className="py-3 pr-3 sm:pr-4">{t("Service")}</th>
-                    <th className="hidden md:table-cell py-3 px-4">{t("Cycle")}</th>
-                    <th className="hidden lg:table-cell py-3 px-4">{t("Agent")}</th>
-                    <th className="hidden xl:table-cell py-3 px-4">{t("Contract Start")}</th>
-                    <th className="hidden sm:table-cell py-3 px-4">{t("Expiration")}</th>
-                    <th className="py-3 px-2 sm:px-4">{t("Progress")}</th>
-                    <th className="py-3 pl-2 sm:px-4">{t("Status")}</th>
-                    {canManageContracts && <th className="hidden sm:table-cell py-3 pl-4 text-right">{t("Action")}</th>}
+                  <tr>
+                    <th scope="col" className="cell-check"><SelectAllCheck /></th>
+                    <th scope="col">{t("Service")}</th>
+                    <th scope="col" className="hidden md:table-cell">{t("Cycle")}</th>
+                    <th scope="col" className="hidden lg:table-cell">{t("Agent")}</th>
+                    <th scope="col" className="hidden xl:table-cell">{t("Contract start")}</th>
+                    <th scope="col" className="hidden sm:table-cell">{t("Contract end")}</th>
+                    <th scope="col">{t("Progress")}</th>
+                    <th scope="col">{t("Status")}</th>
+                    {canManageContracts && <th scope="col" className="cell-actions hidden sm:table-cell"><span className="sr-only">{t("Actions")}</span></th>}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#F1EFF5] text-sm">
+                <tbody>
                   {clientData.engagements.map((eng) => (
                     <tr key={eng.id}>
-                      <td className="w-9 pl-4"><RowCheck row={eng} /></td>
-                      <td className="py-3.5 pr-3 sm:pr-4">
-                        <p className="font-semibold text-[#1E1926]">{t(eng.serviceName)}</p>
-                        <p className="text-xs text-[#766E84] md:hidden">
+                      <td className="cell-check"><RowCheck row={eng} /></td>
+                      <td>
+                        <p className="font-semibold text-ink">{t(eng.serviceName)}</p>
+                        <p className="text-xs text-muted md:hidden">
                           {t(eng.cycleLabel)}<span className="sm:hidden"> · {formatDate(eng.contractEnd)}</span>
                         </p>
                       </td>
-                      <td className="hidden md:table-cell py-3.5 px-4 text-xs text-[#5A5268]">{t(eng.cycleLabel)}</td>
-                      <td className="hidden lg:table-cell py-3.5 px-4 text-xs text-[#3E374B]">
+                      <td className="hidden md:table-cell">{t(eng.cycleLabel)}</td>
+                      <td className="hidden lg:table-cell">
                         <span className="flex flex-col gap-1">
                           {(eng.owners?.length ? eng.owners : [eng.owner]).filter(Boolean).map((name) => (
                             <PersonChip key={name} name={name} photo={photoByName[name]} />
                           ))}
                         </span>
                       </td>
-                      <td className="hidden xl:table-cell py-3.5 px-4 text-xs text-[#5A5268] whitespace-nowrap">{formatDate(eng.contractStart)}</td>
-                      <td className="hidden sm:table-cell py-3.5 px-4 text-xs text-[#5A5268] whitespace-nowrap">{formatDate(eng.contractEnd)}</td>
-                      <td className="py-3.5 px-2 sm:px-4">
-                        <Link to={`/services?progress=${encodeURIComponent(eng.id)}`} className="block rounded-lg p-1 hover:bg-[#E6F4F2]"
+                      <td className="hidden xl:table-cell whitespace-nowrap tabular-nums">{formatDate(eng.contractStart)}</td>
+                      <td className="hidden sm:table-cell whitespace-nowrap tabular-nums">{formatDate(eng.contractEnd)}</td>
+                      <td>
+                        <Link to={`/services?progress=${encodeURIComponent(eng.id)}`} className="block rounded-lg p-1 hover:bg-teal-soft"
                           aria-label={t`Track progress for ${eng.clientName} · ${t(eng.serviceName)}`}>
                           <ProgressSummary percent={eng.progress?.percent} />
                         </Link>
                       </td>
-                      <td className="py-3.5 pl-2 sm:px-4">
+                      <td>
                         <StatusBadge
                           label={eng.status}
                           actionLabel={canManageContracts ? t`Edit ${t(eng.serviceName)} for ${eng.clientName}` : undefined}
                           onClick={canManageContracts ? () => openModal('editService', { engagement: eng }) : undefined}
                         />
                       </td>
-                      {canManageContracts && <td className="hidden sm:table-cell py-3.5 pl-4 text-right">
-                        <button type="button" className="text-xs font-semibold text-[#401457] hover:underline"
+                      {canManageContracts && <td className="cell-actions hidden sm:table-cell">
+                        <button type="button" className="rounded-lg px-2 py-1 text-sm font-semibold text-brand-text hover:bg-brand-softer cursor-pointer"
                           onClick={() => openModal('editService', { engagement: eng })}>{t("Edit contract")}</button>
                       </td>}
                     </tr>
@@ -435,11 +440,11 @@ export default function ClientDetailPage() {
 
       {/* TAB 3: DOCUMENTS */}
       {visibleTab === 'documents' && (
-        <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
             <div>
-              <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Required Document Checklist")}</h3>
-              <p className="text-xs text-[#766E84]">
+              <h3 className="text-base font-semibold text-ink">{t("Document checklist")}</h3>
+              <p className="mt-0.5 text-[13px] text-muted">
                 {t`${clientData.receivedDocs} received, ${clientData.outstandingDocs} outstanding for ${client.companyName}.`}
               </p>
             </div>
@@ -449,45 +454,45 @@ export default function ClientDetailPage() {
           </div>
           <SelectableList rows={clientData.documents} kind="documents" describe={r => r.clientName + ' · ' + t(r.documentName)}>
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="data-table">
                 <thead>
-                  <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">
-                    <th scope="col" className="w-9" aria-label={t('Select')} />
-                    <th className="py-3 pr-3 sm:pr-4">{t("Required Document")}</th>
-                    <th className="hidden md:table-cell py-3 px-4">{t("Service")}</th>
-                    <th className="hidden lg:table-cell py-3 px-4">{t("File")}</th>
-                    <th className="hidden xl:table-cell py-3 px-4">{t("Received Date")}</th>
-                    <th className="hidden sm:table-cell py-3 px-4">{t("Status")}</th>
-                    <th className="py-3 pl-2 sm:pl-4 text-right">{t("Update")}</th>
+                  <tr>
+                    <th scope="col" className="cell-check"><SelectAllCheck /></th>
+                    <th scope="col">{t("Document")}</th>
+                    <th scope="col" className="hidden md:table-cell">{t("Service")}</th>
+                    <th scope="col" className="hidden lg:table-cell">{t("File")}</th>
+                    <th scope="col" className="hidden xl:table-cell">{t("Received")}</th>
+                    <th scope="col" className="hidden sm:table-cell">{t("Status")}</th>
+                    <th scope="col" className="cell-actions">{t("Update status")}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#F1EFF5] text-sm">
+                <tbody>
                   {clientData.documents.map((doc) => (
                     <tr key={doc.id}>
-                      <td className="w-9 pl-4"><RowCheck row={doc} /></td>
-                      <td className="py-3.5 pr-3 sm:pr-4">
-                        <p className="font-semibold text-[#1E1926]">{doc.documentName}</p>
-                        <p className="text-xs text-[#766E84] md:hidden">{t(doc.serviceName)}</p>
+                      <td className="cell-check"><RowCheck row={doc} /></td>
+                      <td>
+                        <p className="font-semibold text-ink">{doc.documentName}</p>
+                        <p className="text-xs text-muted md:hidden">{t(doc.serviceName)}</p>
                         {doc.hasAttachment && (
-                          <button type="button" className="break-all text-left text-xs text-[#401457] hover:underline lg:hidden" onClick={() => downloadDocument(doc.id)}>
+                          <button type="button" className="break-all text-left text-xs text-brand-text hover:underline lg:hidden" onClick={() => downloadDocument(doc.id)}>
                             {doc.fileName}
                           </button>
                         )}
                       </td>
-                      <td className="hidden md:table-cell py-3.5 px-4 text-xs text-[#5A5268]">{t(doc.serviceName)}</td>
-                      <td className="hidden lg:table-cell py-3.5 px-4 text-xs text-[#5A5268]">{doc.hasAttachment ? (
-                        <button type="button" className="text-[#401457] hover:underline" onClick={() => downloadDocument(doc.id)}>
+                      <td className="hidden md:table-cell">{t(doc.serviceName)}</td>
+                      <td className="hidden lg:table-cell">{doc.hasAttachment ? (
+                        <button type="button" className="text-brand-text hover:underline" onClick={() => downloadDocument(doc.id)}>
                           {doc.fileName}
                         </button>
                       ) : doc.fileName || '—'}</td>
-                      <td className="hidden xl:table-cell py-3.5 px-4 text-xs text-[#5A5268] whitespace-nowrap">{formatDate(doc.receivedDate)}</td>
-                      <td className="hidden sm:table-cell py-3.5 px-4"><StatusBadge label={doc.status} /></td>
-                      <td className="py-3.5 pl-2 sm:pl-4 text-right">
+                      <td className="hidden xl:table-cell whitespace-nowrap tabular-nums">{doc.receivedDate ? formatDate(doc.receivedDate) : '—'}</td>
+                      <td className="hidden sm:table-cell"><StatusBadge label={doc.status} /></td>
+                      <td className="cell-actions">
                         <select
                           aria-label={t`Status for ${doc.documentName}`}
                           value={doc.status}
                           onChange={(e) => updateDocument(doc.id, { status: e.target.value })}
-                          className="text-xs border border-[#E5E1ED] rounded-lg px-2 py-1 bg-white text-[#2D2638]"
+                          className="h-8 cursor-pointer rounded-lg border border-line bg-field px-2 text-xs font-medium text-ink hover:border-line-strong"
                         >
                           <option value="Received">{t("Received")}</option>
                           <option value="Pending">{t("Pending")}</option>
@@ -505,36 +510,39 @@ export default function ClientDetailPage() {
 
       {/* TAB 4: TASKS */}
       {visibleTab === 'tasks' && (
-        <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
             <div>
-              <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Tasks")}</h3>
-              <p className="text-xs text-[#766E84]">{t`Track employee responsibilities and deadlines for ${client.companyName}.`}</p>
+              <h3 className="text-base font-semibold text-ink">{t("Tasks")}</h3>
+              <p className="mt-0.5 text-[13px] text-muted">{t`Track employee responsibilities and deadlines for ${client.companyName}.`}</p>
             </div>
             {activeRole.permissions.tasksAssign && <PrimaryButton onClick={() => openModal('createTask', { clientId: client.id })}>
               <Plus className="w-4 h-4" /> {t("New task")}
             </PrimaryButton>}
           </div>
           <SelectableList rows={clientData.tasks} kind="tasks" describe={r => [r.title, r.clientName, t(r.status)].filter(Boolean).join(' · ')}>
-            <div className="divide-y divide-[#F1EFF5]">
+            <div className="divide-y divide-line-soft">
               {clientData.tasks.length === 0 ? (
-                <p className="text-xs text-[#766E84] py-4">{t("No tasks assigned to this client.")}</p>
+                <p className="px-5 py-10 text-center text-sm text-muted">{t("No tasks assigned to this client.")}</p>
               ) : (
                 clientData.tasks.map((task) => (
-                  <div key={task.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
-                    <RowCheck row={task} />
-                    <div>
-                      <p className="text-sm font-semibold text-[#1E1926]">{task.title}</p>
-                      <p className="text-xs text-[#766E84]">
-                        {task.assignee} {t("• Due")} {formatDate(task.dueFullDate)} • {t(task.serviceName)}
-                      </p>
+                  <div key={task.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                    <div className="flex min-w-0 flex-1 basis-64 items-center gap-3">
+                      <RowCheck row={task} />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-ink">{task.title}</p>
+                        <p className="text-xs text-muted">
+                          {task.assignee} {t("• Due")} {formatDate(task.dueFullDate)} • {t(task.serviceName)}
+                        </p>
+                      </div>
                     </div>
                     <div className="flex items-center gap-2.5">
                       <StatusBadge label={task.isOverdue ? 'Overdue' : task.priority} />
                       <select
                         value={task.status}
                         onChange={(e) => updateTask(task.id, { status: e.target.value })}
-                        className="text-xs border border-[#E5E1ED] rounded-lg px-2.5 py-1.5 bg-white text-[#2D2638]"
+                        aria-label={t`Status for ${task.title}`}
+                        className="h-8 cursor-pointer rounded-lg border border-line bg-field px-2 text-xs font-medium text-ink hover:border-line-strong"
                       >
                         <option value="Not Started">{t("Not Started")}</option>
                         <option value="In Progress">{t("In Progress")}</option>
@@ -552,14 +560,14 @@ export default function ClientDetailPage() {
 
       {/* TAB 5: COMMUNICATION */}
       {visibleTab === 'communication' && (
-        <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
             <div>
-              <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Call & meeting notes")}</h3>
-              <p className="text-xs text-[#766E84]">{t("What was discussed, what the client asked for, and when to follow up.")}</p>
+              <h3 className="text-base font-semibold text-ink">{t("Call & meeting notes")}</h3>
+              <p className="mt-0.5 text-[13px] text-muted">{t("What was discussed, what the client asked for, and when to follow up.")}</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              <Link to={`/communications?view=chat&client=${encodeURIComponent(client.id)}`} className="text-sm font-semibold text-[#401457] hover:underline">
+              <Link to={`/communications?view=chat&client=${encodeURIComponent(client.id)}`} className="text-sm font-semibold text-brand-text hover:underline">
                 {t("Client messages")}
               </Link>
               <PrimaryButton onClick={() => openModal('logInteraction', { clientId: client.id })}>
@@ -568,27 +576,29 @@ export default function ClientDetailPage() {
             </div>
           </div>
           <SelectableList rows={clientData.communications} kind="communications" describe={r => r.clientName + ' · ' + r.summary}>
-            <div className="divide-y divide-[#F1EFF5]">
+            <div className="divide-y divide-line-soft">
               {clientData.communications.length === 0 ? (
-                <p className="text-xs text-[#766E84] py-4">{t("No notes yet.")}</p>
+                <p className="px-5 py-10 text-center text-sm text-muted">{t("No notes yet.")}</p>
               ) : (
                 clientData.communications.map((c) => (
-                  <div key={c.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div key={c.id} className="flex flex-col justify-between gap-3 px-5 py-4 sm:flex-row sm:items-center">
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
                     <RowCheck row={c} />
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-[#1E1926]">{c.summary}</span>
-                        <span className="text-[11px] font-medium text-[#766E84]">({c.channel})</span>
+                        <span className="text-sm font-semibold text-ink">{c.summary}</span>
+                        <span className="text-[11px] font-medium text-muted">({c.channel})</span>
                       </div>
-                      <p className="text-xs text-[#5A5268] mt-1">{c.meetingNotes}</p>
+                      <p className="text-xs text-body mt-1">{c.meetingNotes}</p>
                       {c.pendingRequest && (
-                        <p className="text-xs text-[#9A6314] font-medium mt-1">
+                        <p className="text-xs text-warning font-medium mt-1">
                           {t("Pending request:")} {c.pendingRequest}
                         </p>
                       )}
-                      <p className="text-[11px] text-[#8E869C] mt-1">
+                      <p className="text-[11px] text-faint mt-1">
                         {c.employee} • {formatDate(c.date)}
                       </p>
+                    </div>
                     </div>
                     <StatusBadge
                       label={c.statusType === 'followup' ? t`Follow-up ${formatDate(c.followUpFullDate, false, c.followUpDate)}` : c.status}
@@ -604,11 +614,11 @@ export default function ClientDetailPage() {
 
       {/* TAB 6: BILLING */}
       {visibleTab === 'billing' && (
-        <div className="bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
             <div>
-              <h3 className="text-[16px] font-bold text-[#1E1926]">{t("Invoices & Payments")}</h3>
-              <p className="text-xs text-[#766E84]">
+              <h3 className="text-base font-semibold text-ink">{t("Invoices and payments")}</h3>
+              <p className="mt-0.5 text-[13px] text-muted">
                 {t`Total outstanding balance: ${formatMoney(clientData.outstandingAmount)}`}
               </p>
             </div>
@@ -626,38 +636,38 @@ export default function ClientDetailPage() {
           </div>
           <SelectableList rows={clientData.invoices} kind="billing" describe={r => r.id + ' · ' + r.clientName + ' · ' + t(r.status)}>
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="data-table">
                 <thead>
-                  <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">
-                    <th scope="col" className="w-9" aria-label={t('Select')} />
-                    <th className="py-3 pr-3 sm:pr-4">{t("Invoice")}</th>
-                    <th className="hidden md:table-cell py-3 px-4">{t("Service")}</th>
-                    <th className="hidden sm:table-cell py-3 px-4">{t("Due Date")}</th>
-                    <th className="hidden lg:table-cell py-3 px-4 text-right">{t("Total")}</th>
-                    <th className="py-3 px-2 sm:px-4 text-right">{t("Balance")}</th>
-                    <th className="hidden sm:table-cell py-3 px-4">{t("Status")}</th>
-                    <th className="py-3 pl-2 sm:pl-4 text-right">{t("Action")}</th>
+                  <tr>
+                    <th scope="col" className="cell-check"><SelectAllCheck /></th>
+                    <th scope="col">{t("Invoice")}</th>
+                    <th scope="col" className="hidden md:table-cell">{t("Service")}</th>
+                    <th scope="col" className="hidden sm:table-cell">{t("Due date")}</th>
+                    <th scope="col" className="cell-num hidden lg:table-cell">{t("Total")}</th>
+                    <th scope="col" className="cell-num">{t("Balance")}</th>
+                    <th scope="col" className="hidden sm:table-cell">{t("Status")}</th>
+                    <th scope="col" className="cell-actions"><span className="sr-only">{t("Actions")}</span></th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#F1EFF5] text-sm">
+                <tbody>
                   {clientData.invoices.map((inv) => (
                     <tr key={inv.id}>
-                      <td className="w-9 pl-4"><RowCheck row={inv} /></td>
-                      <td className="py-3.5 pr-3 sm:pr-4">
-                        <p className="font-semibold text-[#1E1926]">{inv.id}</p>
-                        <p className="text-xs text-[#766E84] md:hidden">{t(inv.serviceName)}<span className="sm:hidden"> · {formatDate(inv.dueFullDate)}</span></p>
+                      <td className="cell-check"><RowCheck row={inv} /></td>
+                      <td>
+                        <p className="font-semibold text-ink">{inv.id}</p>
+                        <p className="text-xs text-muted md:hidden">{t(inv.serviceName)}<span className="sm:hidden"> · {formatDate(inv.dueFullDate)}</span></p>
                         <StatusBadge label={inv.status} className="mt-1 sm:hidden" />
                       </td>
-                      <td className="hidden md:table-cell py-3.5 px-4 text-xs text-[#5A5268]">{t(inv.serviceName)}</td>
-                      <td className="hidden sm:table-cell py-3.5 px-4 text-xs text-[#5A5268] whitespace-nowrap">{formatDate(inv.dueFullDate)}</td>
-                      <td className="hidden lg:table-cell py-3.5 px-4 text-right font-medium tabular-nums text-[#1E1926]">{formatMoney(inv.total)}</td>
-                      <td className="py-3.5 px-2 sm:px-4 text-right font-semibold tabular-nums text-[#1E1926]">{formatMoney(inv.balance)}</td>
-                      <td className="hidden sm:table-cell py-3.5 px-4"><StatusBadge label={inv.status} /></td>
-                      <td className="py-3.5 pl-2 sm:pl-4 text-right">
+                      <td className="hidden md:table-cell">{t(inv.serviceName)}</td>
+                      <td className="hidden sm:table-cell whitespace-nowrap tabular-nums">{formatDate(inv.dueFullDate)}</td>
+                      <td className="cell-num hidden lg:table-cell">{formatMoney(inv.total)}</td>
+                      <td className="cell-num font-semibold text-ink">{formatMoney(inv.balance)}</td>
+                      <td className="hidden sm:table-cell"><StatusBadge label={inv.status} /></td>
+                      <td className="cell-actions">
                         <button
                           type="button"
                           onClick={() => openModal('recordPayment', { invoiceId: inv.id })}
-                          className="text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
+                          className="rounded-lg px-2 py-1 text-sm font-semibold text-brand-text hover:bg-brand-softer cursor-pointer"
                         >
                           {inv.balance > 0 ? t("Record payment") : t("View receipt")}
                         </button>

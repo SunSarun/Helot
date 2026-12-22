@@ -2,6 +2,290 @@
 
 Entries are newest first. Earlier work was reconstructed on December 18, 2026 from the conversation and working tree. Exact completion times for those entries were unavailable.
 
+## 2026-12-22 16:53 ICT — Install script for Ubuntu, Arch Linux and Alpine Linux (no image change)
+
+**Prompt** “can you create bash set script for Ubuntu, Archlinux and Alpine linux. that use curl to fetch set, then it prompt to .env config set. run on machine directly. thank”
+
+**Added** `install.sh`: `curl … | sudo bash` asks for the settings, writes `/opt/helot/.env`, installs PostgreSQL, a cache, nginx and Python from the distribution, builds the UI and runs Helot as systemd or OpenRC services, without Docker. Running it again updates. It also installs a `helot` command (status, restart, logs, admin). Guide: `docs/install.md`; linked from both READMEs.
+
+**Checks** ShellCheck clean. In throwaway containers booting systemd or OpenRC (Ubuntu 24.04 and 26.04, Arch, Alpine 3.23), through `curl | bash` on a pseudo-terminal with wrong answers mixed in: install, sign-in, workspace, 30 MB upload, Khmer and Chinese PDF fonts, file permissions, refused broken update, update with a changed port, kept passwords and data, `.env` edit plus restart, and a restart of the machine all pass. Ubuntu 26.04 first installed the published `slop` branch from GitHub; the others the working tree. Found and fixed there: `su` refuses Arch's service accounts (now `runuser`). Not tested: real hardware, ARM, email sending, an external `HELOT_DATABASE_URL`.
+
+**Status** Not committed or pushed, so the documented `curl` address does not work yet. No image changed, so nothing was rebuilt; test containers and images removed.
+
+## 2026-12-22 16:23 ICT — Every setting in the root .env (release 0.1.7: API and UI)
+
+**Prompt** “can you make sure all config is store in the .env”
+
+**Before** `.env` set 7 of the stack's settings. About 25 more lived only as defaults inside `compose.run.yml` and `compose.yml`; `core-system/config.toml` named the variable holding the database URL; the API and Stalwart ports were tied to 127.0.0.1 in the Compose file with no setting (unlike the UI's `HELOT_UI_BIND`); and the Vite dev server read its API address only from the shell.
+
+**Changed**
+- `.env` now sets every setting, at the value in effect before, in commented groups: passwords, database, cache, addresses and ports, upload folder, web and sign-in, Telegram, email campaigns, images, UI dev server. The 7 existing lines were copied byte for byte (no value was printed), and the two admin notes, which no code reads, sit at the end. Still mode 600 and ignored by Git.
+- `.env.example` (new, committed): the same 32 settings with defaults and comments, no secrets. README, deployment and build guides start from `cp .env.example .env`.
+- `compose.run.yml`: `HELOT_API_BIND` and `HELOT_STALWART_BIND` (default 127.0.0.1); a header says settings come from `.env` and which fixed values are container wiring.
+- `core-system/config.toml` removed: `crm/config.py` reads `HELOT_DATABASE_URL` directly (the legacy `SHALOM_DATABASE_URL` still works) and `HELOT_DB_CONFIG` is gone. `test_project_names.py` updated; it also checks the startup error when no connection is configured.
+- `ui/vite.config.js` reads its `VITE_` settings from the root `.env` (`envDir` + `loadEnv`). Only `VITE_` names are loaded, so no password can reach the UI; a value set in the shell still wins; Docker builds have no `.env`, so the defaults apply there.
+- Left out on purpose, and documented in system_design “Where settings live”: wiring between containers, tuning that ships with the images (Gunicorn workers, nginx size limits, Redis memory cap), settings admins change in the CRM (Telegram bot token, email sender), Stalwart's own configuration, and test or direct-run values.
+
+**Proof nothing changed** Fingerprints of every service's resolved Compose configuration (run and build files, all profiles) were identical before and after. The new API container sees the same settings (cache on, PostgreSQL password set, database URL empty). The UI build produces the same bundle as 0.1.6.
+
+**Files** `.env` (local, not in Git), `.env.example` (new), `compose.run.yml`, `compose.yml`, `core-system/crm/config.py`, `core-system/config.toml` (deleted), `core-system/tests/test_project_names.py`, `ui/vite.config.js`, `ui/package.json` and lockfile.
+
+**Docs** `docs/system_design.md` (“Where settings live”, variable table, database settings without TOML, Vite proxy, file lists), `README.md`, `docs/deployment.md`, `docs/build.md`, `core-system/README.md`, `core-system/api/README.md`, `ui/README.md`, `Agent/DOCUMENTATION.md` (settings rule, variables, versions).
+
+**Version** API and UI 0.1.7: built `helot-crm-api:0.1.7` and `helot-crm-ui:0.1.7` (= latest) and recreated `core-system`, `telegram-bot`, `tax-calendar-sync` and `ui`: all running, API and UI healthy, labelled 0.1.7, no restarts and no errors in their logs; `/api/health` 200 direct and through the UI; published ports unchanged (127.0.0.1:5001 and 127.0.0.1:80). `db`, `redis` and `stalwart` are the same containers as before (not recreated). Removed `helot-crm-api:0.1.1` and `helot-crm-ui:0.1.6`. The PostgreSQL image stays 0.1.1.
+
+**Checks**
+- Backend suite on a scratch database: 60 tests pass. UI lint of the changed config and production build.
+- The computer rebooted during the first test run (16:15 ICT); every container came back healthy by itself. The leftover `helot_tests` database was dropped, the run repeated on a fresh one, and that was dropped afterwards.
+
+**Status** Completed and deployed. Not committed: the 0.1.1–0.1.7 work is all uncommitted on `slop`.
+
+**Next**
+- Add new settings the way `Agent/DOCUMENTATION.md` (“Settings”) describes.
+- Waiting on the user: whether to back up the live database and fix its old sample rows (24 task names, one repeated contact), and whether to commit.
+
+## 2026-12-22 08:44 ICT — Language and dark mode on the sign-in pages, sign-in redesign (UI release 0.1.6)
+
+**Prompt** “please add language and dark mode in the log in form and redesign the UI and look. thank”
+
+**How it was checked** Headless Chromium against a scratch API and database (`helot_e2e`, preview seed): sign-in, invitation, consultation request and the Telegram page at 1440, 1280×720, 1024, 768 and 390 px, light and dark, in English, Khmer and Chinese; a new end-to-end test of the preferences; the earlier suites; then the live page on port 80, signed out only.
+
+**Added: language and dark mode on the sign-in pages**
+- `AuthPreferences` (new, `components/layout/AuthPreferences.jsx`) at the top right of sign-in, invitation and consultation request: a language menu with each language's own name (English, ខ្មែរ, 简体中文) and the moon/sun button.
+- Signed out, a choice applies at once and stays after a reload (`rememberLanguage` → `helot-language`, `rememberTheme` → `helot-theme`; `index.html` paints the theme before first draw).
+- Signing in (password or invitation) saves the choice to the account, so the workspace opens the way the sign-in page looked, with no flash of the old language or theme. Picks are held per tab (`sessionStorage` `helot-signin-picks`, `lib/signinPicks.js`): a choice left on a shared computer is not saved into the next person's account, and nothing a previous account left in the browser is copied into another account.
+- The top-bar and Settings language menus now switch the page at once and save in the background (`chooseLanguage`), as the theme already did; the account's language comes back if the save fails.
+- Language store in `locales/language.js` (`useBrowserLanguage`, `rememberLanguage`, `useLanguageChoice`, `chooseLanguage`); `lib/theme.js` adds `useStoredTheme`, and `rememberTheme` now tells listeners; `LanguageProvider` reads both and gives menus `selected`.
+
+**Redesigned: sign-in pages**
+- From 960 px: a brand panel (the photo under a plum gradient, the wordmark, the headline “Everything for your tax and business services, in one place.” and three points) beside a centred form. Narrower: the form alone under the wordmark, with a soft plum glow at the top.
+- Form: larger title and lead line, 44 px fields and button, a clear focus ring, one line under the form to switch page (“New client? Request a consultation”, “Already have an account? Sign in”) and a copyright footer. The consultation request form is wider, in two columns; its confirmation shows a check tile.
+- Khmer headings get taller lines; the Chinese headline breaks at its comma instead of inside a word. The Telegram page (`/tg`) keeps its look.
+- Khmer and Chinese for the 6 new texts.
+
+**Fixed: Chinese characters in mixed typefaces**
+- The Chinese font subset (`public/fonts/noto-sans-sc-ui.woff2`) lacked 257 of the 665 characters the Chinese translation uses (站, 英, 棉, 这, 是, 国 …), so browsers drew them in a system font beside Noto Sans SC. Rebuilt from the same OFL source (Noto Sans SC 2.004, variable weight 100–900): all 822 characters the interface uses, 194 kB (was 117 kB).
+- `ui/scripts/subset-chinese-font.py` (new) rebuilds it from the translations and the code and stops if a character is missing; the command is in `ui/README.md` (“Fonts”). The Khmer font already holds the whole Khmer block.
+
+**Files** UI: `pages/AccessPage.jsx` (rewritten), `components/layout/AuthPreferences.jsx` (new), `lib/signinPicks.js` (new), `lib/theme.js`, `locales/language.js`, `locales/LanguageProvider.jsx`, `locales/LanguageSelect.jsx`, `components/layout/QuickPreferences.jsx`, `pages/SettingsPage.jsx`, `index.css` (sign-in block), `km.json` and `zh-CN.json` (6 keys), `public/fonts/noto-sans-sc-ui.woff2`, `scripts/subset-chinese-font.py` (new), `package.json` and lockfile.
+
+**Docs** `docs/system_design.md` (sign-in pages, choosing the language, language store, fonts, sync rule now 2,258 keys, theme), `docs/user-guide.md` (sign-in page preferences, personal settings), `ui/README.md` (where to choose the language; Fonts), `Agent/DOCUMENTATION.md` (sign-in preferences rule, Chinese font, chunk size, sign-in layout, versions).
+
+**Version** UI only: `ui/package.json` and lockfile 0.1.6; built `helot-crm-ui:0.1.6` (= latest) and recreated the UI container: healthy, labelled 0.1.6, `/api/health` 200 direct and through the UI, the live bundle carries the new styles and script and serves the new Chinese font, and the live sign-in page renders in light, dark and Chinese with no errors. API, workers, PostgreSQL, Redis and Stalwart untouched (API and PostgreSQL images stay 0.1.1). Removed `helot-crm-ui:0.1.5`.
+
+**Checks**
+- UI lint and production build (main chunk 380 kB, 114 kB gzipped); translation scan: none missing.
+- New preferences test, all 17 checks pass: language and theme switch at once on the sign-in page and survive a reload; signing in opens the workspace in them with no frame of English or light and saves them to the account; the top-bar language switches at once and saves; after sign-out the sign-in page keeps the last language and theme; a pick in one tab is not carried to another, and someone who picked nothing keeps their own settings. The Settings language also switches at once (56 ms) and saves.
+- Earlier suites pass: release checks, connection notice, glitch probe, tab switching (47 switches clean), selection, upload progress and motion. One motion timing check measured 51 ms against its 50 ms limit once and passed on three reruns (the swap measures 34–46 ms). The selection test now deletes the service request it creates; one left by an earlier run had made it fail.
+- Backend suite not rerun: no backend code changed.
+- Scratch API, database and dev server removed afterwards.
+
+**Status** Completed and deployed. Not committed: the 0.1.1–0.1.6 work is all uncommitted on `slop`, which is level with `origin/slop` at the 0.1.0 commit `e02f79b`.
+
+**Next**
+- Commit or push when the user asks.
+- After adding Chinese text, rebuild the Chinese font (`ui/README.md`, “Fonts”).
+- Waiting on the user: whether to back up the live database and fix its old sample rows (24 task names, one repeated contact).
+
+## 2026-12-22 08:01 ICT — Restyle, label fixes and smooth page changes (UI release 0.1.5)
+
+**Prompt** “ui is a glitchy when move between tab. can you restyle the UI and fix context of label using UI design philosophy like a UI professional. it just doesn't feel like right. everything is all over the place.not sort.thank”
+
+**How it was checked** Headless Chromium against a scratch API and database (`helot_e2e`) loaded with the corrected preview seed: full-page screenshots of all 27 staff and portal pages at 1440 px, then at 390 px, 768 px, in the dark theme and in Khmer (`audit.mjs`); every page, tab, folder and settings section switched while recording remounts, view transitions, layout shift, loading placeholders and page height (`tabs.mjs`); a scan for anything wider than the screen (`overflow.mjs`), all in the session scratchpad.
+
+**Fixed: moving between pages and tabs**
+- **Two pages showed through each other.** The page sat in a React `<ViewTransition>`, which cross-faded old and new pages on every change, tab and folder clicks included. Now the old page goes at once and the new one fades in (`.page-enter`, 0.16 s; none with reduced motion).
+- **Messenger tabs and Files folders restarted their page**, blanking and redrawing it. `FOLLOWED_PARAMS` in `App.jsx` lists the parameters those pages follow themselves (`view`, `thread`, `tab`, `client`; `place`, `folder`). The messenger's panes load with the page, not on the first tab click.
+- **"Loading…" replaced pages you had just seen.** `useWorkspaceData` keeps the last answer per address for the session (`CrmContext` clears it on sign-in and sign-out), so a page opened again shows at once and refreshes quietly. Files keeps the current folder on screen until the next one arrives and dims it only after 0.2 s. Loading lines show only when nothing is on screen (`loading && !data`).
+- **Ticking rows pushed the list down.** The selection actions float at the bottom of the screen (`.bulk-bar`), and tables select all from a checkbox in their header (`SelectAllCheck`) instead of a "Select all N results" line above the rows.
+- Result: no switch remounts a page within itself or runs a view transition; layout shift at most 0.006; no loading placeholders.
+
+**Restyled: one layout everywhere**
+- Shared parts in `components/ui/Primitives.jsx`: `PageHeader`, `KpiRow`/`KpiCard` (icons that match their figure instead of letter badges), `Card`, `CardHeader`, `Toolbar` (search, filters and the result count on one line), `Pagination` and the new `SegmentedTabs`. One `.data-table` style serves every record table: sentence-case 12 px headers, right-aligned tabular amounts, row actions in one column. One set of radii, shadow (`shadow-card`) and spacing; section headings `text-base font-semibold`; the 650 font weight, which Inter does not load and so rendered bold, is 600.
+- Rebuilt on it: Clients, Services, Documents, Tasks (toolbar card, board and list), Billing (one card with **Clients to collect** / **All invoices** tabs), Contacts (one ⋯ menu per row), Consultations, Campaigns, History (a records table and an activity list), User accounts (**Staff** / **Portal logins** tabs, access roles as cards), client detail (key numbers, tables for services, documents and billing, real tabs, rows aligned on Tasks and Notes), Reports (a filters card; the trend chart runs full width, so its last month is no longer cut off), Settings (left-aligned like every other page), Calendar (**Dates this month** shows 12 with **Show all**: the page was 10,630 px tall), the Messages notes log, Dashboard tiles, portal Invoices (Invoices / Receipts tabs, an **Overdue** filter and badge) and portal Documents.
+- Phones: key numbers two a row without icons, tighter table cells, and the status under the name on Clients and User accounts. Nothing is wider than the screen at 390 px or 768 px (User accounts was 2 px wider: screen-reader-only header labels escaped the scrolling table, so `.data-table` is now `position: relative`).
+- Chart legend swatches had no size since the 0.1.1 palette change and did not show; restored.
+
+**Fixed: order and alignment**
+- Billing's total row sat one column to the right of the amounts above it.
+- All invoices newest first; Contacts by company with the primary contact first; staff by name and portal logins by company; recent interactions newest first.
+- Message, consultation update, campaign history and Telegram times read "20 Dec 2026, 9:30 AM" like every other date, or only the time for today (`formatDateTime`).
+
+**Fixed: labels**
+- Form labels in sentence case ("Due date", "Payment history", "Business type"), and clearer names: "Engagement Status" → "Service status", "Contract Expiration Date" → "Contract end date", "Target Due Date" → "Due date", "Reminder Status" → "Reminder".
+- Words that did not fit the page: "Manage reservations" → "Manage consultations"; Campaigns' "Current" status → "Not archived"; "Mailbox server (Stalwart)" → "Email server"; client detail's "approaching deadline" (it counted high-priority or overdue tasks) → "n high priority or overdue"; History's follow-up "Date" → "Logged"; Reports' uppercase filter captions removed.
+- English counts say "1 invoice", not "1 invoices" (`language.js`: a singular noun after a placeholder whose value is 1).
+- Khmer and Chinese for every new or changed label: 1,214 keys, none missing.
+
+**Preview seed** (`database/seeds/preview.sql`; no image contains it)
+- Each active company's second contact (`SAMPLE-CONTACT-N`) repeated its primary contact, so Contacts listed nine people twice. Each is now a different person (`finance@sample-N.example`).
+- Activities were inserted in client order, but History and the dashboard list them by insert order (`created_seq DESC`), so they were jumbled. They are now inserted oldest first.
+- Task titles lower-cased the service name ("Reconcile moc filing inputs"); now "Reconcile MOC Filing inputs".
+
+**Files** UI: `App.jsx`, `index.css`, `lib/useWorkspaceData.js`, `context/CrmContext.jsx`, `locales/language.js`, `LanguageProvider.jsx` (`formatDateTime`), `km.json`, `zh-CN.json`; components `ui/Primitives.jsx`, `ui/SelectableList.jsx`, `ui/DeleteAction.jsx` (a controlled mode for row menus), `ui/DataCharts.css`, `files/FileBrowser.jsx`, `dashboard/DashboardParts.jsx`, `modals/CrmModals.jsx`, `modals/BillingModals.jsx`, `consultations/ConsultationUpdate.jsx`, and heading and shadow clean-ups in `transfer/ExportDialog.jsx`, `transfer/ImportDialog.jsx`, `ui/InvoiceServices.jsx`, `ui/ServiceProgress.jsx`; pages Overview, Clients, ClientDetail, ClientUsersTab, ClientProfileRequest, Services, Documents, Tasks, TaskReportPanel, Billing, DraftInvoices, Contacts, Reservations, Campaigns, Archive, UsersAccess, Reports, Settings, ReceiptLinkSettings, Calendar, Communications (and its CSS), TelegramChat; portal Invoices, Records, Messages, Calendar, Files and Reports. No API or schema change.
+
+**Docs** `docs/system_design.md` (page remount, page layout, tables, `SegmentedTabs`, motion, `formatDateTime`, `/users`), `docs/user-guide.md` (Billing and User accounts tabs, renamed labels, portal Overdue filter, Contacts delete), `docs/deployment.md` (Email server), `Agent/DOCUMENTATION.md` (page restarts, layout and label rules, seed notes, versions).
+
+**Version** UI only: `ui/package.json` and lockfile 0.1.5; built `helot-crm-ui:0.1.5` (= latest) and recreated the UI container: healthy, labelled 0.1.5, `/api/health` 200 direct and through the UI, the live stylesheet carries the new rules, and the sign-in page renders in light and dark with no errors. API, workers, PostgreSQL, Redis and Stalwart untouched (API and PostgreSQL images stay 0.1.1). Removed `helot-crm-ui:0.1.4`.
+
+**Checks**
+- UI lint and production build; translation scan: none missing.
+- Backend suite on a scratch database with the new seed: 60 tests pass.
+- Switching probe above, and screenshots at every width, theme and language reviewed.
+- Earlier suites updated for the new markup (client tabs are `role="tab"`, select-all is a header checkbox, page changes fade instead of crossing over, the import check now waits for the dialog) and all pass: connection notice, glitch probe, selection, motion, release checks and upload progress.
+- Scratch API, database and dev server removed afterwards.
+
+**Status** Completed and deployed. Not committed: the 0.1.1–0.1.5 work is all uncommitted on `slop`. `slop` is level with `origin/slop` at the 0.1.0 commit `e02f79b` (pushed 2026-12-21 21:40 ICT, not from an agent session); nothing newer is pushed.
+
+**Next**
+- Commit or push when the user asks.
+- New pages follow the layout rules in `Agent/DOCUMENTATION.md` (“Page layout and labels”).
+
+## 2026-12-22 04:06 ICT — Upload progress fixes (UI release 0.1.4)
+
+**Prompt** “Can you fix UI for uploading file the progress bar is glitchy. The file name too long make it glitchy. Thank”
+
+**How it was checked** Headless Chromium against a scratch API and database, uploading files with names of about 160 characters over an upload throttled to 400–600 KB/s, sampling every frame (the bar, the elements around it, overflow) and counting React renders through a stand-in DevTools hook (`upload.mjs`, `khmer.mjs` in the session scratchpad).
+
+**Fixed**
+- **The bar stuttered: every progress tick re-rendered the whole app** (115–370 components per tick; progress was `CrmContext` state). New `lib/uploadProgress.js` keeps the upload in a small store; only the bars that show it render (13–74 components per tick, mostly the page's own). It publishes only a new whole percent.
+- **Files: the bar vanished and came back between files**, so the list jumped up and down and the bar restarted at 0 for each file. Now one bar covers all the files: it fills once by bytes across them, stays up between files and reads "2 of 3 · 45% uploaded".
+- **Add a document: a long file name spilled out of the dashed box** (266 px past it, with a sideways scrollbar in the window). The box (`UploadField`) keeps the name on one line and shows the upload inside it, without changing size.
+- **Client portal on a phone: the bar under the upload button pushed the page 608 px wider** with a long name. The bar now has a line of its own under the document row.
+- **The portal's upload button wobbled** as its label counted "Uploading 9%", "Uploading 10%"… It now keeps one size and reads "Uploading…"; the percent is on the bar.
+- **A document's details window showed no progress** (only the card in the corner). Its dashed box shows it in place now.
+- **Messages: the attachment row was swapped for a bar while sending**, and came back for a moment before the message went. The row stays, with the percent beside the name and a thin bar under it.
+- **Task report: a plain browser progress bar**, unlike the others; it uses the shared bar now, and a long report file name stays inside its button.
+- **Bars appeared and vanished abruptly**, pushing the content. They open and close their space smoothly (`.upload-spot`), the fill glides (a transform rather than a width), and a sheen runs across it while the server saves the file. The corner card slides out when done, and it no longer flashes after a window closes with a finished upload.
+- **Long names in general**: `FileName` keeps a name on one line and drops its middle rather than its end, so the type stays visible ("Quarterly_VAT_Reconcil…D_v12.pdf"). It never splits a letter from its marks or a Khmer subscript, shows the full name on hover and gives screen readers the whole name. Percent labels have a fixed width, so nothing shifts as the digits change.
+
+**Files** `lib/uploadProgress.js` (new), `components/ui/UploadProgress.jsx` (rewritten: `FileName`, `UploadStatus`, `UploadTrack`, `UploadSpot`, `UploadField`, `UploadProgress`), `context/CrmContext.jsx` (`changeWithFile`; `uploadProgress`, `inlineUploads`, `showUploadAt` and `driveUpload` removed), `components/files/FileBrowser.jsx`, `components/modals/CrmModals.jsx`, `pages/DocumentsPage.jsx`, `pages/portal/PortalRecords.jsx`, `pages/portal/PortalMessagesPage.jsx`, `pages/TaskReportPanel.jsx`, `index.css` (upload rules in the Motion section), `locales/km.json` and `zh-CN.json` (two unused strings removed). No API or schema change.
+
+**Docs** `docs/system_design.md` (upload progress, Files route, motion), `docs/user-guide.md` (File uploads), `Agent/DOCUMENTATION.md` (upload progress rules, versions).
+
+**Version** UI only: `ui/package.json` and lockfile 0.1.4; built `helot-crm-ui:0.1.4` (= latest) and recreated the UI container: healthy, labelled 0.1.4, `/api/health` 200 direct and through the UI; the live stylesheet has the upload rules and sign-in is fine in light and dark. API, workers, PostgreSQL, Redis and Stalwart untouched (API and PostgreSQL images stay 0.1.1). Removed `helot-crm-ui:0.1.3`.
+
+**Checks**
+- UI lint and build.
+- Upload walk-through, all pass: Files (no blinking between files, the list glides at most 6 px a frame, no overflow, one bar width), Add a document (long name inside the box, bar inside the window, no corner card even as it closes), details window (progress in place), portal desktop and phone (button holds still, row opens smoothly, no overflow), messages desktop and phone (long name inside the composer, which changes size once, when the message is sent), the corner card after leaving Files (fits, stays up between files, slides away), dark theme, reduced motion (nothing animates), every bar visible; Khmer labels and a Khmer file name.
+- Earlier suites: connection notice, selection, import, glitch probe and motion all pass; release checks 28 with the one known script issue.
+- Scratch API, database and dev server removed afterwards.
+
+**Status** Completed and deployed. Not committed (the 0.1.1–0.1.4 work is all uncommitted on `slop`, 1 commit ahead of origin, not pushed).
+
+**Next**
+- Commit or push when the user asks.
+- New upload spots: `startUpload` plus `UploadSpot`/`UploadField`; never progress in React context state.
+
+## 2026-12-22 02:41 ICT — UI glitch fixes and animation (UI release 0.1.3)
+
+**Prompt** “Can you find and fix UI bugs it a little glitchy. Also add animation.thank”
+
+**How the bugs were found** Code review plus a headless Chromium walk-through of the staff workspace, the phone layout and the portal against a scratch API and database, with React development warnings, layout-shift entries, placeholder flashes, scroll positions, remounts and timings recorded (`glitch.mjs`, `probe.mjs` in the session scratchpad).
+
+**Fixed**
+- **Every page remounted whenever anything in its address changed.** Effects: the Campaigns search kept only the first character typed (each keystroke remounted the page and dropped focus); the Contacts client filter remounted the page; closing a task, document, consultation, service progress or note opened from search reset the page (search, filters, scroll); choosing a conversation remounted the messenger and reloaded its inbox. Now `usePageKey` (`App.jsx`) restarts a page only for another path or, in the staff workspace, a push or back/forward with a new query; a replace keeps it, and the messenger's `thread`/`tab`/`client` never count. The Contacts filter now replaces (as the campaign filters do).
+- **“Opening your workspace…” flashed on every first visit to a page.** The page key sat outside the `Suspense` boundary, so each navigation mounted a new boundary and showed its placeholder. The key now sits inside it (`<ViewTransition key>`), so the current page stays until the next is ready; and `usePreloadedPages` downloads the workspace's other pages in idle time after sign-in, so navigation does not wait.
+- **Staff pages could open scrolled down** (hidden until now by that flash). Both layouts scroll a new path to the top in a layout effect, before it is drawn.
+- **The page jumped sideways by the scrollbar's width when a dialog opened or closed** (Modal locks body scroll). `:root` keeps `scrollbar-gutter: stable`.
+- **The theme switched only after the server answered**, re-rendering the whole workspace, with elements that have colour transitions fading at their own pace. New `lib/theme.js`: `chooseTheme` shows the theme at once and saves in the background (reverts if the save fails), used by the top-bar toggle and Settings; `paintTheme` cross-fades the page with `document.startViewTransition` and `.theme-switching`.
+- **A reload flashed the other theme** for anyone whose choice differs from their device (the app used the device setting until the account loaded). The account's theme is remembered in `localStorage` `helot-theme`; an inline script in `index.html` applies it before first paint and `LanguageProvider` uses it until the account loads.
+
+**Animation** (all off with reduced motion; Motion section at the end of `index.css`)
+- Pages cross over: React's `<ViewTransition enter="page-enter" exit="page-exit" update="none">`: the old page fades out, the new one fades and rises in; changes inside a page (filters, typing, conversations) do not animate.
+- Dialogs fade in and rise (`.modal-overlay`, `.modal-panel`); popovers and menus pop in (`.workspace-popover`, `.menu-pop` on RowMenu and TransferMenu); toasts and the upload card slide in, and toasts slide out (`dismissToast` marks them `leaving` for 180 ms); the phone navigation drawer slides in over a fading backdrop; theme changes cross-fade.
+- Sidebar links, toolbar buttons, search results, messenger tabs and theme choices ease their hover and selected colours.
+
+**Files** `App.jsx`, `lib/theme.js` (new), `index.html`, `index.css`, `locales/LanguageProvider.jsx`, `context/CrmContext.jsx`, `components/layout/WorkspaceLayout.jsx`, `PortalLayout.jsx`, `QuickPreferences.jsx`, `components/ui/Primitives.jsx`, `RowMenu.jsx`, `UploadProgress.jsx`, `components/transfer/TransferMenu.jsx`, `pages/ContactsPage.jsx`, `pages/SettingsPage.jsx`. No API or schema change.
+
+**Docs** `docs/system_design.md` (lazy pages and preloading, page remount, theming, motion), `Agent/DOCUMENTATION.md` (page restarts, theme, motion, loading, versions).
+
+**Version** UI only: `ui/package.json` and lockfile 0.1.3; built `helot-crm-ui:0.1.3` (= latest) and recreated the UI container: healthy, labelled 0.1.3, `/api/health` 200 direct and through the UI; the live page serves the theme script and the motion rules, and sign-in is fine in light and dark. API, workers, PostgreSQL, Redis and Stalwart untouched (API and PostgreSQL images stay 0.1.1). Removed `helot-crm-ui:0.1.2`.
+
+**Checks**
+- UI lint and build.
+- Chromium against a scratch API and database (both removed), on the dev server and again on the production build: glitch walk-through clean apart from expected notes (the 401 before sign-in; clicking the page already open); targeted probe: no glitches (campaign search keeps “abc” and focus; Contacts, closing a task and switching conversations keep the page; the same task reopens from search); motion and theme: all pass (transitions on page changes only, not while typing or switching conversations; pages start at the top; no sideways jump; dialog, popover, menu, toast in/out and drawer animate; theme switches in about 60 ms even with a 2 s server and survives a reload with no flash; reduced motion: nothing moves and the theme swaps at once; pages preload; the portal never downloads staff pages; no console warnings); connection notice 32/32; release checks 28 with the one known script issue; selection and import checks pass.
+
+**Status** Completed and deployed. Not committed (the 0.1.1–0.1.3 work is all uncommitted on `slop`, 1 commit ahead of origin, not pushed).
+
+**Next**
+- Commit or push when the user asks.
+- New filters or address tidying must use `setParams(…, { replace: true })`; new pages register with `page(…)` in `App.jsx`; new animations go in the Motion section, inside the reduced-motion guard.
+- Not changed: Inter still loads from Google Fonts (`display=swap`), so a first visit can reflow text when it arrives; self-hosting it like the Noto fonts would remove that.
+
+## 2026-12-22 02:07 ICT — Connection lost notice at the top centre (UI release 0.1.2)
+
+**Prompt** “Can you move the reconnect notification to top, middle. Thank”
+
+**Change** The Connection lost notice (signed-in session, server lost, changes locked) moves from the bottom-right toast stack to the top centre of the page, just under the top bar. Its card and wording are unchanged.
+- `components/layout/ConnectionNotice.jsx` renders its own holder: an always-present live region (`.connection-notice`), so the notice is still announced once when it appears; the countdown stays `aria-live="off"`. Both layouts (`WorkspaceLayout.jsx`, `PortalLayout.jsx`) render it right after the header instead of inside the toast stack.
+- `index.css`: the holder is sticky at `top: 70px` (the header's height) with zero height and `display: flow-root`, so the card's 12px margin cannot push the page down. The card is 26rem wide (full width less 16px a side on phones), centred over the page beside the sidebar, stays under the top bar as the page scrolls, and slides in (no motion with reduced motion).
+- Layers: the notice is z-70, above dialogs. `.workspace-toolbar:has(.workspace-popover)` raises the header to z-80 while one of its menus is open, so search results, reminders and the account menu draw over the notice.
+- Dialogs open below the notice: while it shows, it sets `--connection-notice-bottom` on `<html>` (ResizeObserver, offsets so the slide-in does not skew it). `.modal-overlay` (added to the `Modal` backdrop in `components/ui/Primitives.jsx`) pads its top to that + 12px, and the dialog is capped to the space left (`max-h-[90vh]` → `max-h-[min(90vh,100%)]`). Without the notice, dialogs are where they were.
+- Found while checking: at the top centre, the notice had covered the title and close button of tall dialogs such as New client; the dialog change above fixes it.
+
+**Docs** `docs/user-guide.md` (When the server is unavailable). `docs/system_design.md`: layout, `Modal` primitive, ARIA list, and the backend-offline and local-development passages, which still described the 503 page for every outage (out of date since the 18:26 change on 21 December). `Agent/DOCUMENTATION.md`: connection notice and versions.
+
+**Version** UI only: `ui/package.json` and its lockfile 0.1.2; built `helot-crm-ui:0.1.2` (= latest) and recreated the UI container: healthy, labelled 0.1.2, `/api/health` 200 direct and through the UI. The API, workers, PostgreSQL, Redis and Stalwart were not restarted; the API and PostgreSQL images stay at 0.1.1. Removed the superseded `helot-crm-ui:0.1.1`.
+
+**Checks**
+- UI lint and build; `git diff --check` clean.
+- Chromium against a scratch API and database (both removed afterwards): 30 notice checks pass, no page errors. Covered: position at 1440, 1280 and 390 px, light and dark, staff and portal; no page shift; stays under the top bar on scroll; search box uncovered; reminders and account menus over it; dialogs below it with their close button clear, including a dialog already open when the connection drops (typed text kept); save locked; on reconnect the notice goes, the restored toast shows bottom right and dialogs are back in place.
+- Release checks 28 pass with the one known script issue; selection and import checks pass.
+- Live: the served CSS has the new rules; sign-in page fine in light and dark, no page errors.
+
+**Status** Completed and deployed. Not committed (branch `slop` is 1 commit ahead of origin, not pushed; the 0.1.1 palette work is also uncommitted).
+
+**Next**
+- Commit or push when the user asks.
+- New overlays above z-50 should keep clear of the notice the way `Modal` does, or sit under it.
+
+## 2026-12-21 23:26 ICT — Colour scheme redesign that keeps the purple (release 0.1.1)
+
+**Prompt** “can you redesign the the color scheme bu keep the purple. thank”
+
+**Objective** A fresh, consistent palette around the brand plum `#401457`, with one source of truth for both light and dark mode.
+
+**Design** Values chosen in OKLCH (hue 311 for plum, 75 for the neutrals), every text colour checked for WCAG AA on its backgrounds:
+- plum kept for buttons, links, selection and the sidebar, which is now a plum gradient (`#45175E` → `#2C0C3D`);
+- warm “porcelain” neutrals (canvas `#F8F5F2`, lines `#E6E1DB`) replace the lavender greys;
+- a gold accent (`#ECB84E` on `#2C1D36`) for sidebar badges, a marker on the current page and the portal greeting's button;
+- status colours retuned (success, teal, warning, danger, info, orange), each as text, soft background, line and solid;
+- a dark mode with plum-tinted surfaces; large plum panels use separate `banner` tokens, so they stay deep there.
+
+**How**
+- `ui/src/index.css`: `@theme static` with 68 colour tokens (plus `white` and `black`). Tailwind's default palette is switched off (`--color-*: initial`). Component CSS uses `var(--color-…)`.
+- `ui/src/appearance.css`: rewritten as the dark values of the same tokens; the 82 `[class~="…"]` overrides for chosen hex classes are gone, so dark mode now covers every colour.
+- 69 UI files and `ui/index.html`: about 2,200 hex classes (`text-[#766E84]`, `bg-white`, `plum-*`, chart `amber-500`…) replaced with token classes (`text-muted`, `bg-surface`, `bg-brand-soft`, `bg-warning-solid`…) by a role-aware script. No hex or default-palette colour classes remain.
+- `DataCharts.css`, `CommunicationsPage.css`, `PortalMessagesPage.css`: on tokens, and their dark-mode blocks removed.
+- `lib/telegramWebApp.js` reads `--color-surface`/`--color-canvas` for Telegram's header, and skips painting until the stylesheet has applied.
+- Portal greeting (`PortalRecords.jsx`): `banner` gradient and a gold **Message your team** button. The reminder dot ring is `border-surface`.
+
+**Server**
+- `crm/repository.py` writes token classes for avatars and badges (`PLUM_BG`, `PLUM_TEXT`, `TEAL_BG`, `TEAL_TEXT`; the service catalogue too). `index.css` keeps them generated with `@source inline`.
+- New one-time data step `palette-tokens` (`repository.use_palette_tokens`, registered in `crm/database.py`) renames stored hex classes in `clients`, `activities` and `communications`: teal stays teal, amber becomes warning, anything else plum. Live database: 19 + 52 + 14 rows renamed.
+- PDF templates `crm/document_assets/billing.html` and `export.html` use the light palette's hex values.
+- Seed `database/seeds/preview.sql` uses token classes.
+- New test `test_stored_colours_are_palette_tokens`.
+
+**Docs** `docs/system_design.md` “Theming and dark mode” rewritten (token families, no default palette, server classes, data step), plus the portal header and messenger lines. `ui/README.md` brand colours. `Agent/DOCUMENTATION.md` “Colours” rule.
+
+**Version** `ui/package.json` and its lockfile 0.1.1. Built API, UI and PostgreSQL 0.1.1 (= latest) and redeployed API, Telegram and tax-calendar workers and UI: all labelled 0.1.1, `/api/health` 200 direct and through the UI. db, redis and stalwart left running. Removed the superseded 0.1.0 tags.
+
+**Checks**
+- UI lint and build. A scan found no colour class that is not a token. pyflakes and `git diff --check` clean.
+- Backend: 60 tests OK in a scratch database.
+- Chromium against a scratch API and database (both removed): before and after screenshots of 22 pages and states in light and dark (staff pages, portal, sign-in, registration, modal, reminders, connection notice, 503 page), no page errors. Release checks 28 pass; the one failing check is the known script issue (import window opened from a different menu item; `importcheck.mjs`, which checks that wording, passes). Selection checks all pass.
+- Invoice and export PDFs rendered and reviewed.
+- Live sign-in page: canvas `#F8F5F2` and plum button in light mode, dark canvas and lighter plum button in dark mode, no page errors.
+
+**Status** Completed and deployed. Not committed (branch `slop` is 1 commit ahead of origin, not pushed).
+
+**Next**
+- Commit or push when the user asks.
+- New UI colours must use the token classes; add a token in both `index.css` and `appearance.css` when no existing one fits.
+- If the db container fails to start, `docker compose -f compose.run.yml up -d db` recreates it on helot-crm-postgres:latest (now 0.1.1, same PostgreSQL) with the same volume.
+
 ## 2026-12-21 21:30 ICT — Cleanup, faster loading, new seed data, docs, version reset to 0.1.0
 
 **Prompt** “can you optimize and clean up code, update new database seed, update documentation, revert version back to v1 and clean up UI to context. prepare for push but do not push. also clean up docker container and images just keep the project anything else remove.” Answers: v1 means 0.1.0; delete unused Docker volumes.

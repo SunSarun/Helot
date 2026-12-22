@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useState } from 'react';
 import { useCrm } from '../../context/CrmContext';
 import { useLanguage } from '../../locales/language';
 import TransferMenu from '../transfer/TransferMenu';
@@ -7,8 +7,8 @@ import { listActions } from './listActions';
 
 const Selection = createContext(null);
 const byId = (row) => row.id;
-const checkbox = 'size-4 shrink-0 cursor-pointer accent-[#541D76] disabled:cursor-wait';
-const button = 'rounded-lg border border-[#E5E1ED] bg-white px-3 py-2 hover:bg-[#F8F7FA] cursor-pointer';
+const checkbox = 'size-4 shrink-0 cursor-pointer align-middle accent-brand disabled:cursor-wait';
+const button = 'rounded-lg border border-line bg-surface px-3 py-2 text-sm font-semibold text-ink hover:bg-canvas cursor-pointer';
 const stop = (event) => event.stopPropagation();
 const transfers = ['clients', 'engagements', 'tasks', 'contacts', 'reservations', 'billing'];
 
@@ -24,6 +24,21 @@ export function RowCheck({ row }) {
     onClick={stop} onPointerDown={stop} onKeyDown={stop} />;
 }
 
+// The checkbox for a list's header (a table's first heading): selects every row of the result, on every page.
+// A list with one shows no "Select all" line of its own.
+export function SelectAllCheck() {
+  const { t } = useLanguage();
+  const selection = useContext(Selection);
+  const claim = selection?.claim;
+  useLayoutEffect(() => claim?.(), [claim]);
+  if (!selection) return null;
+  const { count, total, setAll, busy } = selection;
+  return <input type="checkbox" className={checkbox} aria-label={t`Select all ${total} results`}
+    checked={total > 0 && count === total} disabled={busy || !total}
+    ref={(node) => { if (node) node.indeterminate = count > 0 && count < total; }}
+    onChange={(event) => setAll(event.target.checked)} />;
+}
+
 // Pass the complete filtered result, even when only one page of rows is rendered.
 // `off` keeps the markup but drops selection, for viewers who would have no bulk action.
 export default function SelectableList({ off = false, ...props }) {
@@ -37,11 +52,19 @@ function Selectable({ rows, kind, identify = byId, describe, reload, children })
   const [pending, setPending] = useState(null);
   const [progress, setProgress] = useState(null);
   const [manual, setManual] = useState('');
+  // Header checkboxes (SelectAllCheck) on screen; without one the list gets a "Select all" line.
+  const [claims, setClaims] = useState(0);
+  const claim = useCallback(() => {
+    setClaims((value) => value + 1);
+    return () => setClaims((value) => value - 1);
+  }, []);
   const busy = progress !== null;
   const selected = rows.filter((row) => checked.has(identify(row)));
   const count = selected.length;
   // Discard hidden keys so widening a search cannot silently reselect old rows.
   if (count < checked.size) setChecked(new Set(selected.map(identify)));
+
+  const setAll = (on) => setChecked(new Set(on ? rows.map(identify) : []));
 
   function toggle(id) {
     const next = new Set(checked);
@@ -114,27 +137,31 @@ function Selectable({ rows, kind, identify = byId, describe, reload, children })
     downloadBlob(csvBlob({ columns, rows }), 'helot-selection.csv');
   }
 
-  return <Selection.Provider value={{ checked, identify, describe, toggle, busy }}>
-    {rows.length > 0 && <div className="flex flex-wrap items-center gap-2 border-b border-[#ECE9F1] px-4 py-2 text-xs font-semibold text-[#4E465C]">
-      <label className="flex cursor-pointer items-center gap-2 py-2">
+  return <Selection.Provider value={{ checked, identify, describe, toggle, busy, claim, count, total: rows.length, setAll }}>
+    {rows.length > 0 && claims === 0 && <div className="border-b border-line-soft px-5 py-2 text-xs font-medium text-muted">
+      <label className="inline-flex cursor-pointer items-center gap-2 py-1">
         <input type="checkbox" className={checkbox} checked={count === rows.length} disabled={busy}
           ref={(node) => { if (node) node.indeterminate = count > 0 && count < rows.length; }}
-          onChange={(event) => setChecked(new Set(event.target.checked ? rows.map(identify) : []))} />
+          onChange={(event) => setAll(event.target.checked)} />
         {t`Select all ${rows.length} results`}
       </label>
-      {count > 0 && <>
-        <span role="status" className="rounded-lg bg-[#F3ECF8] px-2 py-1.5 text-[#401457]">{t`${count} selected`}</span>
-        <button type="button" className="mr-auto cursor-pointer p-2 underline" disabled={busy} onClick={() => setChecked(new Set())}>{t('Clear')}</button>
-        <button type="button" className={button} onClick={copy}>{t('Copy')}</button>
-        {permissions.reportsExport && (transfers.includes(kind)
-          ? <TransferMenu kind={kind} data={selected} note={t('Selected records only')} canExport />
-          : <button type="button" className={button} onClick={exportSummary}>{t('Export summary (CSV)')}</button>)}
-        {!!actions.length && <select className={`${button} max-w-full`} aria-label={t('Bulk actions')} value="" disabled={busy}
-          onChange={(event) => setPending(actions[event.target.value])}>
-          <option disabled value="">{t('Bulk actions')}</option>
-          {actions.map((action, index) => <option key={action.title} value={index}>{action.title} ({action.targets.length})</option>)}
-        </select>}
-      </>}
+    </div>}
+    {/* What to do with the selection floats at the bottom of the screen while there is one, so choosing rows
+        never pushes the list around. */}
+    {count > 0 && <div role="region" aria-label={t('Selected records')}
+      className="bulk-bar fixed inset-x-3 bottom-4 z-[60] mx-auto flex w-fit max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 rounded-xl border border-line bg-surface p-2 pl-4 text-sm shadow-xl lg:left-62">
+      <span role="status" className="font-semibold text-ink tabular-nums">{t`${count} selected`}</span>
+      <button type="button" className="mr-1 cursor-pointer px-1.5 py-2 text-muted underline-offset-4 hover:text-ink hover:underline" disabled={busy} onClick={() => setChecked(new Set())}>{t('Clear')}</button>
+      <span className="hidden h-6 w-px bg-line sm:block" aria-hidden="true" />
+      <button type="button" className={button} onClick={copy}>{t('Copy')}</button>
+      {permissions.reportsExport && (transfers.includes(kind)
+        ? <TransferMenu kind={kind} data={selected} note={t('Selected records only')} canExport />
+        : <button type="button" className={button} onClick={exportSummary}>{t('Export summary (CSV)')}</button>)}
+      {!!actions.length && <select className={`${button} max-w-full`} aria-label={t('Bulk actions')} value="" disabled={busy}
+        onChange={(event) => setPending(actions[event.target.value])}>
+        <option disabled value="">{t('Bulk actions')}</option>
+        {actions.map((action, index) => <option key={action.title} value={index}>{action.title} ({action.targets.length})</option>)}
+      </select>}
     </div>}
     {children}
     {manual && <Modal open title={t('Copy')} onClose={() => setManual('')}>
@@ -146,13 +173,13 @@ function Selectable({ rows, kind, identify = byId, describe, reload, children })
         ? 'Pending requests will also be cancelled.'
         : 'Deleted records disappear from the workspace. The data stays in the database.')}</p>}
       {kind === 'drive' && pending.targets.some((row) => row.kind === 'folder') && <p className="mt-2 text-sm">{t('The folder and everything in it disappear for everyone it is shared with. The data stays in our records.')}</p>}
-      <ul className="my-4 max-h-52 divide-y divide-[#ECE9F1] overflow-auto text-sm">
+      <ul className="my-4 max-h-52 divide-y divide-line overflow-auto text-sm">
         {pending.targets.map((row) => <li key={identify(row)} className="break-words py-2">{describe(row)}</li>)}
       </ul>
       <div className="flex items-center justify-end gap-3 text-sm font-semibold">
         {busy ? <span role="status">{progress} / {pending.targets.length}</span> : <>
           <button type="button" className={button} onClick={() => setPending(null)}>{t('Cancel')}</button>
-          <button type="button" className={`cursor-pointer rounded-lg px-4 py-2 text-white ${pending.danger ? 'bg-[#A42843]' : 'bg-[#401457]'}`} onClick={apply}>{pending.title}</button>
+          <button type="button" className={`cursor-pointer rounded-lg px-4 py-2 text-white ${pending.danger ? 'bg-danger-solid' : 'bg-brand'}`} onClick={apply}>{pending.title}</button>
         </>}
       </div>
     </Modal>}

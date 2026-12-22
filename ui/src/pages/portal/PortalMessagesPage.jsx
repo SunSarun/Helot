@@ -9,11 +9,13 @@ import { RichText } from '../../components/chat/RichText';
 import { ChatImage } from '../../components/chat/ChatImage';
 import { plainText } from '../../lib/richText';
 import DeleteAction from '../../components/ui/DeleteAction';
-import { ProgressBar } from '../../components/ui/UploadProgress';
+import { FileName, UploadStatus, UploadTrack } from '../../components/ui/UploadProgress';
 import { useCrm } from '../../context/CrmContext';
 import { downloadFile, filePayload, looksLikeImage } from '../../lib/crmFiles';
+import { startUpload, useUploadSpot } from '../../lib/uploadProgress';
 import { requestWorkspace } from '../../lib/workspaceApi';
 import { useLanguage } from '../../locales/language';
+import { dateLabel, timestampKey } from '../../lib/dates';
 import './PortalMessagesPage.css';
 
 const CLIENT_CHAT_PATH = '/chat';
@@ -34,7 +36,25 @@ function PickedImage({ file }) {
   const [broken, setBroken] = useState(false);
   const release = () => URL.revokeObjectURL(url);
   if (broken) return <Paperclip size={13} className="shrink-0" aria-hidden="true" />;
-  return <img src={url} alt="" onLoad={release} onError={() => { release(); setBroken(true); }} className="h-12 w-12 shrink-0 rounded-md border border-[#E7E0ED] object-cover" />;
+  return <img src={url} alt="" onLoad={release} onError={() => { release(); setBroken(true); }} className="h-12 w-12 shrink-0 rounded-md border border-line object-cover" />;
+}
+
+// The file picked for the next message, on one line. While it uploads, this same row shows the progress,
+// so the composer keeps its size from picking the file until the message is sent.
+function AttachedFile({ file, target, disabled, onRemove }) {
+  const { t } = useLanguage();
+  const upload = useUploadSpot(target);
+  return (
+    <div className="relative flex min-w-0 max-w-full items-center gap-2 justify-self-start text-xs text-muted">
+      {previewable(file)
+        ? <PickedImage key={`${file.name}:${file.size}:${file.lastModified}`} file={file} />
+        : <Paperclip size={13} className="shrink-0" aria-hidden="true" />}
+      <FileName name={file.name} />
+      {upload && <UploadStatus upload={upload} className="shrink-0 font-semibold text-brand-text" />}
+      <button type="button" disabled={disabled} aria-label={t('Remove attachment')} className="shrink-0 rounded p-1 hover:bg-brand-soft" onClick={onRemove}><X size={15} /></button>
+      {upload && <UploadTrack upload={upload} className="absolute inset-x-0 -bottom-1.5 h-1 rounded-full bg-tint" />}
+    </div>
+  );
 }
 
 function useChatResource(path, conversation = false) {
@@ -85,29 +105,26 @@ function useChatResource(path, conversation = false) {
   return { data, error, reload, setData };
 }
 
+// Today's messages show the time only; the full date and time is in the tooltip.
 function MessageTime({ value }) {
-  const { language } = useLanguage();
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.valueOf())) return null;
-  const formatter = new Intl.DateTimeFormat(language, {
-    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Phnom_Penh',
-  });
-  return <time dateTime={value}>{formatter.format(date)}</time>;
+  const { formatDateTime } = useLanguage();
+  const full = formatDateTime(value);
+  if (!full) return null;
+  return <time dateTime={value} title={full}>{formatDateTime(value, { today: true })}</time>;
 }
 
 function StartedOn({ value }) {
-  const { t, language } = useLanguage();
-  const date = value ? new Date(value) : null;
-  if (!date || Number.isNaN(date.valueOf())) return null;
-  return t`Started ${new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeZone: 'Asia/Phnom_Penh' }).format(date)}`;
+  const { t, formatDate } = useLanguage();
+  const key = timestampKey(value);
+  if (!key) return null;
+  return t`Started ${formatDate(key, true, dateLabel(key))}`;
 }
 
 function ChatError({ error, onRetry }) {
   const { t } = useLanguage();
   if (!error) return null;
   return (
-    <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#FCE9ED] px-3 py-2 text-sm text-[#A42843]">
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
       {t(error)}
       {onRetry && <button type="button" className="font-semibold underline" onClick={onRetry}>{t('Retry')}</button>}
     </div>
@@ -157,7 +174,7 @@ function QuotedMessage({ quote, onJump, compact = false }) {
   const content = (
     <>
       <span className="block truncate font-semibold">{quote.senderName}</span>
-      <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[#665D74]">
+      <span className="mt-0.5 flex min-w-0 items-center gap-1 text-muted">
         {!quote.body && quote.fileName && <Paperclip size={12} className="shrink-0" aria-hidden="true" />}
         <span className={compact ? 'truncate' : 'line-clamp-2 [overflow-wrap:anywhere]'}>{text}</span>
       </span>
@@ -190,7 +207,6 @@ function Conversation({ selected, mode, chatPath, onThreadChanged, onDraftChange
   const [highlighted, setHighlighted] = useState('');
   const [draftLoaded, setDraftLoaded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [uploadPercent, setUploadPercent] = useState(null);
   // A file already streamed to the server is reused if sending the message needs a retry.
   const uploaded = useRef(null);
   const [paging, setPaging] = useState(false);
@@ -362,18 +378,18 @@ function Conversation({ selected, mode, chatPath, onThreadChanged, onDraftChange
     pendingDraft.current = null;
     setSubmitting(true);
     setActionError('');
+    let progress = null;
     try {
       await saveQueue.current;
       draftId.current ||= crypto.randomUUID?.();
       let attachment = {};
       if (file) {
         if (uploaded.current?.file !== file) {
-          setUploadPercent(0);
-          uploaded.current = { file, ...await filePayload(file, (share) => setUploadPercent(Math.round(share * 100))) };
+          progress = startUpload(path, [file]);
+          uploaded.current = { file, ...await filePayload(file, progress.step(file)) };
         }
         attachment = { uploadId: uploaded.current.uploadId };
       }
-      setUploadPercent(null);
       const { message } = await requestWorkspace(`${path}/messages`, 'POST', {
         body: body.trim(), requestId: draftId.current, replyToId, ...attachment,
       });
@@ -396,7 +412,7 @@ function Conversation({ selected, mode, chatPath, onThreadChanged, onDraftChange
     } finally {
       sending.current = false;
       setSubmitting(false);
-      setUploadPercent(null);
+      progress?.end();
     }
   }
 
@@ -456,18 +472,18 @@ function Conversation({ selected, mode, chatPath, onThreadChanged, onDraftChange
 
   return (
     <section className="chat-conversation flex h-full min-h-0 min-w-0 flex-1 flex-col" aria-label={t('Conversation')}>
-      <header className="chat-header flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE9F1] px-3 py-3 sm:px-5">
+      <header className="chat-header flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-2">
-          <button type="button" onClick={onBack} aria-label={t('Back to conversations')} className="chat-secondary -ml-1 shrink-0 rounded-lg p-2 hover:bg-[#F8F5FB] lg:hidden"><ArrowLeft size={18} aria-hidden="true" /></button>
+          <button type="button" onClick={onBack} aria-label={t('Back to conversations')} className="chat-secondary -ml-1 shrink-0 rounded-lg p-2 hover:bg-brand-softer lg:hidden"><ArrowLeft size={18} aria-hidden="true" /></button>
           <div className="min-w-0">
-            <h2 id="chat-conversation-heading" tabIndex={-1} className="truncate text-base font-bold outline-none">{threadName(thread, mode, t)}</h2>
+            <h2 id="chat-conversation-heading" tabIndex={-1} className="truncate text-base font-semibold outline-none">{threadName(thread, mode, t)}</h2>
             {(thread.subject || thread.archivedAt) && (
-              <p className="mt-0.5 truncate text-xs text-[#665D74]">{[thread.subject, thread.archivedAt && t('Ended')].filter(Boolean).join(' · ')}</p>
+              <p className="mt-0.5 truncate text-xs text-muted">{[thread.subject, thread.archivedAt && t('Ended')].filter(Boolean).join(' · ')}</p>
             )}
           </div>
         </div>
         {staffChat(mode) && (
-          <button type="button" disabled={submitting || !conversation.data} className="chat-secondary inline-flex items-center gap-2 rounded-lg border border-[#E7E0ED] px-3 py-2 text-xs font-semibold text-plum-900 hover:bg-[#F8F5FB] disabled:opacity-50" onClick={toggleArchive}>
+          <button type="button" disabled={submitting || !conversation.data} className="chat-secondary inline-flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-xs font-semibold text-brand-text hover:bg-brand-softer disabled:opacity-50" onClick={toggleArchive}>
             {thread.archivedAt ? <RotateCcw size={15} aria-hidden="true" /> : <MessageSquareX size={15} aria-hidden="true" />}
             {thread.archivedAt ? t('Reopen conversation') : t('End conversation')}
           </button>
@@ -478,8 +494,8 @@ function Conversation({ selected, mode, chatPath, onThreadChanged, onDraftChange
         const element = event.currentTarget;
         stayAtBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 96;
       }} className="chat-transcript min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-4 sm:px-5" role="log" aria-label={t('Messages')}>
-        {!conversation.data && !conversation.error && <p className="text-sm text-[#665D74]">{t('Loading messages…')}</p>}
-        {conversation.data && !messages.length && thread.canSend !== false && <p className="text-sm text-[#665D74]">{t('Send a message or attach a file to begin the conversation.')}</p>}
+        {!conversation.data && !conversation.error && <p className="text-sm text-muted">{t('Loading messages…')}</p>}
+        {conversation.data && !messages.length && thread.canSend !== false && <p className="text-sm text-muted">{t('Send a message or attach a file to begin the conversation.')}</p>}
         {conversation.data?.nextBefore != null && (
           <div className="text-center"><PrimaryButton disabled={paging} onClick={loadEarlier} className="text-xs!">{t(paging ? 'Loading messages…' : 'Load earlier messages')}</PrimaryButton></div>
         )}
@@ -488,9 +504,9 @@ function Conversation({ selected, mode, chatPath, onThreadChanged, onDraftChange
           return (
             <div key={message.id} className={`group flex items-center gap-1.5 ${own ? 'flex-row-reverse' : ''}`}>
               <article id={`chat-message-${message.id}`} tabIndex={-1} data-highlighted={highlighted === message.id || undefined}
-                className={`min-w-0 max-w-[88%] rounded-xl px-3 py-2 outline-none transition-shadow sm:max-w-[78%] ${own ? 'chat-sent bg-[#F3ECF8]' : 'chat-received bg-[#F5F4F8]'} ${replyTo?.id === message.id ? 'chat-replying' : ''}`}>
-                <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#665D74]">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#372A43]">
+                className={`min-w-0 max-w-[88%] rounded-xl px-3 py-2 outline-none transition-shadow sm:max-w-[78%] ${own ? 'chat-sent bg-brand-soft' : 'chat-received bg-tint'} ${replyTo?.id === message.id ? 'chat-replying' : ''}`}>
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
                     <AvatarMonogram initials={initialsOf(message.senderName)} src={message.senderPhoto} size="xs" />{message.senderName}
                   </span><MessageTime value={message.createdAt} />
                 </p>
@@ -516,7 +532,7 @@ function Conversation({ selected, mode, chatPath, onThreadChanged, onDraftChange
               )}
               {canCompose && (
                 <button type="button" onClick={() => startReply(message)} aria-label={t`Reply to ${message.senderName}`}
-                  className={`chat-reply-action inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E7E0ED] bg-white px-2 py-1 text-xs font-semibold text-[#51465D] shadow-sm transition-opacity hover:bg-[#F3ECF8] focus-visible:opacity-100 ${replyTo?.id === message.id ? 'opacity-100' : 'sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'}`}>
+                  className={`chat-reply-action inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-2 py-1 text-xs font-semibold text-body shadow-sm transition-opacity hover:bg-brand-soft focus-visible:opacity-100 ${replyTo?.id === message.id ? 'opacity-100' : 'sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'}`}>
                   <Reply size={14} aria-hidden="true" /><span className="hidden sm:inline">{t('Reply')}</span>
                 </button>
               )}
@@ -524,17 +540,17 @@ function Conversation({ selected, mode, chatPath, onThreadChanged, onDraftChange
           );
         })}
         {thread.archivedAt && conversation.data && (
-          <p role="note" className="flex items-center gap-3 py-2 text-center text-xs text-[#665D74]">
-            <span className="flex-1 border-t border-[#ECE9F1]" aria-hidden="true" />
+          <p role="note" className="flex items-center gap-3 py-2 text-center text-xs text-muted">
+            <span className="flex-1 border-t border-line" aria-hidden="true" />
             <span>{thread.endedBy ? t`${thread.endedBy} ended this conversation` : t('This conversation ended')} · <MessageTime value={thread.archivedAt} /></span>
-            <span className="flex-1 border-t border-[#ECE9F1]" aria-hidden="true" />
+            <span className="flex-1 border-t border-line" aria-hidden="true" />
           </p>
         )}
       </div>
       {actionError && <div className="px-4 pb-3"><ChatError error={actionError} /></div>}
       {thread.archivedAt && conversation.data && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#ECE9F1] px-4 py-3">
-          <p className="text-sm text-[#665D74]">{t('This conversation has ended.')}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
+          <p className="text-sm text-muted">{t('This conversation has ended.')}</p>
           <div className="flex flex-wrap gap-2">
             {staffChat(mode) && (
               <SecondaryButton onClick={toggleArchive} disabled={submitting} className="chat-secondary px-3! py-2! text-xs!"><RotateCcw size={14} aria-hidden="true" />{t('Reopen conversation')}</SecondaryButton>
@@ -545,53 +561,44 @@ function Conversation({ selected, mode, chatPath, onThreadChanged, onDraftChange
           </div>
         </div>
       )}
-      {thread.canSend === false && !thread.archivedAt && <p className="border-t border-[#ECE9F1] px-4 py-3 text-sm text-[#665D74]">{t('This team member is no longer available.')}</p>}
+      {thread.canSend === false && !thread.archivedAt && <p className="border-t border-line px-4 py-3 text-sm text-muted">{t('This team member is no longer available.')}</p>}
       {!canCompose && conversation.data && hasSavedDraft && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#ECE9F1] px-4 py-3 text-sm text-[#665D74]">
-          <p className="min-w-0 [overflow-wrap:anywhere]"><span className="font-semibold text-[#A42843]">{t('Draft')}:</span> {plainText(savedDraft.body)}</p>
-          <button type="button" onClick={() => persistDraft(EMPTY_DRAFT)} className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold hover:bg-[#F8F5FB]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-sm text-muted">
+          <p className="min-w-0 [overflow-wrap:anywhere]"><span className="font-semibold text-danger">{t('Draft')}:</span> {plainText(savedDraft.body)}</p>
+          <button type="button" onClick={() => persistDraft(EMPTY_DRAFT)} className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold hover:bg-brand-softer">
             <Trash2 size={14} aria-hidden="true" />{t('Discard draft')}
           </button>
         </div>
       )}
       {canCompose && (
-        <form onSubmit={send} className="chat-composer grid gap-2 border-t border-[#ECE9F1] px-3 py-3 sm:px-5">
+        <form onSubmit={send} className="chat-composer grid gap-2 border-t border-line px-3 py-3 sm:px-5">
           {replyTo && (
             <div className="flex items-start gap-2">
-              <Reply size={15} className="mt-2 shrink-0 text-[#665D74]" aria-hidden="true" />
+              <Reply size={15} className="mt-2 shrink-0 text-muted" aria-hidden="true" />
               <div className="min-w-0 flex-1">
-                <p className="mb-1 text-xs font-semibold text-[#665D74]">{t('Replying to')}</p>
+                <p className="mb-1 text-xs font-semibold text-muted">{t('Replying to')}</p>
                 <QuotedMessage quote={replyTo} compact onJump={loadedIds.has(replyTo.id) ? () => jumpTo(replyTo.id) : undefined} />
               </div>
-              <button type="button" disabled={submitting} aria-label={t('Cancel reply')} className="shrink-0 rounded p-1 hover:bg-[#F3ECF8]" onClick={cancelReply}><X size={15} /></button>
+              <button type="button" disabled={submitting} aria-label={t('Cancel reply')} className="shrink-0 rounded p-1 hover:bg-brand-soft" onClick={cancelReply}><X size={15} /></button>
             </div>
           )}
           <MessageEditor ref={editor} initialValue={body} disabled={submitting} label={t('Message')} placeholder={t('Write a message…')}
             onChange={onEditorChange} onSubmit={send} onEscape={cancelReply} />
-          {file && uploadPercent !== null && <ProgressBar percent={uploadPercent} name={file.name} />}
-          {file && uploadPercent === null && (
-            <div className="flex items-center gap-2 text-xs text-[#665D74]">
-              {previewable(file)
-                ? <PickedImage key={`${file.name}:${file.size}:${file.lastModified}`} file={file} />
-                : <Paperclip size={13} className="shrink-0" aria-hidden="true" />}
-              <p className="min-w-0 [overflow-wrap:anywhere]">{file.name}</p>
-              <button type="button" disabled={submitting} aria-label={t('Remove attachment')} className="shrink-0 rounded p-1 hover:bg-[#F3ECF8]" onClick={() => {
-                fileInput.current.value = '';
-                draftId.current = null;
-                setFile(null);
-              }}><X size={15} /></button>
-            </div>
-          )}
+          {file && <AttachedFile file={file} target={path} disabled={submitting} onRemove={() => {
+            fileInput.current.value = '';
+            draftId.current = null;
+            setFile(null);
+          }} />}
           <div className="flex flex-wrap items-center gap-2">
             <input ref={fileInput} type="file" className="hidden" onChange={(event) => { draftId.current = null; setFile(event.target.files[0] || null); }} />
             <SecondaryButton onClick={() => fileInput.current?.click()} disabled={submitting} className="chat-secondary px-3! py-2!"><Paperclip size={15} aria-hidden="true" />{t('Attach a file')}</SecondaryButton>
-            <p className={`min-w-0 flex-1 text-xs ${tooLong ? 'font-semibold text-[#A42843]' : 'text-[#665D74]'}`} role="status">
+            <p className={`min-w-0 flex-1 text-xs ${tooLong ? 'font-semibold text-danger' : 'text-muted'}`} role="status">
               {tooLong ? t('This message is too long. Shorten it to send.')
-                : uploadPercent !== null ? '' : draftMessage}
+                : submitting && file ? '' : draftMessage}
             </p>
             <PrimaryButton type="submit" disabled={submitting || tooLong || (!body.trim() && !file)} className="chat-primary ml-auto"><Send size={15} aria-hidden="true" />{t('Send')}</PrimaryButton>
           </div>
-          {file && <p className="text-xs text-[#665D74]">{t('Attachments are not saved with drafts.')}</p>}
+          {file && <p className="text-xs text-muted">{t('Attachments are not saved with drafts.')}</p>}
         </form>
       )}
     </section>
@@ -650,7 +657,7 @@ function RecipientPicker({ recipients, internal, colleagues = false, selected, o
     <div className="chat-recipient auth-field relative min-w-0">
       <label htmlFor={id} className="sr-only">{label}</label>
       <div className="relative">
-        <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#665D74]" aria-hidden="true" />
+        <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
         <input
           id={id}
           ref={pickerInput}
@@ -677,13 +684,13 @@ function RecipientPicker({ recipients, internal, colleagues = false, selected, o
           onKeyDown={onKeyDown}
         />
         {!disabled && (selected || query) && <button type="button" aria-label={t('Clear search')} title={t('Clear search')}
-          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[#665D74] hover:bg-[#ECE9F1]"
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-muted hover:bg-tint-strong"
           onClick={() => { onSelect(''); setQuery(''); setActiveIndex(-1); pickerInput.current?.focus(); }}>
           <X size={16} aria-hidden="true" />
         </button>}
       </div>
       {open && (
-        <div className="absolute inset-x-0 top-full z-20 mt-1 rounded-lg border border-[#ECE9F1] bg-white shadow-lg">
+        <div className="absolute inset-x-0 top-full z-20 mt-1 rounded-lg border border-line bg-surface shadow-lg">
           <ul id={listId} role="listbox" aria-label={label} className="max-h-48 overflow-y-auto">
             {matches.map((client, index) => (
               <li
@@ -691,23 +698,23 @@ function RecipientPicker({ recipients, internal, colleagues = false, selected, o
                 id={listId + '-' + index}
                 role="option"
                 aria-selected={index === activeIndex || (activeIndex === -1 && client.id === selected?.id)}
-                className="flex min-h-10 cursor-pointer flex-wrap items-center justify-between gap-x-2 px-3 py-2 hover:bg-plum-50 aria-selected:bg-plum-100"
+                className="flex min-h-10 cursor-pointer flex-wrap items-center justify-between gap-x-2 px-3 py-2 hover:bg-brand-softer aria-selected:bg-brand-soft"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(client)}
               >
                 <span className="min-w-0 [overflow-wrap:anywhere]">{client.name}</span>
-                <span className="text-xs font-normal text-[#665D74]">{client.hint}</span>
+                <span className="text-xs font-normal text-muted">{client.hint}</span>
               </li>
             ))}
           </ul>
-          {!matches.length && <p role="status" className="px-3 py-2 font-normal text-[#665D74]">{t(colleagues ? 'No matching colleagues.' : internal ? 'No matching team members.' : 'No matching clients.')}</p>}
+          {!matches.length && <p role="status" className="px-3 py-2 font-normal text-muted">{t(colleagues ? 'No matching colleagues.' : internal ? 'No matching team members.' : 'No matching clients.')}</p>}
         </div>
       )}
     </div>
   );
 }
 
-const fieldClass = 'w-full rounded-xl border border-[#E5E1ED] bg-[#F8F7FA] px-3.5 py-2.5 text-sm text-[#1E1926] placeholder-[#9B93AA] outline-none transition-all focus:border-[#401457]/40 focus:bg-white';
+const fieldClass = 'w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder-placeholder outline-none transition-all focus:border-brand-border/40 focus:bg-surface';
 const MAX_SUBJECT = 120;
 
 function NewChatDialog({ mode, chatPath, recipients, initialRecipientId, onClose, onStarted }) {
@@ -750,9 +757,9 @@ function NewChatDialog({ mode, chatPath, recipients, initialRecipientId, onClose
       subtitle={t(client ? 'Start a new conversation with a client.' : 'Start a new conversation with a team member.')}>
       <form onSubmit={start} className="space-y-4">
         <fieldset disabled={starting} className="space-y-2">
-          <legend className="mb-1.5 text-xs font-semibold text-[#4E465C]">{t(client ? 'Client' : 'Team member')}</legend>
+          <legend className="mb-1.5 text-xs font-semibold text-body">{t(client ? 'Client' : 'Team member')}</legend>
           <div className="relative">
-            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#665D74]" aria-hidden="true" />
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
             <input type="search" autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} className={`${fieldClass} search-clearable pl-9! pr-9!`}
               onKeyDown={(event) => { if (event.key === 'Escape' && query) { event.stopPropagation(); setQuery(''); } }}
               aria-label={t(client ? 'Search by client name or code' : 'Search by name or department')}
@@ -760,27 +767,27 @@ function NewChatDialog({ mode, chatPath, recipients, initialRecipientId, onClose
             {query && (
               <button type="button" onClick={(event) => { setQuery(''); event.currentTarget.parentElement.querySelector('input')?.focus(); }}
                 aria-label={t('Clear search')} title={t('Clear search')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[#665D74] hover:bg-[#ECE9F1] hover:text-[#1E1926]">
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-muted hover:bg-tint-strong hover:text-ink">
                 <X size={16} aria-hidden="true" />
               </button>
             )}
           </div>
-          <div role="radiogroup" aria-label={t(client ? 'Client' : 'Team member')} className="max-h-56 divide-y divide-[#F1EFF5] overflow-y-auto rounded-xl border border-[#ECE9F1]">
+          <div role="radiogroup" aria-label={t(client ? 'Client' : 'Team member')} className="max-h-56 divide-y divide-line-soft overflow-y-auto rounded-xl border border-line">
             {matches.map((item) => (
-              <label key={item.id} className={`flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-[#6A3A8C] ${
-                item.id === recipientId ? 'bg-[#F3ECF8]' : 'hover:bg-[#FAF9FC]'}`}>
+              <label key={item.id} className={`flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-focus ${
+                item.id === recipientId ? 'bg-brand-soft' : 'hover:bg-inset'}`}>
                 <span className="flex min-w-0 items-center gap-2.5">
-                  <input type="radio" name={id} value={item.id} checked={item.id === recipientId} onChange={() => setRecipientId(item.id)} className="h-4 w-4 shrink-0 accent-[#401457]" />
-                  <span className="min-w-0 truncate font-medium text-[#1E1926]">{item.name}</span>
+                  <input type="radio" name={id} value={item.id} checked={item.id === recipientId} onChange={() => setRecipientId(item.id)} className="h-4 w-4 shrink-0 accent-brand" />
+                  <span className="min-w-0 truncate font-medium text-ink">{item.name}</span>
                 </span>
-                {item.hint && <span className="shrink-0 text-xs text-[#766E84]">{item.hint}</span>}
+                {item.hint && <span className="shrink-0 text-xs text-muted">{item.hint}</span>}
               </label>
             ))}
-            {!matches.length && <p role="status" className="px-3 py-3 text-sm text-[#766E84]">{t(client ? 'No matching clients.' : 'No matching team members.')}</p>}
+            {!matches.length && <p role="status" className="px-3 py-3 text-sm text-muted">{t(client ? 'No matching clients.' : 'No matching team members.')}</p>}
           </div>
         </fieldset>
         <div>
-          <label htmlFor={`${id}-subject`} className="mb-1.5 block text-xs font-semibold text-[#4E465C]">{t('Topic (optional)')}</label>
+          <label htmlFor={`${id}-subject`} className="mb-1.5 block text-xs font-semibold text-body">{t('Topic (optional)')}</label>
           <input id={`${id}-subject`} maxLength={MAX_SUBJECT} disabled={starting} value={subject} onChange={(event) => setSubject(event.target.value)}
             placeholder={t('e.g. 2026 annual tax return')} className={fieldClass} />
         </div>
@@ -821,7 +828,7 @@ function StartConversation({ mode, chatPath, recipients, requestedClientId, onSt
   }
 
   return (
-    <form className={portal ? 'space-y-2 border-t border-[#ECE9F1] pt-3' : 'w-full space-y-2 xl:w-auto xl:min-w-96 xl:max-w-lg xl:flex-1'} onSubmit={start}>
+    <form className={portal ? 'space-y-2 border-t border-line pt-3' : 'w-full space-y-2 xl:w-auto xl:min-w-96 xl:max-w-lg xl:flex-1'} onSubmit={start}>
       <div className={portal ? undefined : 'grid items-start gap-2 sm:grid-cols-[minmax(0,1fr)_auto]'}>
         {!portal && <RecipientPicker recipients={recipients} internal={oneToOne(mode)} colleagues={mode === 'colleagues'} selected={recipient} disabled={starting} onSelect={(id) => {
           setRecipientId(id);
@@ -981,44 +988,44 @@ export default function PortalMessagesPage({ mode = 'portal', tabs }) {
         <NewChatDialog key={newChatFor.recipientId || 'new-chat'} mode={mode} chatPath={chatPath} recipients={recipients}
           initialRecipientId={newChatFor.recipientId} onClose={closeNewChat} onStarted={startedNewChat} />
       )}
-      <div ref={shell} style={{ height: shellHeight }} className="chat-shell flex min-h-120 overflow-hidden bg-white">
-        <section aria-label={t('Conversations')} className={`chat-inbox min-h-0 w-full shrink-0 flex-col border-[#ECE9F1] lg:flex lg:w-80 lg:border-r xl:w-96 ${conversationOpen ? 'hidden' : 'flex'}`}>
-          {tracksEnded && <div className="chat-header flex flex-wrap gap-1 border-b border-[#ECE9F1] px-3 py-2">
+      <div ref={shell} style={{ height: shellHeight }} className="chat-shell flex min-h-120 overflow-hidden bg-surface">
+        <section aria-label={t('Conversations')} className={`chat-inbox min-h-0 w-full shrink-0 flex-col border-line lg:flex lg:w-80 lg:border-r xl:w-96 ${conversationOpen ? 'hidden' : 'flex'}`}>
+          {tracksEnded && <div className="chat-header flex flex-wrap gap-1 border-b border-line px-3 py-2">
             {[false, true].map((isArchived) => (
-              <button key={String(isArchived)} type="button" aria-pressed={archived === isArchived} onClick={() => showArchives(isArchived)} className={`chat-filter rounded-lg px-3 py-2 text-xs font-semibold ${archived === isArchived ? 'bg-[#F3ECF8] text-plum-900' : 'text-[#665D74] hover:bg-[#F8F5FB]'}`}>
+              <button key={String(isArchived)} type="button" aria-pressed={archived === isArchived} onClick={() => showArchives(isArchived)} className={`chat-filter rounded-lg px-3 py-2 text-xs font-semibold ${archived === isArchived ? 'bg-brand-soft text-brand-text' : 'text-muted hover:bg-brand-softer'}`}>
                 {t(isArchived ? 'Ended' : 'Open conversations')}
               </button>
             ))}
           </div>}
           <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
             <ChatError error={inbox.error} onRetry={inbox.reload} />
-            {!inbox.data && !inbox.error && !visible.length && <p className="p-2 text-sm text-[#665D74]">{t('Loading conversations…')}</p>}
-            {inbox.data && !visible.length && <p className="p-2 text-sm text-[#665D74]">{t(archived ? 'No ended conversations.' : 'No open conversations.')}</p>}
+            {!inbox.data && !inbox.error && !visible.length && <p className="p-2 text-sm text-muted">{t('Loading conversations…')}</p>}
+            {inbox.data && !visible.length && <p className="p-2 text-sm text-muted">{t(archived ? 'No ended conversations.' : 'No open conversations.')}</p>}
             <SelectableList off={!staffChat(mode)} rows={visible} kind={chatPath} reload={inbox.reload}
               describe={r => [threadName(r, mode, t), r.subject].filter(Boolean).join(' · ')}>
               <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
                 {visible.map((thread) => (
                   <li key={thread.id} className="flex items-center gap-1">
                     <RowCheck row={thread} />
-                    <button type="button" data-thread-id={thread.id} aria-pressed={selected?.id === thread.id} onClick={() => showArchives(archived, thread.id)} className={`chat-thread block min-w-0 flex-1 rounded-lg p-2.5 text-left ${selected?.id === thread.id ? 'bg-[#F3ECF8]' : 'hover:bg-[#F8F5FB]'}`}>
+                    <button type="button" data-thread-id={thread.id} aria-pressed={selected?.id === thread.id} onClick={() => showArchives(archived, thread.id)} className={`chat-thread block min-w-0 flex-1 rounded-lg p-2.5 text-left ${selected?.id === thread.id ? 'bg-brand-soft' : 'hover:bg-brand-softer'}`}>
                       <span className="flex items-baseline justify-between gap-2">
                         <span className="min-w-0 truncate text-sm font-semibold">{threadName(thread, mode, t)}</span>
-                        {thread.lastMessageAt && <span className="shrink-0 text-[11px] text-[#665D74]"><MessageTime value={thread.lastMessageAt} /></span>}
+                        {thread.lastMessageAt && <span className="shrink-0 text-[11px] text-muted"><MessageTime value={thread.lastMessageAt} /></span>}
                       </span>
                       {(thread.subject || repeated.has(counterpart(thread, mode))) && (
-                        <span className="mt-0.5 block truncate text-xs font-semibold text-[#4F2170]">{thread.subject || <StartedOn value={thread.createdAt} />}</span>
+                        <span className="mt-0.5 block truncate text-xs font-semibold text-brand-text">{thread.subject || <StartedOn value={thread.createdAt} />}</span>
                       )}
                       {thread.draft
-                        ? <span className="mt-1 block truncate text-xs"><span className="chat-draft-label font-semibold text-[#A42843]">{t('Draft')}:</span> <span className="text-[#665D74]">{plainText(thread.draft) || '…'}</span></span>
-                        : thread.lastMessage && <span className="mt-1 block truncate text-xs text-[#665D74]">{plainText(thread.lastMessage) || thread.lastMessage}</span>}
+                        ? <span className="mt-1 block truncate text-xs"><span className="chat-draft-label font-semibold text-danger">{t('Draft')}:</span> <span className="text-muted">{plainText(thread.draft) || '…'}</span></span>
+                        : thread.lastMessage && <span className="mt-1 block truncate text-xs text-muted">{plainText(thread.lastMessage) || thread.lastMessage}</span>}
                     </button>
                   </li>
                 ))}
               </ul>
             </SelectableList>
-            {inbox.data && internal && !recipients.length && <p className="p-2 text-sm text-[#665D74]">
+            {inbox.data && internal && !recipients.length && <p className="p-2 text-sm text-muted">
               {mode !== 'colleagues' ? t('No team members are available.') : activeUser.companyRole === 'Admin'
-                ? <>{t('No colleagues are on the portal yet.')} <Link to="/portal/settings#colleagues" className="font-semibold text-[#401457] underline-offset-4 hover:underline">{t('Invite colleagues in Settings.')}</Link></>
+                ? <>{t('No colleagues are on the portal yet.')} <Link to="/portal/settings#colleagues" className="font-semibold text-brand-text underline-offset-4 hover:underline">{t('Invite colleagues in Settings.')}</Link></>
                 : t('No colleagues are on the portal yet. Ask your company admin to invite them.')}
             </p>}
             {portal && startConversation}
@@ -1029,7 +1036,7 @@ export default function PortalMessagesPage({ mode = 'portal', tabs }) {
             <Conversation key={selected.id} selected={selected} mode={mode} chatPath={chatPath} onThreadChanged={onThreadChanged}
               onDraftChanged={inbox.reload} onBack={backToList} onStartNew={startNewFrom} />
           ) : (
-            <div className="chat-empty grid flex-1 place-items-center p-5 text-center text-sm text-[#665D74]">
+            <div className="chat-empty grid flex-1 place-items-center p-5 text-center text-sm text-muted">
               <div>
                 <MessageSquare size={28} className="mx-auto mb-2 opacity-60" aria-hidden="true" />
                 {t('Select a conversation to read its messages.')}

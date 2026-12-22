@@ -1,7 +1,7 @@
-import SelectableList, { RowCheck } from '../components/ui/SelectableList';
+import SelectableList, { RowCheck, SelectAllCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
 import { useState, useMemo } from 'react';
-import { Pencil, Shield } from 'lucide-react';
+import { Building2, MailClock, Pencil, Shield, ShieldCheck, UsersRound } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { ACCESS_ROLES } from '../data/accessRoles';
 import {
@@ -9,11 +9,16 @@ import {
   PrimaryButton,
   SecondaryButton,
   KpiCard,
+  KpiRow,
   SearchInput,
   FilterSelect,
   StatusBadge,
   AvatarMonogram,
   Modal,
+  Card,
+  CardHeader,
+  Toolbar,
+  SegmentedTabs,
 } from '../components/ui/Primitives';
 
 const PERMISSION_LABELS = [
@@ -28,7 +33,7 @@ const PERMISSION_LABELS = [
   { key: 'communicationsManage', label: 'Manage client communications' },
   { key: 'internalChat', label: 'Message team members' },
   { key: 'contactsManage', label: 'Manage client contacts' },
-  { key: 'reservationsManage', label: 'Manage reservations' },
+  { key: 'reservationsManage', label: 'Manage consultations' },
   { key: 'campaignsManage', label: 'Manage campaigns' },
   { key: 'historyView', label: 'View activity history' },
   { key: 'recordsDelete', label: 'Delete records' },
@@ -38,212 +43,162 @@ const PERMISSION_LABELS = [
   { key: 'portalAccess', label: 'Access Client Portal' },
 ];
 
+// Client company logins (role "User") sign in to the portal, not the workspace: they are listed apart from staff.
+const isPortalLogin = (user) => user.role === 'User';
+const STAFF_ROLES = ACCESS_ROLES.filter(({ name }) => name !== 'User');
+
 export default function UsersAccessPage() {
   const { t } = useLanguage();
   const { activeUser, users, clients, rolePermissions, openModal } = useCrm();
-  const clientNames = new Map(clients.map((client) => [client.id, client.companyName]));
+  const clientNames = useMemo(() => new Map(clients.map((client) => [client.id, client.companyName])), [clients]);
 
+  const [audience, setAudience] = useState('staff');
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [selectedRole, setSelectedRole] = useState(null);
+
+  const staff = useMemo(() => users.filter((user) => !isPortalLogin(user)), [users]);
+  const portalLogins = useMemo(() => users.filter(isPortalLogin), [users]);
   const roleOptions = [
-    { value: 'ALL', label: t`All roles (${users.length})` },
-    ...ACCESS_ROLES.map(({ name }) => ({ value: name, label: `${t(name)} (${users.filter((u) => u.role === name).length})` })),
+    { value: 'ALL', label: t`All roles (${staff.length})` },
+    ...STAFF_ROLES.map(({ name }) => ({ value: name, label: `${t(name)} (${staff.filter((u) => u.role === name).length})` })),
   ];
 
-  const kpis = useMemo(() => {
-    const total = users.length;
-    const admins = users.filter((u) => u.role === 'Administrator').length;
-    const agents = users.filter((u) => u.role === 'Agent').length;
-    const invited = users.filter((u) => u.status === 'Invited').length;
-    return { total, admins, agents, invited };
-  }, [users]);
+  const kpis = useMemo(() => ({
+    staff: staff.length,
+    admins: staff.filter((u) => u.role === 'Administrator').length,
+    portal: portalLogins.length,
+    companies: new Set(portalLogins.map((u) => u.customerClientId).filter(Boolean)).size,
+    invited: users.filter((u) => u.status === 'Invited').length,
+  }), [users, staff, portalLogins]);
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return users.filter(
-      (u) => (roleFilter === 'ALL' || u.role === roleFilter) && (
+    const company = (user) => clientNames.get(user.customerClientId) || '';
+    return (audience === 'staff' ? staff : portalLogins).filter(
+      (u) => (audience !== 'staff' || roleFilter === 'ALL' || u.role === roleFilter) && (
         !q ||
         u.name.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
+        company(u).toLowerCase().includes(q) ||
         u.role.toLowerCase().includes(q) ||
         u.department.toLowerCase().includes(q) ||
         t(u.role).toLowerCase().includes(q) ||
         t(u.department).toLowerCase().includes(q))
-    );
-  }, [users, search, roleFilter, t]);
-
+    // Staff by name; portal logins grouped by company.
+    ).sort((left, right) => (audience === 'staff' ? 0 : company(left).localeCompare(company(right))) || left.name.localeCompare(right.name));
+  }, [audience, staff, portalLogins, search, roleFilter, clientNames, t]);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={t("User accounts")}
         subtitle={t("Who can sign in, their role, and which clients they can see.")}
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <SecondaryButton onClick={() => openModal('inviteUser', { role: 'User' })}>
-              {t('Invite client')}
-            </SecondaryButton>
+        actions={(
+          <>
+            <SecondaryButton onClick={() => openModal('inviteUser', { role: 'User' })}>{t('Invite client')}</SecondaryButton>
             <PrimaryButton onClick={() => openModal('inviteUser')}>{t("Invite staff")}</PrimaryButton>
-          </div>
-        }
+          </>
+        )}
       />
 
-      {/* KPI Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <KpiCard
-          code="W"
-          iconBg="bg-[#F3ECF8]"
-          iconText="text-[#4F2170]"
-          label={t("Workspace users")}
-          value={kpis.total}
-          subtext={t("All departments")}
-        />
-        <KpiCard
-          code="A"
-          iconBg="bg-[#E6F4F2]"
-          iconText="text-[#0F6B66]"
-          label={t("Administrators")}
-          value={kpis.admins}
-          subtext={t("Full system access")}
-          subtextColor="text-[#0F6B66]"
-        />
-        <KpiCard
-          code="S"
-          iconBg="bg-[#F3ECF8]"
-          iconText="text-[#4F2170]"
-          label={t("Agents")}
-          value={kpis.agents}
-          subtext={t("Role-based access")}
-        />
-        <KpiCard
-          code="P"
-          iconBg="bg-[#FDF4E3]"
-          iconText="text-[#9A6314]"
-          label={t("Pending invitations")}
-          value={kpis.invited}
-          subtext={t("Awaiting acceptance")}
-          subtextColor="text-[#9A6314]"
-        />
-      </div>
+      <KpiRow>
+        <KpiCard icon={UsersRound} label={t("Staff")} value={kpis.staff} subtext={t("All departments")} />
+        <KpiCard icon={ShieldCheck} iconBg="bg-teal-soft" iconText="text-teal" label={t("Administrators")} value={kpis.admins}
+          subtext={t("Full system access")} subtextColor="text-teal" />
+        <KpiCard icon={Building2} iconBg="bg-success-soft" iconText="text-success" label={t("Portal logins")} value={kpis.portal}
+          subtext={t`${kpis.companies} companies`} />
+        <KpiCard icon={MailClock} iconBg="bg-warning-soft" iconText="text-warning" label={t("Pending invitations")} value={kpis.invited}
+          subtext={t("Awaiting acceptance")} subtextColor={kpis.invited ? 'text-warning' : 'text-muted'} />
+      </KpiRow>
 
-      {/* Main Split Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Workspace Members */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-            <div>
-              <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Workspace members")}</h2>
-              <p className="text-xs text-[#766E84] mt-0.5">
-                {t("People with access to Shalom Solution CRM")}
-              </p>
-            </div>
-            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-              <FilterSelect label="Filter by role" value={roleFilter} onChange={setRoleFilter} options={roleOptions} className="sm:w-48" />
-              <SearchInput
-                value={search}
-                onChange={setSearch}
-                placeholder={t("Search members")}
-                className="sm:w-52"
-              />
-            </div>
+      <Card className="overflow-hidden">
+        <CardHeader
+          title={t("Members")}
+          description={audience === 'staff' ? t("People with access to Shalom Solution CRM") : t("Client company users who sign in to the portal.")}
+          actions={<SegmentedTabs label={t("Members")} value={audience} onChange={(value) => { setAudience(value); setRoleFilter('ALL'); }} options={[
+            { value: 'staff', label: t`Staff (${staff.length})` },
+            { value: 'portal', label: t`Portal logins (${portalLogins.length})` },
+          ]} />}
+        />
+        <Toolbar summary={t`${filteredUsers.length} results`} className="border-t">
+          <SearchInput value={search} onChange={setSearch} placeholder={t("Search members")} className="sm:w-72" />
+          {audience === 'staff' && <FilterSelect label="Filter by role" value={roleFilter} onChange={setRoleFilter} options={roleOptions} className="sm:w-52" />}
+        </Toolbar>
+        <SelectableList rows={filteredUsers} kind="users" describe={r => r.name + ' · ' + r.email}>
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col" className="cell-check"><SelectAllCheck /></th>
+                  <th scope="col">{t("Name")}</th>
+                  <th scope="col" className="hidden sm:table-cell">{audience === 'staff' ? t("Role") : t("Company")}</th>
+                  <th scope="col" className="hidden sm:table-cell">{t("Status")}</th>
+                  <th scope="col" className="cell-actions"><span className="sr-only">{t("Actions")}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredUsers.length === 0 && (
+                  <tr><td colSpan={5} className="py-12 text-center text-sm text-muted">{t('No members match these filters.')}</td></tr>
+                )}
+                {filteredUsers.map((user) => {
+                  const role = ACCESS_ROLES.find(({ name }) => name === user.role);
+                  const company = clientNames.get(user.customerClientId);
+                  const detail = audience === 'staff'
+                    ? <><span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${role?.badgeBg ?? 'bg-tint'} ${role?.badgeText ?? 'text-muted'}`}>{t(user.role)}</span>
+                      {user.department && <span className="block text-xs text-muted">{t(user.department)}</span>}</>
+                    : <><span className="font-medium text-ink">{company || '—'}</span>
+                      {user.companyAdmin && <span className="block text-xs text-muted">{t('Company admin')}</span>}</>;
+                  return (
+                    <tr key={user.id}>
+                      <td className="cell-check"><RowCheck row={user} /></td>
+                      <td>
+                        <div className="flex min-w-0 items-center gap-3">
+                          <AvatarMonogram initials={user.initials} src={user.photo} bg={role?.badgeBg} text={role?.badgeText} size="circle" />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-ink [overflow-wrap:anywhere]">
+                              {user.name}{user.id === activeUser.id && <span className="ml-1.5 text-xs font-medium text-muted">{t('(you)')}</span>}
+                            </p>
+                            <p className="text-xs text-muted [overflow-wrap:anywhere]">{user.email}</p>
+                            <div className="mt-1 sm:hidden">{detail}<StatusBadge label={user.status} className="mt-1" /></div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="hidden sm:table-cell">{detail}</td>
+                      <td className="hidden sm:table-cell"><StatusBadge label={user.status} /></td>
+                      <td className="cell-actions">
+                        <button type="button" aria-label={t`Edit access for ${user.name}`} aria-haspopup="dialog" onClick={() => openModal('editMember', user)}
+                          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-semibold text-brand-text hover:bg-brand-softer cursor-pointer">
+                          <Pencil size={14} aria-hidden="true" /><span className="hidden md:inline">{t('Edit access')}</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
+        </SelectableList>
+      </Card>
 
-          {filteredUsers.length === 0 && (
-            <p className="rounded-xl bg-[#F8F7FA] p-4 text-sm text-[#766E84]">{t('No members match these filters.')}</p>
-          )}
-          <SelectableList rows={filteredUsers} kind="users" describe={r => r.name + ' · ' + r.email}>
-            <div className="divide-y divide-[#F1EFF5]">
-              {filteredUsers.map((user) => {
-                const role = ACCESS_ROLES.find(({ name }) => name === user.role);
-                const ownAccount = user.id === activeUser.id;
-                const editLabel = t`Edit access for ${user.name}`;
-                const editAccess = () => openModal('editMember', user);
-                return (
-                  <div key={user.id} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-                    <div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
-                      <RowCheck row={user} />
-                      <AvatarMonogram initials={user.initials} src={user.photo} bg={role?.badgeBg} text={role?.badgeText} size="circle" />
-                      <div className="min-w-0">
-                        <p className="truncate text-[13.5px] font-bold text-[#1E1926]">{user.name}</p>
-                        <p className="truncate text-xs text-[#8E869C]">{user.email}</p>
-                      </div>
-                    </div>
-
-                    <div className="min-w-0 basis-32">
-                      <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${role?.badgeBg ?? 'bg-[#F1EFF5]'} ${role?.badgeText ?? 'text-[#625A70]'}`}>
-                        {t(user.role)}
-                      </span>
-                      <p className="mt-0.5 text-[11px] text-[#8E869C]">
-                        {clientNames.get(user.customerClientId) || t(user.department)}
-                        {user.companyAdmin && ` · ${t('Company admin')}`}
-                      </p>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1">
-                      {ownAccount ? (
-                        <>
-                          <StatusBadge label={user.status} />
-                          <button type="button" aria-label={editLabel} aria-haspopup="dialog" onClick={editAccess}
-                            className="rounded-lg p-2 text-[#665D74] hover:bg-[#F1EFF5]">
-                            <Pencil size={15} aria-hidden="true" />
-                          </button>
-                        </>
-                      ) : (
-                        <StatusBadge label={user.status} actionLabel={editLabel} onClick={editAccess} />
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </SelectableList>
-
-          <div className="pt-4 mt-2 border-t border-[#F1EFF5] text-[11px] text-[#8E869C]">
-            {t("Role-based access controls protect confidential client registration and tax records across departments.")}
-          </div>
+      <Card as="section" aria-labelledby="access-roles-title">
+        <CardHeader id="access-roles-title" title={t("Access roles")} description={t("Department & responsibility permission profiles")} />
+        <div className="grid gap-3 border-t border-line p-5 sm:grid-cols-2 xl:grid-cols-5">
+          {ACCESS_ROLES.map((role) => (
+            <button
+              type="button"
+              key={role.id}
+              onClick={() => setSelectedRole(role)}
+              aria-haspopup="dialog"
+              className="flex flex-col items-start gap-2 rounded-xl border border-line p-4 text-left transition-colors hover:border-line-strong hover:bg-inset cursor-pointer"
+            >
+              <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${role.badgeBg} ${role.badgeText}`}>{t(role.badgeLabel)}</span>
+              <span className="text-sm font-semibold text-ink">{t(role.name)}</span>
+              <span className="text-xs text-muted">{t(role.description)}</span>
+            </button>
+          ))}
         </div>
-
-        {/* Access Roles */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-          <div className="mb-4">
-            <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Access roles")}</h2>
-            <p className="text-xs text-[#766E84] mt-0.5">
-              {t("Department & responsibility permission profiles")}
-            </p>
-          </div>
-
-          <div className="divide-y divide-[#F1EFF5]">
-            {ACCESS_ROLES.map((role) => (
-              <button
-                type="button"
-                key={role.id}
-                onClick={() => setSelectedRole(role)}
-                aria-haspopup="dialog"
-                className="block w-full py-4 px-2 text-left hover:bg-[#FAF9FC] rounded-xl cursor-pointer transition-colors"
-              >
-                <div className="flex items-start gap-3">
-                  <AvatarMonogram
-                    initials={role.code}
-                    bg={role.badgeBg}
-                    text={role.badgeText}
-                    size="md"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold text-[#1E1926]">{t(role.name)}</p>
-                    <p className="text-xs text-[#766E84] mt-0.5">{t(role.description)}</p>
-                    <span
-                      className={`inline-block mt-2.5 px-3 py-1 rounded-full text-[11px] font-semibold ${role.badgeBg} ${role.badgeText}`}
-                    >
-                      {t(role.badgeLabel)}
-                    </span>
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
+      </Card>
 
       {/* Role Permission Matrix Modal */}
       <Modal
@@ -254,18 +209,18 @@ export default function UsersAccessPage() {
       >
         {selectedRole && (
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-xs text-[#4F2170] bg-[#F8F5FB] p-3 rounded-xl border border-[#ECE9F1]">
+            <div className="flex items-center gap-2 text-xs text-brand-text bg-brand-softer p-3 rounded-xl border border-line">
               <Shield className="w-4 h-4 shrink-0" />
               <span>
                 {t("Confidential client protection is enforced per department and assigned responsibility.")}
               </span>
             </div>
-            <div className="divide-y divide-[#F1EFF5]">
+            <div className="divide-y divide-line-soft">
               {PERMISSION_LABELS.map((perm) => {
                 const allowed = Boolean(rolePermissions?.[selectedRole.name]?.[perm.key]);
                 return (
                   <div key={perm.key} className="flex items-center justify-between gap-3 py-2.5 text-xs">
-                    <span className="font-medium text-[#2D2638]">{t(perm.label)}</span>
+                    <span className="font-medium text-ink">{t(perm.label)}</span>
                     <StatusBadge label={allowed ? 'Allowed' : 'Restricted'} />
                   </div>
                 );

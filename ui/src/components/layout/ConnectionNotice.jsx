@@ -1,14 +1,16 @@
+import { useLayoutEffect, useRef } from 'react';
 import { RefreshCw, WifiOff } from 'lucide-react';
 import { useCrm } from '../../context/CrmContext';
 import { useLanguage } from '../../locales/language';
 import { useNow } from '../../lib/useNow';
 
-// A small notice in the toast corner while a signed-in session has lost the server. The page stays
-// as it is, read-only: forms keep what was typed, and changes are locked until the connection is back.
-// It sits in the toast stack, whose aria-live announces it once; the countdown is not announced.
+// A small notice at the top centre of the page while a signed-in session has lost the server. The page
+// stays as it is, read-only: forms keep what was typed, and changes are locked until the connection is back.
+// Both layouts render it right after the top bar; .connection-notice in index.css keeps it under the bar.
+// The live region is always there, so the notice is announced once when it appears; the countdown is not.
 export function ConnectionNotice() {
   const { changesLocked } = useCrm();
-  return changesLocked ? <Notice /> : null;
+  return <div className="connection-notice" aria-live="polite">{changesLocked && <Notice />}</div>;
 }
 
 // Split out so the countdown only ticks while the notice is shown.
@@ -16,6 +18,21 @@ function Notice() {
   const { t } = useLanguage();
   const { checking, nextCheckAt, checkBackend } = useCrm();
   const now = useNow();
+  const card = useRef(null);
+  // Where the notice ends, so dialogs open below it rather than under it (.modal-overlay in index.css).
+  useLayoutEffect(() => {
+    const node = card.current;
+    const root = document.documentElement.style;
+    const observer = new ResizeObserver(() => {
+      const bottom = node.offsetParent.getBoundingClientRect().top + node.offsetTop + node.offsetHeight;
+      root.setProperty('--connection-notice-bottom', `${Math.ceil(bottom)}px`);
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      root.removeProperty('--connection-notice-bottom');
+    };
+  }, []);
   const seconds = Math.max(0, Math.ceil((nextCheckAt - now) / 1000));
   const offline = typeof navigator !== 'undefined' && !navigator.onLine;
   const status = checking
@@ -25,8 +42,8 @@ function Notice() {
       : seconds > 0 ? t`Next attempt in ${seconds} s.` : t('Reconnecting…');
 
   return (
-    <div className="flex items-start gap-3 rounded-xl border border-amber-300/30 bg-[#261B30] px-4 py-3 text-sm text-white shadow-lg">
-      <WifiOff size={18} className="mt-0.5 shrink-0 text-amber-300" aria-hidden="true" />
+    <div ref={card} className="flex items-start gap-3 rounded-xl border border-inverse-warning/30 bg-inverse px-4 py-3 text-sm text-white shadow-lg">
+      <WifiOff size={18} className="mt-0.5 shrink-0 text-inverse-warning" aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <p className="font-semibold">{t('Connection lost')}</p>
         <p className="text-white/80">{t('Changes are locked until the connection is back.')}</p>

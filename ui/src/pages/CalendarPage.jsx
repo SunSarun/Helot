@@ -9,17 +9,19 @@ import { useLanguage } from '../locales/language';
 
 const GOVERNMENT = 'Government tax deadline';
 const EVENT_STYLES = {
-  [GOVERNMENT]: { chip: 'bg-[#FBEAE0] text-[#B34D17]', dot: 'bg-[#D9682C]' },
-  Task: { chip: 'bg-[#F3ECF8] text-[#5B2B79]', dot: 'bg-[#8B4DB0]' },
-  'Service stage': { chip: 'bg-[#E6F3F2] text-[#146C66]', dot: 'bg-[#1A8A82]' },
-  'Contract end': { chip: 'bg-[#FCE9ED] text-[#A42843]', dot: 'bg-[#C9415E]' },
-  Document: { chip: 'bg-[#FDF2DC] text-[#9A6314]', dot: 'bg-[#D08A1E]' },
-  'Follow-up': { chip: 'bg-[#FCE9ED] text-[#A42843]', dot: 'bg-[#C9415E]' },
-  Invoice: { chip: 'bg-[#E4EFFB] text-[#245888]', dot: 'bg-[#3B7BC4]' },
-  Consultation: { chip: 'bg-[#E6F4EC] text-[#1E6F43]', dot: 'bg-[#2E9A5E]' },
+  [GOVERNMENT]: { chip: 'bg-orange-soft text-orange', dot: 'bg-orange-solid' },
+  Task: { chip: 'bg-brand-soft text-brand-text', dot: 'bg-brand-bright' },
+  'Service stage': { chip: 'bg-teal-soft text-teal', dot: 'bg-teal-solid' },
+  'Contract end': { chip: 'bg-danger-soft text-danger', dot: 'bg-danger-solid' },
+  Document: { chip: 'bg-warning-soft text-warning', dot: 'bg-warning-solid' },
+  'Follow-up': { chip: 'bg-danger-soft text-danger', dot: 'bg-danger-solid' },
+  Invoice: { chip: 'bg-info-soft text-info', dot: 'bg-info-solid' },
+  Consultation: { chip: 'bg-success-soft text-success', dot: 'bg-success-solid' },
 };
 const FALLBACK_STYLE = EVENT_STYLES.Document;
-const navButton = 'grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[#E5E1ED] text-[#401457] transition-colors hover:bg-[#F3ECF8]';
+const navButton = 'grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line bg-surface text-ink transition-colors hover:bg-canvas cursor-pointer';
+// The month's list starts with this many events; "Show all" opens the rest.
+const AGENDA_LIMIT = 12;
 // Each event type comes from records a role may not load; offer only the types it can see.
 const TYPE_ACCESS = {
   Task: 'tasksManage', 'Service stage': 'servicesManage', 'Contract end': 'servicesManage', Document: 'confidentialDocs',
@@ -50,6 +52,7 @@ export default function CalendarPage() {
   const today = todayKey();
   const [month, setMonth] = useState(() => today.slice(0, 7));
   const [selected, setSelected] = useState('');
+  const [showAll, setShowAll] = useState(false);
   const [kind, setKind] = useState('');
   const [showCompleted, setShowCompleted] = useState(true);
   const [showGovernment, setShowGovernment] = useState(true);
@@ -136,12 +139,21 @@ export default function CalendarPage() {
     if (group?.day === event.day) group.events.push(event);
     else agenda.push({ day: event.day, events: [event] });
   }
+  const agendaTotal = agendaEvents.length;
+  const shownAgenda = [];
+  let room = showAll || selected ? Infinity : AGENDA_LIMIT;
+  for (const group of agenda) {
+    if (room <= 0) break;
+    shownAgenda.push({ ...group, events: group.events.slice(0, room) });
+    room -= group.events.length;
+  }
   const eventTypes = [...new Set(monthEvents.map((event) => event.type))];
   const lastSync = timestampKey(taxCalendar.data?.syncedAt);
 
   function shiftMonth(offset) {
     setMonth(utcDate(year, monthNumber - 1 + offset).toISOString().slice(0, 7));
     setSelected('');
+    setShowAll(false);
   }
 
   function pick(day) {
@@ -163,7 +175,7 @@ export default function CalendarPage() {
         : 'Invoice due dates and government tax deadlines.')} />
 
       {(error || taxCalendar.error || (!taxCalendar.loading && !lastSync)) && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[#FDF2DC] px-4 py-3 text-sm text-[#76480D]" role="status">
+        <div className="flex flex-wrap items-center gap-3 rounded-xl bg-warning-soft px-4 py-3 text-sm text-warning-strong" role="status">
           <span>{error
             ? t('Consultations could not be loaded.')
             : t(taxCalendar.error ? 'The government tax calendar could not be loaded.' : 'Government tax deadlines have not been imported yet.')}</span>
@@ -172,36 +184,38 @@ export default function CalendarPage() {
         </div>
       )}
 
-      <section aria-labelledby="calendar-month" className="rounded-2xl border border-[#ECE9F1] bg-white p-4 sm:p-6">
+      {/* Wide screens keep the list of dates beside the month instead of below it. */}
+      <div className="grid items-start gap-6 2xl:grid-cols-[minmax(0,1fr)_22rem]">
+      <section aria-labelledby="calendar-month" className="min-w-0 rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-5">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <h2 id="calendar-month" className="text-xl font-bold text-[#1E1926] sm:text-2xl" aria-live="polite">{formats.month.format(first)}</h2>
+          <h2 id="calendar-month" className="text-xl font-semibold text-ink sm:text-2xl" aria-live="polite">{formats.month.format(first)}</h2>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" aria-pressed={showGovernment} onClick={() => setShowGovernment(!showGovernment)}
-              className={`flex h-10 items-center gap-2 rounded-xl border px-3 text-sm font-semibold transition-colors ${showGovernment
-                ? 'border-[#F2C9B0] bg-[#FBEAE0] text-[#B34D17]' : 'border-[#E5E1ED] text-[#665D74] hover:bg-[#F3ECF8]'}`}>
+              className={`flex h-10 items-center gap-2 rounded-lg border px-3 text-sm font-semibold transition-colors cursor-pointer ${showGovernment
+                ? 'border-orange-line bg-orange-soft text-orange' : 'border-line bg-surface text-muted hover:bg-canvas'}`}>
               <Landmark size={16} aria-hidden="true" />{t('Tax deadlines')}
             </button>
             <button type="button" className={navButton} aria-label={t('Previous month')} onClick={() => shiftMonth(-1)}><ChevronLeft size={18} aria-hidden="true" /></button>
-            <button type="button" className="h-10 rounded-xl border border-[#E5E1ED] px-4 text-sm font-semibold text-[#401457] transition-colors hover:bg-[#F3ECF8]"
+            <button type="button" className="h-10 rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-ink transition-colors hover:bg-canvas cursor-pointer"
               onClick={goToToday}>{t('Today')}</button>
             <button type="button" className={navButton} aria-label={t('Next month')} onClick={() => shiftMonth(1)}><ChevronRight size={18} aria-hidden="true" /></button>
           </div>
         </div>
 
         <div className="mb-4 flex flex-wrap items-center gap-3">
-          <FilterSelect value={kind} onChange={setKind} options={eventFilters} label="Event type" />
-          <label className="flex cursor-pointer items-center gap-2 text-sm text-[#5A5268]">
-            <input type="checkbox" checked={showCompleted} onChange={(event) => setShowCompleted(event.target.checked)} className="accent-[#401457]" />
+          <FilterSelect value={kind} onChange={setKind} options={eventFilters} label="Event type" className="sm:w-48" />
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-body">
+            <input type="checkbox" checked={showCompleted} onChange={(event) => setShowCompleted(event.target.checked)} className="accent-brand" />
             {t('Show completed')}
           </label>
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-[#ECE9F1]">
-          <div className="grid grid-cols-7 border-b border-[#ECE9F1] bg-[#FAF9FC]" aria-hidden="true">
+        <div className="overflow-hidden rounded-xl border border-line">
+          <div className="grid grid-cols-7 border-b border-line bg-inset" aria-hidden="true">
             {Array.from({ length: 7 }, (_, index) => {
               const weekday = utcDate(2026, 0, 4 + index);
               return (
-                <p key={index} className="py-2.5 text-center text-xs font-semibold uppercase tracking-wide text-[#766E84]">
+                <p key={index} className="py-2.5 text-center text-xs font-medium text-muted">
                   <span className="sm:hidden">{formats.weekdayNarrow.format(weekday)}</span>
                   <span className="hidden sm:inline">{formats.weekdayShort.format(weekday)}</span>
                 </p>
@@ -218,11 +232,11 @@ export default function CalendarPage() {
                 <button key={key} type="button" onClick={() => pick(key)} aria-pressed={active}
                   aria-current={isToday ? 'date' : undefined}
                   aria-label={dayEvents.length ? t`${label} (${dayEvents.length} events)` : label}
-                  className={`group flex min-h-16 min-w-0 flex-col gap-1 border-[#F1EFF5] p-1.5 text-left transition-colors sm:min-h-28 sm:p-2 lg:min-h-32
+                  className={`group flex min-h-16 min-w-0 flex-col gap-1 border-line-soft p-1.5 text-left transition-colors sm:min-h-28 sm:p-2 lg:min-h-32
                     ${index % 7 ? 'border-l' : ''} ${index >= 7 ? 'border-t' : ''}
-                    ${active ? 'bg-[#F3ECF8]' : inMonth ? 'bg-white hover:bg-[#FAF9FC]' : 'bg-[#FAF9FC] hover:bg-[#F5F4F8]'}`}>
+                    ${active ? 'bg-brand-soft' : inMonth ? 'bg-surface hover:bg-inset' : 'bg-inset hover:bg-tint'}`}>
                   <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-sm font-semibold
-                    ${isToday ? 'bg-[#401457] text-white' : active ? 'text-[#401457]' : inMonth ? 'text-[#372A43]' : 'text-[#8E869C]'}`}>
+                    ${isToday ? 'bg-brand text-white' : active ? 'text-brand-text' : inMonth ? 'text-ink' : 'text-faint'}`}>
                     {formats.number.format(number)}
                   </span>
                   {dayEvents.length > 0 && <>
@@ -235,7 +249,7 @@ export default function CalendarPage() {
                           {t(event.title)}
                         </span>
                       ))}
-                      {dayEvents.length > 3 && <span className="px-1.5 text-[11px] font-semibold text-[#766E84]">{t`+${dayEvents.length - 3} more`}</span>}
+                      {dayEvents.length > 3 && <span className="px-1.5 text-[11px] font-semibold text-muted">{t`+${dayEvents.length - 3} more`}</span>}
                     </span>
                   </>}
                 </button>
@@ -248,47 +262,48 @@ export default function CalendarPage() {
           {eventTypes.length > 0 ? (
             <ul className="flex flex-wrap gap-x-5 gap-y-2" aria-label={t('Event types')}>
               {eventTypes.map((type) => (
-                <li key={type} className="flex items-center gap-2 text-xs font-medium text-[#665D74]">
+                <li key={type} className="flex items-center gap-2 text-xs font-medium text-muted">
                   <span className={`h-2.5 w-2.5 rounded-full ${(EVENT_STYLES[type] || FALLBACK_STYLE).dot}`} aria-hidden="true" />{t(type)}
                 </li>
               ))}
             </ul>
           ) : <span />}
-          {showGovernment && lastSync && <p className="text-xs text-[#766E84]">{t('GDT last checked')} <time dateTime={lastSync}>{formatDate(lastSync, true, dateLabel(lastSync))}</time></p>}
+          {showGovernment && lastSync && <p className="text-xs text-muted">{t('GDT last checked')} <time dateTime={lastSync}>{formatDate(lastSync, true, dateLabel(lastSync))}</time></p>}
         </div>
       </section>
 
-      <section aria-labelledby="calendar-agenda" className="rounded-2xl border border-[#ECE9F1] bg-white p-4 sm:p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h2 id="calendar-agenda" className="text-lg font-bold text-[#1E1926]" aria-live="polite">
+      <section aria-labelledby="calendar-agenda"
+        className="min-w-0 rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-5 2xl:sticky 2xl:top-[88px] 2xl:max-h-[calc(100dvh-112px)] 2xl:overflow-y-auto">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="calendar-agenda" className="text-base font-semibold text-ink" aria-live="polite">
             {selected ? formats.agenda.format(date(selected)) : t('Dates this month')}
           </h2>
-          {selected && <button type="button" className="auth-link text-sm" onClick={() => setSelected('')}>{t('Show entire month')}</button>}
+          {selected && <button type="button" className="text-sm font-semibold text-brand-text hover:underline cursor-pointer" onClick={() => setSelected('')}>{t('Show entire month')}</button>}
         </div>
         {!agenda.length && (
-          <p className="rounded-xl bg-[#F8F5FB] px-4 py-4 text-sm text-[#665D74]">
+          <p className="rounded-xl bg-inset px-4 py-4 text-sm text-muted">
             {selected ? t('No events on this date.') : t('No events this month.')}
           </p>
         )}
-        <div className="space-y-5">
-          {agenda.map(({ day, events: dayEvents }) => (
+        <div className="space-y-4">
+          {shownAgenda.map(({ day, events: dayEvents }) => (
             <div key={day}>
-              {!selected && <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[#766E84]">
+              {!selected && <h3 className="mb-1 flex items-center gap-2 text-xs font-semibold text-muted">
                 <time dateTime={day}>{formats.agenda.format(date(day))}</time>
-                {day === today && <span className="rounded-full bg-[#401457] px-2 py-0.5 text-[10px] text-white normal-case tracking-normal">{t('Today')}</span>}
+                {day === today && <span className="rounded-full bg-brand px-2 py-0.5 text-[10px] text-white">{t('Today')}</span>}
               </h3>}
-              <ul className="space-y-2">
+              <ul className="space-y-0.5">
                 {dayEvents.map((event) => {
                   const { id, to, sourceUrl, title, type, detail, status } = event;
-                  const rowClass = 'flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-[#F1EFF5] px-3 py-3 transition-colors hover:border-[#E5E1ED] hover:bg-[#FAF9FC] sm:px-4';
+                  const rowClass = '-mx-2 flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-inset';
                   const content = <>
-                    <span className={`h-9 w-1.5 shrink-0 rounded-full ${(EVENT_STYLES[type] || FALLBACK_STYLE).dot}`} aria-hidden="true" />
+                    <span className={`h-8 w-1 shrink-0 rounded-full ${(EVENT_STYLES[type] || FALLBACK_STYLE).dot}`} aria-hidden="true" />
                     <span className="min-w-0 flex-1">
-                      <span className="block break-words text-sm font-semibold text-[#1E1926]">{t(title)}</span>
-                      <span className="block text-xs text-[#665D74]">{t(type)}{detail && ` · ${t(detail)}`}</span>
+                      <span className="block break-words text-sm font-semibold text-ink">{t(title)}</span>
+                      <span className="block text-xs text-muted">{t(type)}{detail && ` · ${t(detail)}`}</span>
                     </span>
-                    {status && <StatusBadge label={status} className="hidden sm:inline-flex" />}
-                    {sourceUrl ? <ExternalLink size={16} aria-hidden="true" className="shrink-0 text-[#8E869C]" /> : <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-[#8E869C]" />}
+                    {status && <StatusBadge label={status} className="hidden sm:inline-flex 2xl:hidden" />}
+                    {sourceUrl ? <ExternalLink size={16} aria-hidden="true" className="shrink-0 text-faint" /> : <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-faint" />}
                   </>;
                   return <li key={id} className="flex items-center gap-3">{sourceUrl
                     ? <a href={sourceUrl} target="_blank" rel="noreferrer" className={rowClass}>{content}</a>
@@ -299,7 +314,14 @@ export default function CalendarPage() {
             </div>
           ))}
         </div>
+        {agendaTotal > AGENDA_LIMIT && !selected && (
+          <button type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}
+            className="mt-3 text-sm font-semibold text-brand-text hover:underline cursor-pointer">
+            {showAll ? t('Show fewer') : t`Show all ${agendaTotal}`}
+          </button>
+        )}
       </section>
+      </div>
     </div>
   );
 }

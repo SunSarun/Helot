@@ -286,21 +286,21 @@ export default function OverviewPage() {
                       <>
                         <AvatarMonogram initials={activity.initials} src={photoByName[activity.actor]} bg={activity.avatarBg} text={activity.avatarText} size="circle" />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13px] font-semibold text-[#1E1926]">{activity.text}</span>
-                          <span className="block truncate text-xs text-[#766E84]">{[activity.target, formatDate(activity.time)].filter(Boolean).join(' · ')}</span>
+                          <span className="block truncate text-sm font-medium text-ink">{activity.text}</span>
+                          <span className="block truncate text-xs text-muted">{[activity.target, formatDate(activity.time)].filter(Boolean).join(' · ')}</span>
                         </span>
                       </>
                     );
                     return (
                       <li key={activity.id}>
                         {activity.clientId ? (
-                          <button type="button" onClick={() => navigate(`/clients/${activity.clientId}`)} className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-[#FAF9FC]">{body}</button>
+                          <button type="button" onClick={() => navigate(`/clients/${activity.clientId}`)} className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-inset">{body}</button>
                         ) : <div className="flex items-center gap-3 px-2 py-2">{body}</div>}
                       </li>
                     );
                   })}
                 </ul>
-              ) : <p className="px-5 pb-6 pt-3 text-sm text-[#766E84] sm:px-6">{t('No recent activity to show.')}</p>}
+              ) : <p className="px-5 pb-6 pt-3 text-sm text-muted">{t('No recent activity to show.')}</p>}
             </Panel>
           )}
         </div>

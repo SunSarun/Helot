@@ -66,56 +66,56 @@ export default function ServiceUnavailablePage({ onRetry }) {
     <main className="workspace-shell items-center justify-center p-5">
       <section className="auth-card service-unavailable" aria-labelledby="service-unavailable-title">
         <div className="text-center">
-          <p className="mb-2 text-sm font-semibold text-[#5E257E]">503</p>
+          <p className="mb-2 text-sm font-semibold text-brand-text">503</p>
           <h1 id="service-unavailable-title">{t('Service unavailable')}</h1>
-          <p className="mt-3 text-sm text-[#665D74]">{t('We couldn’t connect to the server. Please try again in a moment.')}</p>
+          <p className="mt-3 text-sm text-muted">{t('We couldn’t connect to the server. Please try again in a moment.')}</p>
         </div>
 
-        <div className="mt-6 rounded-xl border border-[#ECE9F1] bg-[#F8F7FA] p-4" role="status" aria-live="polite">
-          <div className="flex items-center gap-2.5 text-sm font-semibold text-[#1E1926]">
+        <div className="mt-6 rounded-xl border border-line bg-canvas p-4" role="status" aria-live="polite">
+          <div className="flex items-center gap-2.5 text-sm font-semibold text-ink">
             {offline
-              ? <WifiOff size={16} className="shrink-0 text-[#A42843]" aria-hidden="true" />
-              : <RefreshCw size={16} className={`shrink-0 text-[#5E257E] ${checking ? 'animate-spin' : ''}`} aria-hidden="true" />}
+              ? <WifiOff size={16} className="shrink-0 text-danger" aria-hidden="true" />
+              : <RefreshCw size={16} className={`shrink-0 text-brand-text ${checking ? 'animate-spin' : ''}`} aria-hidden="true" />}
             <span>{status}</span>
           </div>
           <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
-            <dt className="text-[#766E84]">{t('Failed attempts')}</dt>
-            <dd className="text-right font-semibold tabular-nums text-[#1E1926]">{outage.length}</dd>
-            <dt className="text-[#766E84]">{t('Unavailable for')}</dt>
-            <dd className="text-right font-semibold tabular-nums text-[#1E1926]">{since ? duration(now - since) : '—'}</dd>
-            <dt className="text-[#766E84]">{t('Last connected')}</dt>
-            <dd className="text-right font-semibold tabular-nums text-[#1E1926]">{lastSuccess ? clock(lastSuccess.at) : t('Not in this session')}</dd>
-            <dt className="text-[#766E84]">{t('Server')}</dt>
-            <dd className="text-right font-semibold text-[#1E1926]">{backendStatus === 'online' ? t('Online') : t('Not responding')}</dd>
+            <dt className="text-muted">{t('Failed attempts')}</dt>
+            <dd className="text-right font-semibold tabular-nums text-ink">{outage.length}</dd>
+            <dt className="text-muted">{t('Unavailable for')}</dt>
+            <dd className="text-right font-semibold tabular-nums text-ink">{since ? duration(now - since) : '—'}</dd>
+            <dt className="text-muted">{t('Last connected')}</dt>
+            <dd className="text-right font-semibold tabular-nums text-ink">{lastSuccess ? clock(lastSuccess.at) : t('Not in this session')}</dd>
+            <dt className="text-muted">{t('Server')}</dt>
+            <dd className="text-right font-semibold text-ink">{backendStatus === 'online' ? t('Online') : t('Not responding')}</dd>
           </dl>
           <PrimaryButton className="mt-4 w-full" onClick={onRetry} disabled={checking}>{t('Retry now')}</PrimaryButton>
         </div>
 
-        <details className="mt-4 rounded-xl border border-[#ECE9F1]" open={failures.length > 0}>
-          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-[#1E1926]">
+        <details className="mt-4 rounded-xl border border-line" open={failures.length > 0}>
+          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink">
             {t`Connection log (${connectionLog.length})`}
           </summary>
-          <div className="border-t border-[#F1EFF5] px-4 py-3">
+          <div className="border-t border-line-soft px-4 py-3">
             {connectionLog.length ? (
               <ol className="max-h-56 space-y-2 overflow-y-auto pr-1 text-xs leading-snug">
                 {connectionLog.map((entry) => (
                   <li key={entry.id} className="flex gap-2">
-                    <time dateTime={entry.at} className="shrink-0 font-mono text-[11px] leading-[1.45] tabular-nums text-[#766E84]">{clock(entry.at)}</time>
-                    <span className={entry.ok ? 'text-[#1E6F43]' : 'text-[#A42843]'}>
+                    <time dateTime={entry.at} className="shrink-0 font-mono text-[11px] leading-[1.45] tabular-nums text-muted">{clock(entry.at)}</time>
+                    <span className={entry.ok ? 'text-success' : 'text-danger'}>
                       {describe(entry)}
-                      {entry.ms != null && <span className="text-[#766E84]"> · {entry.ms} ms</span>}
+                      {entry.ms != null && <span className="text-muted"> · {entry.ms} ms</span>}
                     </span>
                   </li>
                 ))}
               </ol>
-            ) : <p className="text-xs text-[#766E84]">{t('No connection attempts yet.')}</p>}
+            ) : <p className="text-xs text-muted">{t('No connection attempts yet.')}</p>}
             {connectionLog.length > 0 && (
-              <button type="button" onClick={copyLog} className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#401457] hover:underline cursor-pointer">
+              <button type="button" onClick={copyLog} className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-brand-text hover:underline cursor-pointer">
                 {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                 {copied ? t('Copied') : t('Copy log for support')}
               </button>
             )}
-            <p className="mt-2 text-[11px] text-[#8E869C]">{t('This log is kept only in this browser tab.')}</p>
+            <p className="mt-2 text-[11px] text-faint">{t('This log is kept only in this browser tab.')}</p>
           </div>
         </details>
       </section>

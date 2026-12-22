@@ -1,6 +1,6 @@
 # Helot CRM API
 
-Start the server from `core-system/` with `python3 -m api`. The default address is `http://127.0.0.1:5000`. Point Vite at this address with `VITE_API_TARGET` when running the API directly.
+Start the server from `core-system/` with `python3 -m api`. The default address is `http://127.0.0.1:5000`. Point Vite at this address with `VITE_API_TARGET` (in the root `.env` or the shell) when running the API directly.
 
 - [routes.py](routes.py) defines the JSON routes, access rules, and client scoping.
 - [server.py](server.py) connects the routes to Flask or the standard-library HTTP server.

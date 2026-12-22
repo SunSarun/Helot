@@ -47,20 +47,20 @@ export default function TelegramMiniAppSettings() {
     <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); run('save'); }}>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <StatusBadge label={current.appUrl ? 'On the menu button' : 'Not published'} variant={current.appUrl ? 'Completed' : 'Pending'} />
-        <span className="text-[#665D74]">{current.linkedAccounts === 1 ? t('1 linked account') : t`${current.linkedAccounts} linked accounts`}</span>
+        <span className="text-muted">{current.linkedAccounts === 1 ? t('1 linked account') : t`${current.linkedAccounts} linked accounts`}</span>
       </div>
       <label className="auth-field">{t('CRM public address')}
         <input type="url" inputMode="url" value={value} placeholder="https://crm.example.com" maxLength={400}
           autoCapitalize="none" spellCheck={false} disabled={Boolean(pending)} required
           onChange={(event) => { setAddress(event.target.value); setResult(null); }} />
       </label>
-      <p className="text-sm text-[#665D74]">
+      <p className="text-sm text-muted">
         {current.appUrl
           ? <>{t('The menu button opens')} <span className="font-mono text-xs [overflow-wrap:anywhere]">{current.appUrl}</span></>
           : t('Telegram opens Mini Apps only from a public HTTPS address. Leave this empty until the CRM is published, for example through a Cloudflare Tunnel.')}
       </p>
-      {result?.error && <p role="alert" className="text-sm text-[#A42843]">{t(result.error)}</p>}
-      {result?.message && <p role="status" className="text-sm text-[#0F6B66]">{t(result.message)}</p>}
+      {result?.error && <p role="alert" className="text-sm text-danger">{t(result.error)}</p>}
+      {result?.message && <p role="status" className="text-sm text-teal">{t(result.message)}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <PrimaryButton type="submit" disabled={Boolean(pending) || !value.trim() || value.trim() === current.publicUrl}>
           {t(pending === 'save' ? 'Saving…' : 'Save and set menu button')}

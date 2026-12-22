@@ -3,15 +3,19 @@ import { Trash2 } from 'lucide-react';
 import { useLanguage } from '../../locales/language';
 import { Modal, SecondaryButton } from './Primitives';
 
-const OUTLINE = 'inline-flex items-center justify-center gap-2 rounded-lg border border-[#F4C4CF] bg-white text-sm font-semibold text-[#A42843] transition-colors hover:bg-[#FCE9ED] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer';
-const DANGER = 'inline-flex items-center justify-center gap-2 rounded-lg bg-[#A42843] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#8A1F37] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer';
+const OUTLINE = 'inline-flex items-center justify-center gap-2 rounded-lg border border-danger-line bg-surface text-sm font-semibold text-danger transition-colors hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer';
+const DANGER = 'inline-flex items-center justify-center gap-2 rounded-lg bg-danger-solid px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-danger-solid-hover disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer';
 
 // Deletion only marks a record deleted, so the confirmation says the data is kept.
 // `inline` confirms in place (inside an edit dialog); otherwise a small dialog asks first.
 // `onDelete` resolves truthy on success; a thrown error is shown in the confirmation.
-export default function DeleteAction({ name, onDelete, inline = false, compact = false, message, className = '' }) {
+// With `open` the dialog is opened from elsewhere (a row's menu) and draws no button of its own; `onClose` closes it.
+export default function DeleteAction({ name, onDelete, inline = false, compact = false, message, className = '', open, onClose }) {
   const { t } = useLanguage();
-  const [confirming, setConfirming] = useState(false);
+  const [confirmingHere, setConfirmingHere] = useState(false);
+  const controlled = open !== undefined;
+  const confirming = controlled ? open : confirmingHere;
+  const setConfirming = (value) => (controlled ? !value && onClose?.() : setConfirmingHere(value));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const explanation = message ?? t('It will no longer appear anywhere in the workspace. The data stays in the database.');
@@ -44,14 +48,14 @@ export default function DeleteAction({ name, onDelete, inline = false, compact =
       </button>
     </div>
   );
-  const failure = error && <p role="alert" className="text-sm text-[#A42843]">{t(error)}</p>;
+  const failure = error && <p role="alert" className="text-sm text-danger">{t(error)}</p>;
 
   if (inline) {
     if (!confirming) return trigger;
     return (
-      <div role="group" aria-label={t`Delete ${name}`} className="w-full space-y-2 rounded-lg border border-[#F4C4CF] bg-[#FCE9ED] p-3">
-        <p className="text-sm font-semibold text-[#A42843]">{t`Delete ${name}?`}</p>
-        <p className="text-sm text-[#665D74]">{explanation}</p>
+      <div role="group" aria-label={t`Delete ${name}`} className="w-full space-y-2 rounded-lg border border-danger-line bg-danger-soft p-3">
+        <p className="text-sm font-semibold text-danger">{t`Delete ${name}?`}</p>
+        <p className="text-sm text-muted">{explanation}</p>
         {failure}
         {actions}
       </div>
@@ -59,10 +63,10 @@ export default function DeleteAction({ name, onDelete, inline = false, compact =
   }
   return (
     <>
-      {trigger}
+      {!controlled && trigger}
       <Modal open={confirming} onClose={() => !busy && setConfirming(false)} title={t`Delete ${name}?`} maxWidth="max-w-md">
         <div className="space-y-4">
-          <p className="text-sm text-[#665D74]">{explanation}</p>
+          <p className="text-sm text-muted">{explanation}</p>
           {failure}
           {actions}
         </div>

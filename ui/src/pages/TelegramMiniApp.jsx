@@ -78,15 +78,15 @@ export default function TelegramMiniApp() {
             <span className="auth-wordmark-icon"><img src="/logo-white.png" alt="" width="30" height="30" /></span>
             <div>
               <p className="font-bold leading-tight">Shalom Solution</p>
-              <p className="mt-0.5 text-xs text-[#665D74]">{t('CRM Workspace')}</p>
+              <p className="mt-0.5 text-xs text-muted">{t('CRM Workspace')}</p>
             </div>
           </div>
           <h1 id="tg-title">{heading}</h1>
 
-          {state.status === 'checking' && <p className="mt-4 text-sm text-[#665D74]" role="status">{t('Opening your workspace…')}</p>}
+          {state.status === 'checking' && <p className="mt-4 text-sm text-muted" role="status">{t('Opening your workspace…')}</p>}
 
           {state.status === 'outside' && (
-            <div className="mt-4 grid gap-4 text-sm text-[#51465D]">
+            <div className="mt-4 grid gap-4 text-sm text-body">
               <p>{t('This page is the Shalom CRM Telegram app. Open it from the menu button in our Telegram bot.')}</p>
               <Link to="/login" className="auth-link">{t('Sign in on the web instead')}</Link>
             </div>
@@ -94,14 +94,14 @@ export default function TelegramMiniApp() {
 
           {state.status === 'error' && (
             <div className="mt-4 grid gap-4">
-              <p role="alert" className="text-sm text-[#A42843]">{t(state.message)}</p>
+              <p role="alert" className="text-sm text-danger">{t(state.message)}</p>
               <div><SecondaryButton onClick={start}>{t('Try again')}</SecondaryButton></div>
             </div>
           )}
 
           {state.status === 'link' && (
             <form className="mt-4 grid gap-5" onSubmit={link}>
-              <p className="text-sm text-[#51465D]">{t('Sign in once with your Shalom CRM account. Next time, the app opens straight away.')}</p>
+              <p className="text-sm text-body">{t('Sign in once with your Shalom CRM account. Next time, the app opens straight away.')}</p>
               <label className="auth-field">
                 {t('Email')}
                 <input name="email" type="email" autoComplete="username" required maxLength={254} disabled={pending} />
@@ -110,11 +110,11 @@ export default function TelegramMiniApp() {
                 {t('Password')}
                 <input name="password" type="password" autoComplete="current-password" required maxLength={256} disabled={pending} />
               </label>
-              {state.error && <p role="alert" className="text-sm text-[#A42843]">{t(state.error)}</p>}
+              {state.error && <p role="alert" className="text-sm text-danger">{t(state.error)}</p>}
               <PrimaryButton type="submit" disabled={pending} className="auth-submit w-full">
                 <Send size={16} aria-hidden="true" />{t(pending ? 'Linking…' : 'Link and sign in')}
               </PrimaryButton>
-              <p className="text-xs text-[#665D74]">{t('Signing out in the app unlinks this Telegram account.')}</p>
+              <p className="text-xs text-muted">{t('Signing out in the app unlinks this Telegram account.')}</p>
             </form>
           )}
         </section>

@@ -73,7 +73,7 @@ function EmailForm({ initial }) {
       update('', form);
     }} onChange={() => setNotice(null)}>
       {saved.host && (
-        <p className="break-words text-sm text-[#665D74]">
+        <p className="break-words text-sm text-muted">
           {t('SMTP server')} · <span dir="ltr">{saved.host}:{saved.port} · {saved.security.toUpperCase()}</span>
         </p>
       )}
@@ -83,7 +83,7 @@ function EmailForm({ initial }) {
             type={type} pattern={pattern} maxLength={maxLength} autoComplete="off" spellCheck={false} required disabled={pending} />
         </label>
       ))}
-      <div className="space-y-2 text-sm text-[#665D74]">
+      <div className="space-y-2 text-sm text-muted">
         {hasCredential ? (
           <p>{t(config.credentialConfigured)}</p>
         ) : (
@@ -91,7 +91,7 @@ function EmailForm({ initial }) {
         )}
         <a className="auth-link" href={config.setupUrl} target="_blank" rel="noreferrer">{t(config.setupLabel)}</a>
       </div>
-      {notice && <p role={notice.error ? 'alert' : 'status'} className={notice.error ? 'text-sm text-[#A42843]' : 'text-sm text-[#0F6B66]'}>{t(notice.text)}</p>}
+      {notice && <p role={notice.error ? 'alert' : 'status'} className={notice.error ? 'text-sm text-danger' : 'text-sm text-teal'}>{t(notice.text)}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <PrimaryButton type="submit" disabled={pending || !dirty}>{t('Save settings')}</PrimaryButton>
         <SecondaryButton onClick={() => update('check')} disabled={pending || dirty || !configured || !hasCredential}>{t('Check connection')}</SecondaryButton>

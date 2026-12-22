@@ -7,14 +7,13 @@ import { PrimaryButton, SearchInput } from '../components/ui/Primitives';
 const path = '/telegram-chat';
 
 function Conversation({ thread, messages, botId, configured, back, refresh }) {
-  const { t, language } = useLanguage();
+  const { t, formatDateTime } = useLanguage();
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState('');
   const pending = useRef(null);
   const transcript = useRef(null);
   const latest = messages.at(-1)?.id;
-  const dates = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' });
 
   useEffect(() => {
     const box = transcript.current;
@@ -43,30 +42,30 @@ function Conversation({ thread, messages, botId, configured, back, refresh }) {
   }
 
   return <>
-    <header className="flex items-center gap-3 border-b border-[#ECE9F1] p-4">
+    <header className="flex items-center gap-3 border-b border-line p-4">
       <button type="button" className="toolbar-button lg:hidden!" aria-label={t('Conversations')} onClick={back}>
         <ArrowLeft size={18} />
       </button>
       <div className="min-w-0">
-        <h2 className="truncate font-bold">{thread.name}</h2>
-        <p className="truncate text-xs text-[#665D74]">{[thread.company, thread.username && '@' + thread.username].filter(Boolean).join(' · ') || 'Telegram'}</p>
+        <h2 className="truncate font-semibold">{thread.name}</h2>
+        <p className="truncate text-xs text-muted">{[thread.company, thread.username && '@' + thread.username].filter(Boolean).join(' · ') || 'Telegram'}</p>
       </div>
     </header>
-    <div ref={transcript} role="log" aria-label={t('Telegram')} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#F8F7FA] p-4">
-      {!messages.length && <p className="text-center text-sm text-[#665D74]">{t('Write to this Telegram subscriber.')}</p>}
+    <div ref={transcript} role="log" aria-label={t('Telegram')} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-canvas p-4">
+      {!messages.length && <p className="text-center text-sm text-muted">{t('Write to this Telegram subscriber.')}</p>}
       {messages.map((message) => {
         const incoming = message.status === 'Received';
-        return <article key={message.id} className={`w-fit max-w-[85%] rounded-2xl px-4 py-2.5 text-sm ${incoming ? 'bg-white' : 'ml-auto bg-plum-100'}`}>
+        return <article key={message.id} className={`w-fit max-w-[85%] rounded-2xl px-4 py-2.5 text-sm ${incoming ? 'bg-surface' : 'ml-auto bg-brand-soft'}`}>
           <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</p>
-          <p className="mt-1 text-xs text-[#665D74]">{message.sender || thread.name} · {dates.format(new Date(message.at))}
+          <p className="mt-1 text-xs text-muted">{message.sender || thread.name} · {formatDateTime(message.at)}
             {!incoming && <> · {t(message.status)}</>}
           </p>
-          {message.error && <p className="text-xs text-[#A42843]">{t(message.error)}</p>}
+          {message.error && <p className="text-xs text-danger">{t(message.error)}</p>}
         </article>;
       })}
     </div>
-    {failure && <p role="alert" className="px-4 pt-2 text-sm text-[#A42843]">{t(failure)}</p>}
-    {thread.active && configured ? <form className="flex items-end gap-2 border-t border-[#ECE9F1] p-3" onSubmit={send}>
+    {failure && <p role="alert" className="px-4 pt-2 text-sm text-danger">{t(failure)}</p>}
+    {thread.active && configured ? <form className="flex items-end gap-2 border-t border-line p-3" onSubmit={send}>
       <textarea aria-label={t('Message')} rows={2} maxLength={4000} disabled={sending} value={text}
         placeholder={t('Write to this Telegram subscriber.')}
         onChange={(event) => { pending.current = null; setText(event.target.value); }}
@@ -76,7 +75,7 @@ function Conversation({ thread, messages, botId, configured, back, refresh }) {
             event.currentTarget.form.requestSubmit();
           }
         }}
-        className="min-w-0 flex-1 resize-none rounded-xl border border-[#ECE9F1] bg-white px-3 py-2 text-sm" />
+        className="min-w-0 flex-1 resize-none rounded-xl border border-line bg-surface px-3 py-2 text-sm" />
       <PrimaryButton type="submit" disabled={sending || !text.trim()}><Send size={16} />{t('Send')}</PrimaryButton>
     </form> : <p className="p-4 text-sm">{t(thread.active ? 'The Telegram bot is not configured. Ask an administrator to update Telegram settings.' : 'This Telegram chat is inactive.')}</p>}
   </>;
@@ -121,20 +120,20 @@ export default function TelegramChat({ tabs }) {
   return <div className="flex min-h-96 flex-col" style={{ height: 'calc(100dvh - 70px - var(--tg-tabbar-height, 0px))' }}>
     <div className="chat-toolbar flex flex-wrap items-center justify-between gap-2 border-b p-2.5">
       {tabs}
-      {data && <span className="text-xs text-[#665D74]">{data.bot && '@' + data.bot + ' · '}{t(data.listening ? 'Listening' : 'Telegram bot offline')}</span>}
+      {data && <span className="text-xs text-muted">{data.bot && '@' + data.bot + ' · '}{t(data.listening ? 'Listening' : 'Telegram bot offline')}</span>}
     </div>
-    {error && <p role="alert" className="p-2 text-sm text-[#A42843]">{t(error)} <button type="button" onClick={refresh}>{t('Retry')}</button></p>}
-    <div className="flex min-h-0 flex-1 bg-white">
-      <section className={`min-h-0 w-full flex-col border-[#ECE9F1] lg:flex lg:w-80 lg:border-r ${selected ? 'hidden' : 'flex'}`}>
+    {error && <p role="alert" className="p-2 text-sm text-danger">{t(error)} <button type="button" onClick={refresh}>{t('Retry')}</button></p>}
+    <div className="flex min-h-0 flex-1 bg-surface">
+      <section className={`min-h-0 w-full flex-col border-line lg:flex lg:w-80 lg:border-r ${selected ? 'hidden' : 'flex'}`}>
         <SearchInput className="m-3" value={search} onChange={setSearch} placeholder="Search by name" />
         <div className="overflow-y-auto px-2 pb-2">
-          {!filtered.length && <p className="p-3 text-sm text-[#665D74]">{t(!data ? 'Loading messages…' : needle ? 'No matching records.' : 'No Telegram conversations yet. Ask the user to press Start in the bot.')}</p>}
+          {!filtered.length && <p className="p-3 text-sm text-muted">{t(!data ? 'Loading messages…' : needle ? 'No matching records.' : 'No Telegram conversations yet. Ask the user to press Start in the bot.')}</p>}
           {filtered.map((item) => <div className="flex items-center gap-1" key={item.id}>
             <button type="button" onClick={() => setSelected(item.id)} aria-pressed={selected === item.id}
-              className="block min-w-0 flex-1 rounded-lg p-3 text-left text-sm hover:bg-plum-50 aria-pressed:bg-plum-100">
+              className="block min-w-0 flex-1 rounded-lg p-3 text-left text-sm hover:bg-brand-softer aria-pressed:bg-brand-soft">
               <span className="block truncate font-semibold">{item.name}{item.username && ' · @' + item.username}</span>
-              {item.company && <span className="block truncate text-xs text-[#665D74]">{item.company}</span>}
-              <span className="block truncate text-xs text-[#665D74]">{item.active ? item.last || t('Telegram') : t('Stopped')}</span>
+              {item.company && <span className="block truncate text-xs text-muted">{item.company}</span>}
+              <span className="block truncate text-xs text-muted">{item.active ? item.last || t('Telegram') : t('Stopped')}</span>
             </button>
           </div>)}
         </div>
@@ -142,7 +141,7 @@ export default function TelegramChat({ tabs }) {
       <section className={`min-w-0 flex-1 flex-col lg:flex ${selected ? 'flex' : 'hidden'}`}>
         {current ? <Conversation key={`${data.botId}-${selected}-${current.contactId}`} thread={current} messages={data.messages}
           configured={data.configured} botId={data.botId} refresh={refresh} back={() => setSelected('')} />
-          : <p className="m-auto p-4 text-sm text-[#665D74]">{t(selected ? 'Loading messages…' : 'Select a Telegram conversation.')}</p>}
+          : <p className="m-auto p-4 text-sm text-muted">{t(selected ? 'Loading messages…' : 'Select a Telegram conversation.')}</p>}
       </section>
     </div>
   </div>;

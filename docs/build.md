@@ -4,7 +4,7 @@ Commands in this guide run from the repository root unless noted. The default Co
 
 ## Image versions
 
-Every project image build creates a version tag and a `latest` tag pointing to the same image. `HELOT_VERSION` sets the build version (default `0.1.0`) and the OCI `org.opencontainers.image.version` label. The runtime uses `latest` by default; the Telegram and tax-calendar workers share the API image.
+Every project image build creates a version tag and a `latest` tag pointing to the same image. `HELOT_VERSION` sets the build version (default `0.1.0`) and the OCI `org.opencontainers.image.version` label. `.env` lists it empty, so give it on the command line for each release, as below. The runtime uses `latest` by default; the Telegram and tax-calendar workers share the API image.
 
 | Image | Initial version | Default runtime tag |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Compose's [additional build tags](https://docs.docker.com/reference/compose-file
 
 ## Build backend images
 
-Set `POSTGRES_PASSWORD` and `REDIS_PASSWORD` in the ignored project-root `.env`, then build only the backend images:
+Copy `.env.example` to the ignored project-root `.env` and set `POSTGRES_PASSWORD` and `REDIS_PASSWORD` in it, then build only the backend images:
 
 ```sh
 docker compose build core-system db
@@ -63,4 +63,4 @@ npm ci
 npm run dev -- --host 127.0.0.1 --port 8081
 ```
 
-Other UI commands are `npm run lint`, `npm run build`, and `npm run preview`. Vite proxies API requests to `http://127.0.0.1:5001`; set `VITE_API_TARGET` to use another API.
+Other UI commands are `npm run lint`, `npm run build`, and `npm run preview`. Vite proxies API requests to `http://127.0.0.1:5001`; set `VITE_API_TARGET` in the root `.env` to use another API.

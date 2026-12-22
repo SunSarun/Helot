@@ -3,11 +3,15 @@ import { useState, useMemo } from 'react';
 import { useCrm } from '../context/CrmContext';
 import { activitySeries, dateKey, dueWithin, reportingRange, todayKey } from '../lib/dates';
 import { ChartLegend, CollectionChart, CountRows, TimeCountChart } from '../components/ui/DataCharts';
+import { BadgeCheck, BriefcaseBusiness, CircleCheck, UsersRound } from 'lucide-react';
 import {
   PageHeader,
   SecondaryButton,
   KpiCard,
+  KpiRow,
   FilterSelect,
+  Card,
+  Toolbar,
 } from '../components/ui/Primitives';
 
 export default function ReportsPage() {
@@ -138,79 +142,50 @@ export default function ReportsPage() {
         actions={<SecondaryButton onClick={handleExportReport}>{t("Export summary")}</SecondaryButton>}
       />
 
-      {/* Filters Row */}
-      <div className="bg-white rounded-2xl border border-[#ECE9F1] p-4 shadow-[0_1px_2px_rgba(25,12,42,0.03)] flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 flex-1 max-w-2xl">
-          <div>
-            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-[#8E869C] mb-1.5">
-              {t("Reporting Period")}
-            </p>
-            <FilterSelect
-              value={period}
-              onChange={setPeriod}
-              label={t("Reporting period")}
-              options={periods}
-            />
-          </div>
-          <div>
-            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-[#8E869C] mb-1.5">
-              {t("Service Type")}
-            </p>
-            <FilterSelect
-              value={serviceFilter}
-              label={t("Service type")}
-              onChange={setServiceFilter}
-              options={[
-                { value: 'ALL', label: 'All services' },
-                ...services.map((s) => ({ value: s.id, label: s.shortName })),
-              ]}
-            />
-          </div>
-          {permissions.tasksManage && <div>
-            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-[#8E869C] mb-1.5">
-              {t("Task assignee")}
-            </p>
-            <FilterSelect
-              value={teamFilter}
-              label={t("Task assignee")}
-              onChange={setTeamFilter}
-              options={[
-                { value: 'ALL', label: 'All employees' },
-                ...assignees.map((name) => ({ value: name, label: name })),
-              ]}
-            />
-          </div>}
-        </div>
-        {workload && <span className="text-xs font-medium text-[#766E84]">{workload}</span>}
-      </div>
+      {/* The period, service and person every number below is for. */}
+      <Card>
+        <Toolbar bordered={false} summary={workload || null}>
+          <FilterSelect value={period} onChange={setPeriod} label={t("Reporting period")} options={periods} className="sm:w-44" />
+          <FilterSelect value={serviceFilter} label={t("Service type")} onChange={setServiceFilter} className="sm:w-52" options={[
+            { value: 'ALL', label: 'All services' },
+            ...services.map((s) => ({ value: s.id, label: s.shortName })),
+          ]} />
+          {permissions.tasksManage && (
+            <FilterSelect value={teamFilter} label={t("Task assignee")} onChange={setTeamFilter} className="sm:w-48" options={[
+              { value: 'ALL', label: 'All employees' },
+              ...assignees.map((name) => ({ value: name, label: name })),
+            ]} />
+          )}
+        </Toolbar>
+      </Card>
 
       {/* KPI Summary Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <KpiRow>
         <KpiCard
-          code="N"
-          iconBg="bg-[#F3ECF8]"
-          iconText="text-[#4F2170]"
+          icon={UsersRound}
+          iconBg="bg-brand-soft"
+          iconText="text-brand-text"
           label={t("Active clients")}
           value={summary.activeClients}
           subtext={t`${summary.newClients} new ${t('in period')} · ${summary.inactiveClients} inactive`}
-          subtextColor="text-[#0F6B66]"
+          subtextColor="text-teal"
         />
         {permissions.servicesManage && (
           <KpiCard
-            code="A"
-            iconBg="bg-[#E6F4F2]"
-            iconText="text-[#0F6B66]"
+            icon={BriefcaseBusiness}
+            iconBg="bg-teal-soft"
+            iconText="text-teal"
             label={t("Active services")}
             value={summary.activeServices}
             subtext={t("Started in the selected period")}
-            subtextColor="text-[#0F6B66]"
+            subtextColor="text-teal"
           />
         )}
         {permissions.tasksManage && (
           <KpiCard
-            code="T"
-            iconBg="bg-[#F3ECF8]"
-            iconText="text-[#4F2170]"
+            icon={CircleCheck}
+            iconBg="bg-brand-soft"
+            iconText="text-brand-text"
             label={t("Tasks completed")}
             value={summary.completedTasks}
             subtext={t`${summary.completionRate}% completion rate`}
@@ -218,52 +193,53 @@ export default function ReportsPage() {
         )}
         {permissions.billingManage && (
           <KpiCard
-            code="P"
-            iconBg="bg-[#FDF4E3]"
-            iconText="text-[#9A6314]"
+            icon={BadgeCheck}
+            iconBg="bg-success-soft"
+            iconText="text-success"
             label={t("Paid on selected invoices")}
             value={currency.format(summary.paidTotal)}
             subtext={summary.collectionShare == null ? t("No invoice value in this period.") : t`${percent.format(summary.collectionShare)} of invoice value`}
-            subtextColor="text-[#9A6314]"
+            subtextColor="text-success"
           />
         )}
-      </div>
+      </KpiRow>
+
+      <section className="min-w-0 rounded-2xl border border-line bg-surface p-5 shadow-card">
+        <h2 className="text-base font-semibold text-ink">{t(permissions.servicesManage ? "New clients and services" : "New client trend")}</h2>
+        <p className="mt-0.5 text-[13px] text-muted">{t(summary.trend[0]?.yearly
+          ? (permissions.servicesManage ? "New clients and service starts by year" : "Yearly client additions")
+          : (permissions.servicesManage ? "New clients and service starts by month" : "Monthly client additions"))}</p>
+        <TimeCountChart rows={summary.trend} series={[
+          { key: 'clients', label: 'New clients', tone: 'plum' },
+          ...(permissions.servicesManage ? [{ key: 'services', label: 'Service starts', tone: 'teal' }] : []),
+        ]} />
+      </section>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:[&>section:last-child:nth-child(odd)]:col-span-2">
         {permissions.servicesManage && (
-          <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
-            <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Clients by service type")}</h2>
-            <p className="mt-0.5 text-xs text-[#766E84]">{t("Unique clients per service with an active engagement started in the selected period.")}</p>
+          <section className="min-w-0 rounded-2xl border border-line bg-surface p-5 shadow-card">
+            <h2 className="text-base font-semibold text-ink">{t("Clients by service type")}</h2>
+            <p className="mt-0.5 text-[13px] text-muted">{t("Unique clients per service with an active engagement started in the selected period.")}</p>
             <CountRows rows={summary.categoryCounts.map(({ id, label, total }) => ({
               id, label: t(label), total, segments: [{ tone: 'plum', value: total }],
             }))} />
           </section>
         )}
-        <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
-          <h2 className="text-[17px] font-bold text-[#1E1926]">{t(permissions.servicesManage ? "New clients and services" : "New client trend")}</h2>
-          <p className="mt-0.5 text-xs text-[#766E84]">{t(summary.trend[0]?.yearly
-            ? (permissions.servicesManage ? "New clients and service starts by year" : "Yearly client additions")
-            : (permissions.servicesManage ? "New clients and service starts by month" : "Monthly client additions"))}</p>
-          <TimeCountChart rows={summary.trend} series={[
-            { key: 'clients', label: 'New clients', tone: 'plum' },
-            ...(permissions.servicesManage ? [{ key: 'services', label: 'Service starts', tone: 'teal' }] : []),
-          ]} />
-        </section>
         {permissions.tasksManage && (
-          <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
-            <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Tasks by status")}</h2>
-            <p className="mt-0.5 text-xs text-[#766E84]">{t("All tasks right now, whatever their deadline")}</p>
+          <section className="min-w-0 rounded-2xl border border-line bg-surface p-5 shadow-card">
+            <h2 className="text-base font-semibold text-ink">{t("Tasks by status")}</h2>
+            <p className="mt-0.5 text-[13px] text-muted">{t("All tasks right now, whatever their deadline")}</p>
             <CountRows rows={summary.statusTotals.map(({ status, total }) => ({
               id: status, label: t(status), total,
               segments: [{ tone: { 'Not Started': 'gray', 'In Progress': 'teal', Review: 'amber', Completed: 'green' }[status], value: total }],
             }))} />
-            <p className="mt-4 text-xs text-[#665D74]">{t`${numbers.format(summary.overdueTasks)} of ${numbers.format(summary.openTasks)} open tasks are overdue`}</p>
+            <p className="mt-4 text-xs text-muted">{t`${numbers.format(summary.overdueTasks)} of ${numbers.format(summary.openTasks)} open tasks are overdue`}</p>
           </section>
         )}
         {permissions.tasksManage && (
-          <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
-            <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Employee task progress")}</h2>
-            <p className="mb-3 mt-0.5 text-xs text-[#766E84]">{t("Tasks with deadlines in the selected period")}</p>
+          <section className="min-w-0 rounded-2xl border border-line bg-surface p-5 shadow-card">
+            <h2 className="text-base font-semibold text-ink">{t("Employee task progress")}</h2>
+            <p className="mb-3 mt-0.5 text-[13px] text-muted">{t("Tasks with deadlines in the selected period")}</p>
             <ChartLegend series={taskSeries} />
             <CountRows rows={summary.employeeProgress.map(({ name, done, total }) => ({
               id: name, label: name, total, detail: t`${numbers.format(done)} of ${numbers.format(total)} completed`,
@@ -272,9 +248,9 @@ export default function ReportsPage() {
           </section>
         )}
         {permissions.billingManage && (
-          <section className="min-w-0 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
-            <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Payment collection")}</h2>
-            <p className="mt-0.5 text-xs text-[#766E84]">{t("Current balances for invoices issued in the selected period")}</p>
+          <section className="min-w-0 rounded-2xl border border-line bg-surface p-5 shadow-card">
+            <h2 className="text-base font-semibold text-ink">{t("Payment collection")}</h2>
+            <p className="mt-0.5 text-[13px] text-muted">{t("Current balances for invoices issued in the selected period")}</p>
             <CollectionChart paid={summary.paidTotal} outstanding={summary.outstandingTotal} />
           </section>
         )}

@@ -1,39 +1,21 @@
+/* The staff messenger: brand plum for client chats, teal for internal ones. The tokens carry both modes. */
 .communications-messenger {
-  --chat-surface: #fff;
-  --chat-wash: #fbf6fd;
-  --chat-tint: #f0e0f8;
-  --chat-edge: #dfc6ec;
-  --chat-ink: #572472;
-  --chat-action: #642983;
-  --chat-action-end: #803d9c;
+  --chat-surface: var(--color-surface);
+  --chat-wash: var(--color-brand-softer);
+  --chat-tint: var(--color-brand-soft);
+  --chat-edge: var(--color-brand-line);
+  --chat-ink: var(--color-brand-text);
+  --chat-action: var(--color-brand);
+  --chat-action-end: color-mix(in oklab, var(--color-brand) 70%, var(--color-brand-bright));
 }
 
 .communications-messenger[data-channel="internal"] {
-  --chat-wash: #effaf7;
-  --chat-tint: #d8f3eb;
-  --chat-edge: #b6e1d5;
-  --chat-ink: #09584d;
-  --chat-action: #096359;
-  --chat-action-end: #087569;
-}
-
-:root[data-theme="dark"] .communications-messenger {
-  --chat-surface: #231f2a;
-  --chat-wash: #2e2238;
-  --chat-tint: #442c53;
-  --chat-edge: #644478;
-  --chat-ink: #e7baf9;
-  --chat-action: #703887;
-  --chat-action-end: #8349a0;
-}
-
-:root[data-theme="dark"] .communications-messenger[data-channel="internal"] {
-  --chat-wash: #1e302e;
-  --chat-tint: #233f3a;
-  --chat-edge: #396357;
-  --chat-ink: #a1e6d6;
-  --chat-action: #126052;
-  --chat-action-end: #1a7163;
+  --chat-wash: color-mix(in oklab, var(--color-teal-soft) 45%, var(--color-surface));
+  --chat-tint: var(--color-teal-soft);
+  --chat-edge: var(--color-teal-line);
+  --chat-ink: var(--color-teal);
+  --chat-action: var(--color-teal-strong);
+  --chat-action-end: color-mix(in oklab, var(--color-teal-strong) 70%, var(--color-teal-solid));
 }
 
 :root .communications-messenger[data-channel] .chat-toolbar {
@@ -50,7 +32,7 @@
   border-radius: 0.625rem;
   color: var(--chat-ink);
   font-size: 0.875rem;
-  font-weight: 650;
+  font-weight: 600;
   transition: background-color 150ms ease, color 150ms ease;
 }
 

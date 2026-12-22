@@ -94,8 +94,11 @@ let paintedTheme = '';
 export function matchTheme() {
   const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
   if (!launch || theme === paintedTheme) return;
+  // The palette tokens (index.css, appearance.css) are #RRGGBB, the form Telegram accepts.
+  const style = getComputedStyle(document.documentElement);
+  const [surface, canvas] = ['--color-surface', '--color-canvas'].map((name) => style.getPropertyValue(name).trim());
+  if (!surface || !canvas) return; // the stylesheet has not applied yet: try again on the next call
   paintedTheme = theme;
-  const [surface, canvas] = theme === 'dark' ? ['#231f2a', '#17151c'] : ['#ffffff', '#f6f3f8'];
   postEvent('web_app_set_header_color', { color: surface });
   postEvent('web_app_set_background_color', { color: canvas });
   postEvent('web_app_set_bottom_bar_color', { color: surface });

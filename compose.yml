@@ -1,3 +1,4 @@
+# Builds the project images. Settings come from the project-root .env, like compose.run.yml.
 x-build-args: &build-args
   HELOT_VERSION: "${HELOT_VERSION:-0.1.0}"
 

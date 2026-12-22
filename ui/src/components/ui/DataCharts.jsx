@@ -12,7 +12,7 @@ function countScale(max) {
 export function ChartLegend({ series }) {
   const { t } = useLanguage();
   return (
-    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium text-[#5A5268]">
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium text-body">
       {series.map(({ key, label, tone }) => (
         <li key={key} className="flex items-center gap-1.5">
           <span className="chart-swatch" data-tone={tone} aria-hidden="true" />
@@ -36,13 +36,13 @@ export function TimeCountChart({ rows, series }) {
   return (
     <div className="mt-4 min-w-0">
       <ChartLegend series={series} />
-      {!defaultMax && <p className="mt-3 text-sm text-[#665D74]">{t('No activity in this period.')}</p>}
+      {!defaultMax && <p className="mt-3 text-sm text-muted">{t('No activity in this period.')}</p>}
       <div className="mt-5 overflow-x-auto pb-2" aria-hidden="true">
         <div className="pl-9 pr-1 pt-5" style={{ minWidth: rows.length * (series.length > 1 ? 55 : 54) + 40 }}>
           <div className="chart-time-plot relative h-36">
             {ticks.map((tick) => (
               <div key={tick} className="chart-grid-line absolute inset-x-0" style={{ bottom: `${tick / top * 100}%` }}>
-                <span className="absolute right-full top-0 mr-2 -translate-y-1/2 text-right text-[10px] tabular-nums text-[#665D74]">{count.format(tick)}</span>
+                <span className="absolute right-full top-0 mr-2 -translate-y-1/2 text-right text-[10px] tabular-nums text-muted">{count.format(tick)}</span>
               </div>
             ))}
             <div className="relative flex h-full items-end">
@@ -51,7 +51,7 @@ export function TimeCountChart({ rows, series }) {
                   {series.map(({ key, tone }) => (
                     <div key={key} className="chart-fill relative min-w-0 w-full max-w-7 rounded-t" data-tone={tone}
                       style={{ height: `${row[key] / top * 100}%` }}>
-                      <span className="absolute bottom-full left-1/2 mb-0.5 -translate-x-1/2 whitespace-nowrap text-[10px] font-semibold tabular-nums text-[#3E374B]">
+                      <span className="absolute bottom-full left-1/2 mb-0.5 -translate-x-1/2 whitespace-nowrap text-[10px] font-semibold tabular-nums text-body">
                         {count.format(row[key])}
                       </span>
                     </div>
@@ -62,19 +62,19 @@ export function TimeCountChart({ rows, series }) {
           </div>
           <div className="flex pt-2">
             {rows.map((row) => (
-              <span key={row.key} className="text-center text-[10px] font-medium text-[#665D74]" style={{ width: `${width}%` }}>{periodLabel(row)}</span>
+              <span key={row.key} className="text-center text-[10px] font-medium text-muted" style={{ width: `${width}%` }}>{periodLabel(row)}</span>
             ))}
           </div>
         </div>
       </div>
       <details className="mt-2 text-xs">
-        <summary className="cursor-pointer font-semibold text-[#401457]">{t('View chart data')}</summary>
+        <summary className="cursor-pointer font-semibold text-brand-text">{t('View chart data')}</summary>
         <table className="mt-2 w-full text-left">
-          <thead><tr className="border-b border-[#ECE9F1]">
+          <thead><tr className="border-b border-line">
             <th scope="col" className="py-2">{t('Period')}</th>
             {series.map(({ key, label }) => <th key={key} scope="col" className="px-2 py-2 text-right">{t(label)}</th>)}
           </tr></thead>
-          <tbody className="divide-y divide-[#F1EFF5]">
+          <tbody className="divide-y divide-line-soft">
             {rows.map((row) => (
               <tr key={row.key}>
                 <th scope="row" className="py-1.5 font-normal"><time dateTime={row.key.slice(0, row.yearly ? 4 : 7)}>{periodLabel(row)}</time></th>
@@ -94,7 +94,7 @@ export function CountRows({ rows }) {
   const { top, ticks } = countScale(Math.max(0, ...rows.map(({ total }) => total)));
   return (
     <div className="mt-4">
-      <div className="relative mb-2 h-4 text-[10px] tabular-nums text-[#665D74]" aria-hidden="true">
+      <div className="relative mb-2 h-4 text-[10px] tabular-nums text-muted" aria-hidden="true">
         {ticks.map((tick) => (
           <span key={tick} className={`absolute ${tick === 0 ? '' : tick === top ? '-translate-x-full' : '-translate-x-1/2'}`}
             style={{ left: `${tick / top * 100}%` }}>{format.format(tick)}</span>
@@ -103,7 +103,7 @@ export function CountRows({ rows }) {
       <ul className="space-y-3">
         {rows.map(({ id, label, total, detail, segments }) => (
           <li key={id}>
-            <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-xs font-medium text-[#3E374B]">
+            <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-xs font-medium text-body">
               <span className="flex min-w-0 items-center gap-2 break-words">{label}</span>
               <span className="font-semibold tabular-nums">{detail ?? format.format(total)}</span>
             </div>
@@ -116,7 +116,7 @@ export function CountRows({ rows }) {
           </li>
         ))}
       </ul>
-      {!rows.some(({ total }) => total > 0) && <p className="mt-3 text-sm text-[#665D74]">{t('No matching records.')}</p>}
+      {!rows.some(({ total }) => total > 0) && <p className="mt-3 text-sm text-muted">{t('No matching records.')}</p>}
     </div>
   );
 }
@@ -142,11 +142,11 @@ export function CollectionChart({ paid, outstanding }) {
             <dd className="font-semibold tabular-nums">{currency.format(value)}{total > 0 && ` · ${percent.format(value / total)}`}</dd>
           </div>
         ))}
-        <div className="flex justify-between gap-3 border-t border-[#ECE9F1] pt-2 font-semibold">
+        <div className="flex justify-between gap-3 border-t border-line pt-2 font-semibold">
           <dt>{t('Total invoice value')}</dt><dd className="tabular-nums">{currency.format(total)}</dd>
         </div>
       </dl>
-      {!total && <p className="mt-3 text-sm text-[#665D74]">{t('No invoice value in this period.')}</p>}
+      {!total && <p className="mt-3 text-sm text-muted">{t('No invoice value in this period.')}</p>}
     </div>
   );
 }

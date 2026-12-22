@@ -1,10 +1,11 @@
-import SelectableList, { RowCheck } from '../components/ui/SelectableList';
+import SelectableList, { RowCheck, SelectAllCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
 import { useState, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { FileText, Upload, Download } from 'lucide-react';
+import { CalendarClock, CircleAlert, CircleCheck, Clock3, FileText, Download } from 'lucide-react';
 import DeleteAction from '../components/ui/DeleteAction';
 import RowMenu from '../components/ui/RowMenu';
+import { FileName, UploadField } from '../components/ui/UploadProgress';
 import { useCrm } from '../context/CrmContext';
 import { dueWithin } from '../lib/dates';
 import {
@@ -12,11 +13,19 @@ import {
   PrimaryButton,
   SecondaryButton,
   KpiCard,
+  KpiRow,
   SearchInput,
   FilterSelect,
   StatusBadge,
   Modal,
+  Card,
+  Toolbar,
+  Pagination,
+  PAGE_SIZE,
 } from '../components/ui/Primitives';
+
+// Within a client, what still has to come in goes first.
+const STATUS_ORDER = { Missing: 0, Pending: 1, Received: 2 };
 
 export default function DocumentsPage() {
   const { t, formatDate } = useLanguage();
@@ -27,6 +36,7 @@ export default function DocumentsPage() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [serviceFilter, setServiceFilter] = useState('ALL');
   const [outstandingOnly, setOutstandingOnly] = useState(false);
+  const [page, setPage] = useState(1);
   const [params, setParams] = useSearchParams();
   const [inspectId, setInspectId] = useState(params.get('record'));
   const inspectDoc = documents.find(({ id }) => id === inspectId);
@@ -65,8 +75,14 @@ export default function DocumentsPage() {
         d.serviceName.toLowerCase().includes(serviceFilter.toLowerCase());
       const matchesOutstanding = !outstandingOnly || d.status !== 'Received';
       return matchesSearch && matchesStatus && matchesService && matchesOutstanding;
-    });
+    }).sort((left, right) => left.clientName.localeCompare(right.clientName)
+      || (STATUS_ORDER[left.status] ?? 3) - (STATUS_ORDER[right.status] ?? 3)
+      || left.documentName.localeCompare(right.documentName));
   }, [documents, search, statusFilter, serviceFilter, outstandingOnly]);
+  const pages = Math.max(1, Math.ceil(filteredDocs.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pages);
+  const shownDocs = filteredDocs.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const filter = (set) => (value) => { set(value); setPage(1); };
 
   return (
     <div className="space-y-6">
@@ -80,58 +96,55 @@ export default function DocumentsPage() {
         }
       />
 
-      {/* KPI Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <KpiRow>
         <KpiCard
-          code="OK"
-          iconBg="bg-[#E6F4EC]"
-          iconText="text-[#1E6F43]"
+          icon={CircleCheck}
+          iconBg="bg-success-soft"
+          iconText="text-success"
           label={t("Documents received")}
           value={kpis.received}
           subtext={t("Verified & stored")}
-          subtextColor="text-[#1E6F43]"
+          subtextColor="text-success"
         />
         <KpiCard
-          code="RV"
-          iconBg="bg-[#FDF4E3]"
-          iconText="text-[#9A6314]"
+          icon={Clock3}
+          iconBg="bg-warning-soft"
+          iconText="text-warning"
           label={t("Pending review")}
           value={kpis.pending}
           subtext={t("Awaiting verification")}
-          subtextColor="text-[#9A6314]"
+          subtextColor="text-warning"
         />
         <KpiCard
-          code="!"
-          iconBg="bg-[#FCE9ED]"
-          iconText="text-[#A42843]"
+          icon={CircleAlert}
+          iconBg="bg-danger-soft"
+          iconText="text-danger"
           label={t("Missing documents")}
           value={kpis.missing}
           subtext={t`Across ${kpis.missingClients} clients`}
-          subtextColor="text-[#A42843]"
+          subtextColor="text-danger"
         />
         <KpiCard
-          code="WK"
-          iconBg="bg-[#E6F4F2]"
-          iconText="text-[#0F6B66]"
-          label={t("Outstanding total")}
+          icon={CalendarClock}
+          iconBg="bg-teal-soft"
+          iconText="text-teal"
+          label={t("Due this week")}
           value={kpis.dueThisWeek}
-          subtext={t("Required for active services")}
-          subtextColor="text-[#0F6B66]"
+          subtext={t("Not yet received")}
         />
-      </div>
+      </KpiRow>
 
-      {/* Filter Bar */}
-      <div className="bg-white rounded-2xl border border-[#ECE9F1] p-4 shadow-[0_1px_2px_rgba(25,12,42,0.03)] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 flex-1">
+      <Card className="overflow-hidden">
+        <Toolbar summary={t`${filteredDocs.length} documents`}>
           <SearchInput
             value={search}
-            onChange={setSearch}
+            onChange={filter(setSearch)}
             placeholder={t("Search document or client...")}
             className="sm:w-72"
           />
           <FilterSelect
             value={statusFilter}
-            onChange={setStatusFilter}
+            onChange={filter(setStatusFilter)}
             options={[
               { value: 'ALL', label: 'All statuses' },
               { value: 'Received', label: 'Received' },
@@ -142,108 +155,91 @@ export default function DocumentsPage() {
           />
           <FilterSelect
             value={serviceFilter}
-            onChange={setServiceFilter}
+            onChange={filter(setServiceFilter)}
             options={[
               { value: 'ALL', label: 'All services' },
               ...serviceNames.map((name) => ({ value: name, label: name })),
             ]}
-            className="sm:w-44"
+            className="sm:w-48"
           />
+          {/* Missing and pending documents: everything not received yet. */}
           <button
             type="button"
-            onClick={() => setOutstandingOnly((prev) => !prev)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+            aria-pressed={outstandingOnly}
+            onClick={() => { setOutstandingOnly((prev) => !prev); setPage(1); }}
+            className={`h-10 rounded-lg border px-3.5 text-sm font-medium transition-colors cursor-pointer ${
               outstandingOnly
-                ? 'bg-[#FCE9ED] border-[#F4C4CF] text-[#A42843]'
-                : 'bg-white border-[#E5E1ED] text-[#5A5268] hover:bg-[#F8F7FA]'
+                ? 'border-brand-line bg-brand-soft text-brand-text'
+                : 'border-line bg-field text-body hover:border-line-strong'
             }`}
           >
-            {outstandingOnly ? t("Showing missing only") : t("Missing only")}
+            {t("Outstanding only")}
           </button>
-        </div>
-        <span className="text-xs font-medium text-[#766E84] shrink-0">
-          {t`${filteredDocs.length} documents`}
-        </span>
-      </div>
-
-      {/* Document Checklist Table */}
-      <div className="bg-white rounded-2xl border border-[#ECE9F1] shadow-[0_1px_2px_rgba(25,12,42,0.03)] overflow-hidden">
-        <div className="px-6 py-5 border-b border-[#F1EFF5]">
-          <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Document checklist")}</h2>
-          <p className="text-xs text-[#766E84] mt-0.5">
-            {t("Required files associated with active client services")}
-          </p>
-        </div>
+        </Toolbar>
 
         <SelectableList rows={filteredDocs} kind="documents" describe={r => r.clientName + ' · ' + t(r.documentName)}>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="data-table">
               <thead>
-                <tr className="border-b border-[#F1EFF5] text-[11px] font-semibold tracking-wider text-[#8E869C] uppercase">
-                  <th scope="col" className="w-9" aria-label={t('Select')} />
-                  <th className="py-3.5 pl-4 pr-3 sm:px-6">{t("Client")}</th>
-                  <th className="hidden lg:table-cell py-3.5 px-4">{t("Service")}</th>
-                  <th className="hidden md:table-cell py-3.5 px-4">{t("Required Document")}</th>
-                  <th className="hidden xl:table-cell py-3.5 px-4">{t("Received Date")}</th>
-                  <th className="hidden sm:table-cell py-3.5 px-4">{t("Status")}</th>
-                  <th className="py-3.5 pl-2 pr-4 sm:px-6 text-right"><span className="sr-only">{t("Actions")}</span></th>
+                <tr>
+                  <th scope="col" className="cell-check"><SelectAllCheck /></th>
+                  <th scope="col">{t("Client")}</th>
+                  <th scope="col" className="hidden md:table-cell">{t("Document")}</th>
+                  <th scope="col" className="hidden lg:table-cell">{t("Service")}</th>
+                  <th scope="col" className="hidden xl:table-cell">{t("Received")}</th>
+                  <th scope="col" className="hidden sm:table-cell">{t("Status")}</th>
+                  <th scope="col" className="cell-actions"><span className="sr-only">{t("Actions")}</span></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#F1EFF5]">
-                {filteredDocs.length === 0 ? (
+              <tbody>
+                {shownDocs.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-sm text-[#766E84]">
+                    <td colSpan={7} className="py-12 text-center text-sm text-muted">
                       {t("No document checklist items match your filter.")}
                     </td>
                   </tr>
                 ) : (
-                  filteredDocs.map((doc) => (
-                    <tr key={doc.id} className="hover:bg-[#FAF9FC] transition-colors">
-                      <td className="w-9 pl-4"><RowCheck row={doc} /></td>
-                      <td className="py-4 pl-4 pr-3 sm:px-6">
+                  shownDocs.map((doc) => (
+                    <tr key={doc.id}>
+                      <td className="cell-check"><RowCheck row={doc} /></td>
+                      <td>
                         <button
                           type="button"
                           onClick={() => navigate(`/clients/${doc.clientId}`)}
-                          className="text-[13.5px] font-semibold text-[#1E1926] hover:text-[#401457] cursor-pointer text-left"
+                          className="text-sm font-semibold text-ink hover:text-brand-text hover:underline cursor-pointer text-left"
                         >
                           {doc.clientName}
                         </button>
-                        <p className="text-[13px] font-medium text-[#2D2638] md:hidden">{doc.documentName}</p>
-                        <p className="text-xs text-[#766E84] lg:hidden">{t(doc.serviceName)}</p>
+                        <p className="text-[13px] font-medium text-ink md:hidden">{doc.documentName}</p>
+                        <p className="text-xs text-muted lg:hidden">{t(doc.serviceName)}</p>
                         <span className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:hidden">
                           <StatusBadge label={doc.status} />
                           {doc.clientSubmitted && doc.status !== 'Received' && <StatusBadge label="Client upload" variant="Submitted" />}
                         </span>
                       </td>
-                      <td className="hidden lg:table-cell py-4 px-4 text-[13px] text-[#5A5268]">
-                        {t(doc.serviceName)}
-                      </td>
-                      <td className="hidden md:table-cell py-4 px-4 text-[13.5px] font-medium text-[#2D2638]">
-                        {doc.documentName}
-                      </td>
-                      <td className="hidden xl:table-cell py-4 px-4 text-[13px] text-[#5A5268] whitespace-nowrap">
-                        {formatDate(doc.receivedDate)}
-                      </td>
-                      <td className="hidden sm:table-cell py-4 px-4">
+                      <td className="hidden md:table-cell font-medium text-ink">{doc.documentName}</td>
+                      <td className="hidden lg:table-cell">{t(doc.serviceName)}</td>
+                      <td className="hidden xl:table-cell whitespace-nowrap tabular-nums">{formatDate(doc.receivedDate)}</td>
+                      <td className="hidden sm:table-cell">
                         <span className="inline-flex flex-wrap items-center gap-1.5">
                           <StatusBadge label={doc.status} />
                           {doc.clientSubmitted && doc.status !== 'Received' && <StatusBadge label="Client upload" variant="Submitted" />}
                         </span>
                       </td>
-                      <td className="py-4 pl-2 pr-4 sm:px-6 text-right">
-                        <div className="inline-flex items-center gap-3">
+                      <td className="cell-actions">
+                        <div className="inline-flex items-center gap-2">
                           <button
                             type="button"
                             onClick={() => setInspectId(doc.id)}
-                            className="text-xs font-semibold text-[#401457] hover:underline cursor-pointer"
+                            className="rounded-lg px-2 py-1 text-sm font-semibold text-brand-text hover:bg-brand-softer cursor-pointer"
                           >
                             {t("View")}
                           </button>
                           <RowMenu label={t`Actions for ${doc.documentName}`} className="p-1">
-                            {[['Received', 'Mark as Received', 'text-[#1E6F43]'], ['Pending', 'Mark as Pending', 'text-[#9A6314]'], ['Missing', 'Mark as Missing', 'text-[#A42843]']]
+                            {[['Received', 'Mark as Received', 'text-success'], ['Pending', 'Mark as Pending', 'text-warning'], ['Missing', 'Mark as Missing', 'text-danger']]
                               .map(([status, label, tone]) => (
                                 <button key={status} type="button" onClick={() => updateDocument(doc.id, { status })}
-                                  className={`w-full px-3.5 py-2 text-left text-xs font-medium hover:bg-[#F8F7FA] cursor-pointer ${tone}`}>
+                                  className={`w-full px-3.5 py-2 text-left text-xs font-medium hover:bg-canvas cursor-pointer ${tone}`}>
                                   {t(label)}
                                 </button>
                               ))}
@@ -257,31 +253,31 @@ export default function DocumentsPage() {
             </table>
           </div>
         </SelectableList>
-
-      </div>
+        <Pagination page={currentPage} pageSize={PAGE_SIZE} total={filteredDocs.length} onChange={setPage} />
+      </Card>
 
       {/* Document Inspector Modal */}
       <Modal
         open={Boolean(inspectDoc)}
         onClose={closeDocument}
-        title={inspectDoc?.documentName || t("Document Details")}
+        title={inspectDoc?.documentName || t("Document details")}
         subtitle={
           inspectDoc ? `${inspectDoc.clientName} • ${t(inspectDoc.serviceName)}` : ''
         }
       >
         {inspectDoc && (
           <div className="space-y-4">
-            <div className="p-4 rounded-xl bg-[#F8F7FA] border border-[#ECE9F1] flex items-center justify-between gap-3">
+            <div className="p-4 rounded-xl bg-canvas border border-line flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-[#F3ECF8] text-[#4F2170] flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-brand-soft text-brand-text flex items-center justify-center shrink-0">
                   <FileText className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#1E1926] truncate">
-                    {inspectDoc.fileName || t("No file attached yet")}
-                  </p>
-                  {!inspectDoc.hasAttachment && inspectDoc.fileName && <p className="text-xs text-[#665D74]">{t("Attachment unavailable")}</p>}
-                  <p className="text-xs text-[#766E84]">
+                  {inspectDoc.fileName
+                    ? <FileName name={inspectDoc.fileName} className="text-sm font-semibold text-ink" />
+                    : <p className="text-sm font-semibold text-ink">{t("No file attached yet")}</p>}
+                  {!inspectDoc.hasAttachment && inspectDoc.fileName && <p className="text-xs text-muted">{t("Attachment unavailable")}</p>}
+                  <p className="text-xs text-muted">
                     {inspectDoc.fileSize ? `${inspectDoc.fileSize} • ` : ''}
                     {t("Received:")} {formatDate(inspectDoc.receivedDate)}
                   </p>
@@ -290,7 +286,7 @@ export default function DocumentsPage() {
               {inspectDoc.hasAttachment && <SecondaryButton onClick={() => downloadDocument(inspectDoc.id)}><Download size={15} /> {t("Download")}</SecondaryButton>}
             </div>
 
-            <div className="text-xs space-y-2 text-[#4E465C]">
+            <div className="text-xs space-y-2 text-body">
               <p>
                 <strong>{t("Due date:")}</strong> {formatDate(inspectDoc.dueDate)}
               </p>
@@ -302,23 +298,15 @@ export default function DocumentsPage() {
               </p>
             </div>
 
-            <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-dashed border-[#CFC7DC] bg-[#F8F7FA] hover:bg-[#F3ECF8]/40 cursor-pointer text-xs font-semibold text-[#401457]">
-              <Upload className="w-4 h-4" />
-              {t("Attach / Replace File & Mark Received")}
-              <input
-                type="file"
-                disabled={saving}
-                aria-label={t("Attach or replace file")}
-                className="sr-only focus-visible:not-sr-only"
-                onChange={async (event) => {
-                  const file = event.target.files?.[0];
-                  if (!file) return;
-                  const input = event.target;
-                  await updateDocument(inspectDoc.id, { file, status: 'Received' });
-                  input.value = '';
-                }}
-              />
-            </label>
+            <UploadField target={inspectDoc.id} hint={t("Attach / Replace File & Mark Received")} disabled={saving}
+              aria-label={t("Attach or replace file")}
+              onChange={async (event) => {
+                const file = event.target.files?.[0];
+                if (!file) return;
+                const input = event.target;
+                await updateDocument(inspectDoc.id, { file, status: 'Received' });
+                input.value = '';
+              }} />
 
             <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
               {activeRole?.permissions.recordsDelete && (

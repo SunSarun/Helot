@@ -1,9 +1,9 @@
 import SelectableList, { RowCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
-import { lazy, Suspense, useState, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { dateKey, dueWithin, todayKey } from '../lib/dates';
-import { Check, ClipboardList, MessagesSquare, Send, UsersRound } from 'lucide-react';
+import { AlarmClock, CalendarClock, Check, ClipboardList, Hourglass, MessagesSquare, NotebookPen, Send, UsersRound } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import DeleteAction from '../components/ui/DeleteAction';
 import './CommunicationsPage.css';
@@ -11,14 +11,15 @@ import {
   PrimaryButton,
   SecondaryButton,
   KpiCard,
+  KpiRow,
   SearchInput,
   StatusBadge,
   AvatarMonogram,
   Modal,
 } from '../components/ui/Primitives';
-
-const TelegramChat = lazy(() => import('./TelegramChat'));
-const PortalMessagesPage = lazy(() => import('./portal/PortalMessagesPage'));
+// The messengers load with the page, so switching tabs never waits for a download or flashes "Loading messages…".
+import TelegramChat from './TelegramChat';
+import PortalMessagesPage from './portal/PortalMessagesPage';
 
 export default function CommunicationsPage() {
   const { t } = useLanguage();
@@ -59,9 +60,7 @@ export default function CommunicationsPage() {
           <div className="chat-page-body"><InteractionLog /></div>
         </>
       ) : (
-        <Suspense fallback={<p className="workspace-message" role="status">{t('Loading messages…')}</p>}>
-          {telegram ? <TelegramChat tabs={tabs} /> : <PortalMessagesPage key={internal ? 'internal' : 'client'} mode={internal ? 'internal' : 'client'} tabs={tabs} />}
-        </Suspense>
+        telegram ? <TelegramChat tabs={tabs} /> : <PortalMessagesPage key={internal ? 'internal' : 'client'} mode={internal ? 'internal' : 'client'} tabs={tabs} />
       )}
     </div>
   );
@@ -98,7 +97,8 @@ function InteractionLog() {
         c.clientName.toLowerCase().includes(q) ||
         c.summary.toLowerCase().includes(q) ||
         c.employee.toLowerCase().includes(q)
-    );
+    // Newest first.
+    ).sort((left, right) => (dateKey(right.date) || '').localeCompare(dateKey(left.date) || ''));
   }, [communications, search]);
 
   const followUpSchedule = useMemo(() => {
@@ -108,61 +108,61 @@ function InteractionLog() {
   }, [communications]);
 
   const getDatePillStyle = (item) => {
-    if (item.isToday) return 'bg-[#FCE9ED] text-[#A42843]';
-    if (dateKey(item.followUpFullDate) < todayKey()) return 'bg-[#FCE9ED] text-[#A42843]';
-    if (dueWithin(item.followUpFullDate)) return 'bg-[#E6F3F2] text-[#146C66]';
-    return 'bg-[#F1EFF5] text-[#625A70]';
+    if (item.isToday) return 'bg-danger-soft text-danger';
+    if (dateKey(item.followUpFullDate) < todayKey()) return 'bg-danger-soft text-danger';
+    if (dueWithin(item.followUpFullDate)) return 'bg-teal-soft text-teal';
+    return 'bg-tint text-muted';
   };
 
   return (
     <div className="space-y-6">
       {/* KPI Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <KpiRow>
         <KpiCard
-          code="I"
-          iconBg="bg-[#F3ECF8]"
-          iconText="text-[#4F2170]"
+          icon={NotebookPen}
+          iconBg="bg-brand-soft"
+          iconText="text-brand-text"
           label={t("Notes this month")}
           value={kpis.total}
           subtext={t("Across all clients")}
         />
         <KpiCard
-          code="F"
-          iconBg="bg-[#FDF4E3]"
-          iconText="text-[#9A6314]"
+          icon={CalendarClock}
+          iconBg="bg-warning-soft"
+          iconText="text-warning"
           label={t("Follow-ups due")}
           value={kpis.followUpsDue}
           subtext={t("Next 7 days")}
-          subtextColor="text-[#9A6314]"
+          subtextColor="text-warning"
         />
         <KpiCard
-          code="A"
-          iconBg="bg-[#E6F4F2]"
-          iconText="text-[#0F6B66]"
+          icon={Hourglass}
+          iconBg="bg-teal-soft"
+          iconText="text-teal"
           label={t("Awaiting response")}
           value={kpis.awaiting}
           subtext={t("Client action required")}
-          subtextColor="text-[#0F6B66]"
+          subtextColor="text-teal"
         />
         <KpiCard
-          code="O"
-          iconBg="bg-[#FCE9ED]"
-          iconText="text-[#A42843]"
+          icon={AlarmClock}
+          iconBg="bg-danger-soft"
+          iconText="text-danger"
           label={t("Overdue follow-ups")}
           value={kpis.overdueFollowUps}
           subtext={t("Need attention")}
-          subtextColor="text-[#A42843]"
+          subtextColor={kpis.overdueFollowUps ? 'text-danger' : 'text-muted'}
         />
-      </div>
+      </KpiRow>
 
       {/* Main Split Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Recent Interactions */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+        <div className="lg:col-span-7 overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-line px-5 py-4">
             <div>
-              <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Recent interactions")}</h2>
-              <p className="text-xs text-[#766E84] mt-0.5">
+              <h2 className="text-base font-semibold text-ink">{t("Recent interactions")}</h2>
+              <p className="text-[13px] text-muted mt-0.5">
                 {t("Communication history across client accounts")}
               </p>
             </div>
@@ -175,9 +175,9 @@ function InteractionLog() {
           </div>
 
           <SelectableList rows={filteredComms} kind="communications" describe={r => r.clientName + ' · ' + r.summary}>
-            <div className="divide-y divide-[#F1EFF5]">
+            <div className="divide-y divide-line-soft">
               {filteredComms.length === 0 ? (
-                <p className="py-8 text-center text-xs text-[#766E84]">
+                <p className="px-5 py-10 text-center text-sm text-muted">
                   {t("No interactions match your search.")}
                 </p>
               ) : (
@@ -193,7 +193,7 @@ function InteractionLog() {
                       }
                     }}
                     onClick={() => setSelectedId(item.id)}
-                    className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#FAF9FC] px-2 -mx-2 rounded-xl cursor-pointer transition-colors"
+                    className="flex flex-col justify-between gap-3 px-5 py-4 transition-colors hover:bg-inset cursor-pointer sm:flex-row sm:items-center"
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <RowCheck row={item} />
@@ -205,10 +205,10 @@ function InteractionLog() {
                         size="md"
                       />
                       <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#1E1926]">{item.clientName}</p>
-                        <p className="text-[13px] text-[#4E465C] mt-0.5">{item.summary}</p>
-                        <p className="text-xs text-[#8E869C] mt-1">
-                          {item.employee} &nbsp; {formatDate(item.date)}
+                        <p className="text-sm font-semibold text-ink">{item.clientName}</p>
+                        <p className="text-[13px] text-body mt-0.5">{item.summary}</p>
+                        <p className="text-xs text-muted mt-1">
+                          {item.employee} · {formatDate(item.date)}
                         </p>
                       </div>
                     </div>
@@ -233,30 +233,30 @@ function InteractionLog() {
         </div>
 
         {/* Follow-up Calendar */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-[#ECE9F1] p-6 shadow-[0_1px_2px_rgba(25,12,42,0.03)]">
-          <div className="mb-5">
-            <h2 className="text-[17px] font-bold text-[#1E1926]">{t("Follow-up calendar")}</h2>
-            <p className="text-xs text-[#766E84] mt-0.5">{t("Upcoming commitments")}</p>
+        <div className="lg:col-span-5 overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <div className="border-b border-line px-5 py-4">
+            <h2 className="text-base font-semibold text-ink">{t("Follow-up calendar")}</h2>
+            <p className="text-[13px] text-muted mt-0.5">{t("Upcoming commitments")}</p>
           </div>
 
           <SelectableList rows={followUpSchedule} kind="communications" describe={r => r.clientName + ' · ' + r.summary}>
-            <div className="divide-y divide-[#F1EFF5]">
+            <div className="divide-y divide-line-soft">
               {followUpSchedule.map((item) => (
                 <div
                   key={item.id}
-                  className="py-3.5 flex items-start justify-between gap-3"
+                  className="flex items-start justify-between gap-3 px-5 py-3.5"
                 >
                   <RowCheck row={item} />
                   <div className="flex-1">
                     <span
-                      className={`inline-block px-3 py-1 rounded-full text-[11px] font-semibold mb-2 ${getDatePillStyle(
+                      className={`mb-1.5 inline-block rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums ${getDatePillStyle(
                         item
                       )}`}
                     >
                       {item.isToday ? t`Today • ${formatDate(item.followUpFullDate, false, item.followUpDate)}` : formatDate(item.followUpFullDate, false, item.followUpDate)}
                     </span>
-                    <p className="text-sm font-bold text-[#1E1926]">{item.clientName}</p>
-                    <p className="text-xs text-[#766E84] mt-0.5">
+                    <p className="text-sm font-semibold text-ink">{item.clientName}</p>
+                    <p className="text-xs text-muted mt-0.5">
                       {item.calendarTask || item.summary}
                     </p>
                   </div>
@@ -266,12 +266,12 @@ function InteractionLog() {
                       type="button"
                       onClick={() => completeFollowUp(item.id)}
                       title={t("Mark follow-up complete")}
-                      className="mt-1 p-1.5 rounded-lg border border-[#E5E1ED] text-[#766E84] hover:text-[#1E6F43] hover:border-[#1E6F43]/30 hover:bg-[#E6F4EC] transition-colors cursor-pointer"
+                      className="mt-1 p-1.5 rounded-lg border border-line text-muted hover:text-success hover:border-success/30 hover:bg-success-soft transition-colors cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5" />
                     </button>
                   ) : (
-                    <span className="text-[11px] font-semibold text-[#1E6F43] mt-1">{t("Done")}</span>
+                    <span className="text-[11px] font-semibold text-success mt-1">{t("Done")}</span>
                   )}
                 </div>
               ))}
@@ -290,27 +290,27 @@ function InteractionLog() {
         {selectedComm && (
           <div className="space-y-4 text-xs">
             <div>
-              <p className="font-semibold text-[#766E84] uppercase tracking-wider text-[10px]">
+              <p className="text-xs font-medium text-muted">
                 {t("Summary")}
               </p>
-              <p className="text-sm font-semibold text-[#1E1926] mt-1">
+              <p className="text-sm font-semibold text-ink mt-1">
                 {selectedComm.summary}
               </p>
             </div>
             <div>
-              <p className="font-semibold text-[#766E84] uppercase tracking-wider text-[10px]">
-                {t("Meeting Notes & Follow-up Requirements")}
+              <p className="text-xs font-medium text-muted">
+                {t("Notes and follow-up")}
               </p>
-              <p className="text-[#3E374B] mt-1 leading-relaxed bg-[#F8F7FA] p-3.5 rounded-xl border border-[#ECE9F1]">
+              <p className="text-body mt-1 leading-relaxed bg-canvas p-3.5 rounded-xl border border-line">
                 {selectedComm.meetingNotes}
               </p>
             </div>
             {selectedComm.pendingRequest && (
               <div>
-                <p className="font-semibold text-[#766E84] uppercase tracking-wider text-[10px]">
-                  {t("Pending Client Request")}
+                <p className="text-xs font-medium text-muted">
+                  {t("Pending request")}
                 </p>
-                <p className="text-[#9A6314] font-semibold mt-1">
+                <p className="text-warning font-semibold mt-1">
                   {selectedComm.pendingRequest}
                 </p>
               </div>

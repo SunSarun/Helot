@@ -69,13 +69,13 @@ export default function TelegramSettings() {
           autoComplete="new-password" autoCapitalize="none" spellCheck={false}
           maxLength={256} required disabled={Boolean(pending)} />
       </label>
-      {current.tokenConfigured && <p className="text-sm text-[#665D74]">
+      {current.tokenConfigured && <p className="text-sm text-muted">
         {t(current.tokenSaved ? 'Bot token saved.' : 'Bot token configured on the server.')}
       </p>}
       {current.tokenConfigured && data?.bot && !settings && <BotStatus status={data.bot} />}
-      {result?.error && <p role="alert" className="text-sm text-[#A42843]">{t(result.error)}</p>}
-      {result?.cleared && <p role="status" className="text-sm text-[#665D74]">{t('Saved Telegram token removed.')}</p>}
-      {result?.botId && <p role="status" className="text-sm text-[#0F6B66]">
+      {result?.error && <p role="alert" className="text-sm text-danger">{t(result.error)}</p>}
+      {result?.cleared && <p role="status" className="text-sm text-muted">{t('Saved Telegram token removed.')}</p>}
+      {result?.botId && <p role="status" className="text-sm text-teal">
         {t('Telegram bot verified.')}{' '}
         {result.username
           ? <a className="auth-link" href={`https://t.me/${encodeURIComponent(result.username)}`} target="_blank" rel="noreferrer">@{result.username}</a>

@@ -44,7 +44,7 @@ function ToolButton({ tool: { label, icon: Icon, key }, index, current, onCurren
       aria-label={t(label)} title={key ? `${t(label)} (${shortcut(key)})` : t(label)}
       data-tool-index={index} tabIndex={index === current ? 0 : -1} onFocus={() => onCurrent(index)}
       onMouseDown={(event) => event.preventDefault()} onClick={onClick}
-      className="rich-tool grid h-8 w-8 place-items-center rounded-md text-[#51465D] hover:bg-[#F3ECF8] disabled:opacity-40">
+      className="rich-tool grid h-8 w-8 place-items-center rounded-md text-body hover:bg-brand-soft disabled:opacity-40">
       <Icon size={16} aria-hidden="true" />
     </button>
   );
@@ -318,31 +318,31 @@ export function MessageEditor({ ref, initialValue = '', disabled, placeholder, l
   const roving = { current: currentTool, onCurrent: setCurrentTool, disabled };
 
   return (
-    <div className="rich-editor rounded-lg border border-[#DED6E7] bg-white focus-within:border-[#8050A0]">
-      <div role="toolbar" aria-label={t('Formatting')} aria-controls={`${linkId}-editor`} onKeyDown={onToolbarKeyDown} className="rich-toolbar flex flex-wrap items-center gap-0.5 border-b border-[#ECE9F1] px-1.5 py-1">
+    <div className="rich-editor rounded-lg border border-line-strong bg-surface focus-within:border-focus">
+      <div role="toolbar" aria-label={t('Formatting')} aria-controls={`${linkId}-editor`} onKeyDown={onToolbarKeyDown} className="rich-toolbar flex flex-wrap items-center gap-0.5 border-b border-line px-1.5 py-1">
         {INLINE.map((tool, index) => <ToolButton key={tool.id} tool={tool} index={index} {...roving} pressed={active[tool.id]} onClick={() => apply(tool.id)} />)}
-        <span className="mx-1 h-5 w-px bg-[#E4E0EC]" aria-hidden="true" />
+        <span className="mx-1 h-5 w-px bg-tint-strong" aria-hidden="true" />
         {BLOCKS.map((tool, index) => <ToolButton key={tool.id} tool={tool} index={INLINE.length + index} {...roving} pressed={active[tool.id]} onClick={() => apply(tool.id)} />)}
         <ToolButton tool={CODE_TOOL} index={9} {...roving} pressed={active.code} onClick={toggleCode} />
-        <span className="mx-1 h-5 w-px bg-[#E4E0EC]" aria-hidden="true" />
+        <span className="mx-1 h-5 w-px bg-tint-strong" aria-hidden="true" />
         <ToolButton tool={LINK_TOOL} index={10} {...roving} pressed={active.link || linkOpen} onClick={openLink} />
         <ToolButton tool={CLEAR_TOOL} index={11} {...roving} onClick={clearFormatting} />
       </div>
       {linkOpen && (
         // Not a <form>: the editor sits inside the message form, and a nested form would submit it.
-        <div role="group" aria-label={t('Link')} className="flex flex-wrap items-center gap-2 border-b border-[#ECE9F1] px-2 py-2" onKeyDown={(event) => {
+        <div role="group" aria-label={t('Link')} className="flex flex-wrap items-center gap-2 border-b border-line px-2 py-2" onKeyDown={(event) => {
           if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeLink(); }
           if (event.key === 'Enter' && event.target === linkInput.current) { event.preventDefault(); event.stopPropagation(); saveLink(); }
         }}>
-          <label htmlFor={`${linkId}-url`} className="text-xs font-semibold text-[#51465D]">{t('Link address')}</label>
+          <label htmlFor={`${linkId}-url`} className="text-xs font-semibold text-body">{t('Link address')}</label>
           <input id={`${linkId}-url`} ref={linkInput} type="text" inputMode="url" value={linkValue} placeholder="https://"
             aria-invalid={Boolean(linkError)} aria-describedby={linkError ? `${linkId}-error` : undefined}
             onChange={(event) => { setLinkValue(event.target.value); setLinkError(''); }}
-            className="min-h-8 min-w-0 flex-1 rounded-md border border-[#DED6E7] px-2 text-sm" />
-          <button type="button" onClick={saveLink} className="chat-primary rounded-md bg-plum-900 px-3 py-1.5 text-xs font-semibold text-white">{t('Apply')}</button>
-          {active.link && <button type="button" onClick={removeLink} className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-semibold text-[#665D74] hover:bg-[#F8F5FB]"><Unlink size={14} aria-hidden="true" />{t('Remove link')}</button>}
-          <button type="button" onClick={closeLink} className="rounded-md px-2 py-1.5 text-xs font-semibold text-[#665D74] hover:bg-[#F8F5FB]">{t('Cancel')}</button>
-          {linkError && <p id={`${linkId}-error`} role="alert" className="basis-full text-xs text-[#A42843]">{linkError}</p>}
+            className="min-h-8 min-w-0 flex-1 rounded-md border border-line-strong px-2 text-sm" />
+          <button type="button" onClick={saveLink} className="chat-primary rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-white">{t('Apply')}</button>
+          {active.link && <button type="button" onClick={removeLink} className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-semibold text-muted hover:bg-brand-softer"><Unlink size={14} aria-hidden="true" />{t('Remove link')}</button>}
+          <button type="button" onClick={closeLink} className="rounded-md px-2 py-1.5 text-xs font-semibold text-muted hover:bg-brand-softer">{t('Cancel')}</button>
+          {linkError && <p id={`${linkId}-error`} role="alert" className="basis-full text-xs text-danger">{linkError}</p>}
         </div>
       )}
       <div

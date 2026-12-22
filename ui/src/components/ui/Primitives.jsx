@@ -3,7 +3,7 @@ import { useEffect, useId, useRef } from 'react';
 import { initialsOf, useAvatarSource } from '../../lib/avatars';
 import { useChangesLocked } from '../../context/CrmContext';
 import { CHANGES_LOCKED_MESSAGE } from '../../lib/workspaceApi';
-import { ChevronDown, Search, X, UsersRound, BriefcaseBusiness, FileStack, ReceiptText, CalendarCheck, CircleCheck, Clock3, CircleAlert, MessagesSquare, ShieldCheck, ChartNoAxesColumn } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Search, X, UsersRound, BriefcaseBusiness, FileStack, ReceiptText, CalendarCheck, CircleCheck, Clock3, CircleAlert, MessagesSquare, ShieldCheck, ChartNoAxesColumn } from 'lucide-react';
 
 const KPI_ICONS = {
   CL: UsersRound, SV: BriefcaseBusiness, DOC: FileStack, $: ReceiptText,
@@ -16,41 +16,41 @@ const KPI_ICONS = {
 };
 
 const STATUS_STYLES = {
-  Active: 'bg-[#F3ECF8] text-[#5B2B79]',
-  Invited: 'bg-[#FDF2DC] text-[#9A6314]',
-  Pending: 'bg-[#FDF2DC] text-[#9A6314]',
-  Partial: 'bg-[#FDF2DC] text-[#9A6314]',
-  'Awaiting reply': 'bg-[#FDF2DC] text-[#9A6314]',
-  Inactive: 'bg-[#F1EFF5] text-[#6D667A]',
-  Unpaid: 'bg-[#F1EFF5] text-[#6D667A]',
-  Normal: 'bg-[#F1EFF5] text-[#625A70]',
-  Completed: 'bg-[#E6F4EC] text-[#1E6F43]',
-  Allowed: 'bg-[#E6F4EC] text-[#1E6F43]',
-  Restricted: 'bg-[#FCE9ED] text-[#A42843]',
-  Done: 'bg-[#E6F4EC] text-[#1E6F43]',
-  Paid: 'bg-[#E6F4EC] text-[#1E6F43]',
-  Received: 'bg-[#E6F4EC] text-[#1E6F43]',
-  Submitted: 'bg-[#E6F3F2] text-[#146C66]',
-  Missing: 'bg-[#FCE9ED] text-[#A42843]',
-  Overdue: 'bg-[#FCE9ED] text-[#A42843]',
-  High: 'bg-[#FCE9ED] text-[#A42843]',
-  followup: 'bg-[#E6F3F2] text-[#146C66]',
-  'Not Started': 'bg-[#F1EFF5] text-[#625A70]',
-  'In Progress': 'bg-[#E6F3F2] text-[#146C66]',
-  Review: 'bg-[#FDF2DC] text-[#9A6314]',
-  Draft: 'bg-[#F3ECF8] text-[#5B2B79]',
-  Archived: 'bg-[#F1EFF5] text-[#6D667A]',
-  Sent: 'bg-[#E6F4EC] text-[#1E6F43]',
-  Skipped: 'bg-[#F1EFF5] text-[#6D667A]',
-  Subscribed: 'bg-[#E6F4EC] text-[#1E6F43]',
-  Unsubscribed: 'bg-[#FCE9ED] text-[#A42843]',
-  Approved: 'bg-[#E6F4EC] text-[#1E6F43]',
-  Declined: 'bg-[#FCE9ED] text-[#A42843]',
-  Cancelled: 'bg-[#F1EFF5] text-[#6D667A]',
+  Active: 'bg-brand-soft text-brand-text',
+  Invited: 'bg-warning-soft text-warning',
+  Pending: 'bg-warning-soft text-warning',
+  Partial: 'bg-warning-soft text-warning',
+  'Awaiting reply': 'bg-warning-soft text-warning',
+  Inactive: 'bg-tint text-muted',
+  Unpaid: 'bg-tint text-muted',
+  Normal: 'bg-tint text-muted',
+  Completed: 'bg-success-soft text-success',
+  Allowed: 'bg-success-soft text-success',
+  Restricted: 'bg-danger-soft text-danger',
+  Done: 'bg-success-soft text-success',
+  Paid: 'bg-success-soft text-success',
+  Received: 'bg-success-soft text-success',
+  Submitted: 'bg-teal-soft text-teal',
+  Missing: 'bg-danger-soft text-danger',
+  Overdue: 'bg-danger-soft text-danger',
+  High: 'bg-danger-soft text-danger',
+  followup: 'bg-teal-soft text-teal',
+  'Not Started': 'bg-tint text-muted',
+  'In Progress': 'bg-teal-soft text-teal',
+  Review: 'bg-warning-soft text-warning',
+  Draft: 'bg-brand-soft text-brand-text',
+  Archived: 'bg-tint text-muted',
+  Sent: 'bg-success-soft text-success',
+  Skipped: 'bg-tint text-muted',
+  Subscribed: 'bg-success-soft text-success',
+  Unsubscribed: 'bg-danger-soft text-danger',
+  Approved: 'bg-success-soft text-success',
+  Declined: 'bg-danger-soft text-danger',
+  Cancelled: 'bg-tint text-muted',
   // Roles in a client company's portal: the admin (its primary contact's login) and colleagues.
-  Admin: 'bg-[#E6F3F2] text-[#146C66]',
-  'Company admin': 'bg-[#E6F3F2] text-[#146C66]',
-  User: 'bg-[#F1EFF5] text-[#625A70]',
+  Admin: 'bg-teal-soft text-teal',
+  'Company admin': 'bg-teal-soft text-teal',
+  User: 'bg-tint text-muted',
 };
 const DEFAULT_STATUS_STYLE = STATUS_STYLES.Active;
 
@@ -79,7 +79,7 @@ export function StatusSelect({ id, value, options, onChange, disabled, className
   return (
     <span className={`relative block ${className}`}>
       <select id={id} value={value} onChange={onChange} disabled={disabled} aria-label={ariaLabel}
-        className={`min-h-10 w-full appearance-none rounded-xl border border-[#E5E1ED] py-2 pl-3 pr-9 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60 ${style}`}>
+        className={`min-h-10 w-full appearance-none rounded-xl border border-line py-2 pl-3 pr-9 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60 ${style}`}>
         {options.map((option) => <option key={option} value={option}>{t(option)}</option>)}
       </select>
       <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
@@ -98,38 +98,38 @@ export function StatusChoice({ label, selected, disabled, onClick }) {
   );
 }
 
+// A key number: what it counts, the number, and a short note under it. The icon names the kind of record
+// (pass ``icon``; ``code`` is the older short name for one). With ``onClick`` it opens the records it counts.
 export function KpiCard({
   code,
-  iconBg = 'bg-[#F3ECF8]',
-  iconText = 'text-[#4F2170]',
+  icon,
+  iconBg = 'bg-brand-soft',
+  iconText = 'text-brand-text',
   label,
   value,
   subtext,
-  subtextColor = 'text-[#766E84]',
+  subtextColor = 'text-muted',
   onClick,
 }) {
   const Element = onClick ? 'button' : 'div';
-  const Icon = KPI_ICONS[code] || ChartNoAxesColumn;
+  const Icon = icon || KPI_ICONS[code] || ChartNoAxesColumn;
   return (
     <Element
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`bg-white rounded-2xl border border-[#ECE9F1] px-5 py-4 shadow-[0_1px_2px_rgba(25,12,42,0.05)] flex items-start gap-3.5 w-full text-left transition-all ${
-        onClick ? 'cursor-pointer hover:border-[#D9CFE6] hover:shadow-sm' : ''
+      className={`flex w-full min-w-0 items-start justify-between gap-3 rounded-2xl border border-line bg-surface p-4 text-left shadow-card sm:p-5 ${
+        onClick ? 'cursor-pointer transition-colors hover:border-line-strong hover:bg-inset' : ''
       }`}
     >
-      <div
-        className={`w-10 h-10 rounded-xl ${iconBg} ${iconText} flex items-center justify-center font-bold text-xs tracking-tight shrink-0 mt-0.5`}
-      >
-        <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
-      </div>
       <div className="min-w-0">
-        <p className="text-xs font-medium text-[#665D74]">{label}</p>
-        <p className="text-[28px] sm:text-[30px] font-bold text-[#1E1926] leading-tight tracking-tight mt-0.5">
-          {value}
-        </p>
-        {subtext && <p className={`text-xs font-medium mt-1 ${subtextColor}`}>{subtext}</p>}
+        <p className="text-[13px] font-medium leading-snug text-muted">{label}</p>
+        <p className="mt-1.5 break-words text-xl font-semibold leading-tight tracking-tight text-ink tabular-nums sm:text-2xl">{value}</p>
+        {subtext && <p className={`mt-1 text-xs font-medium ${subtextColor}`}>{subtext}</p>}
       </div>
+      {/* Phones show two cards a row, without the icon. */}
+      <span className={`hidden size-9 shrink-0 place-items-center rounded-xl sm:grid ${iconBg} ${iconText}`}>
+        <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
+      </span>
     </Element>
   );
 }
@@ -139,8 +139,8 @@ export function KpiCard({
 export function AvatarMonogram({
   initials,
   src,
-  bg = 'bg-[#F3ECF8]',
-  text = 'text-[#4F2170]',
+  bg = 'bg-brand-soft',
+  text = 'text-brand-text',
   size = 'md',
 }) {
   const picture = useAvatarSource(src);
@@ -179,7 +179,7 @@ export function SearchInput({ value, onChange, placeholder = 'Search...', classN
   const clear = () => { onChange(''); input.current?.focus(); };
   return (
     <div className={`relative ${className}`}>
-      <Search className="w-4 h-4 text-[#8E869C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <Search className="w-4 h-4 text-faint absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
       <input
         ref={input}
         type="text"
@@ -190,11 +190,11 @@ export function SearchInput({ value, onChange, placeholder = 'Search...', classN
         }}
         placeholder={t(placeholder)}
         aria-label={t(placeholder).replace(/[.…]+$/, "")}
-        className="w-full pl-9 pr-9 py-2.5 text-sm bg-[#F5F4F8] text-[#1E1926] placeholder-[#8E869C] rounded-xl border border-transparent focus:border-[#401457]/25 focus:bg-white outline-none transition-all"
+        className="h-10 w-full rounded-lg border border-line bg-field pl-9 pr-9 text-sm text-ink placeholder-faint outline-none transition-colors hover:border-line-strong focus:border-focus"
       />
       {value && (
         <button type="button" onClick={clear} aria-label={t('Clear search')} title={t('Clear search')}
-          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[#8E869C] hover:bg-[#ECE9F1] hover:text-[#1E1926] focus-visible:outline-2 focus-visible:outline-[#6A3A8C]">
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-faint hover:bg-tint-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-focus">
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
       )}
@@ -210,7 +210,7 @@ export function FilterSelect({ value, onChange, options, label, className = '' }
         aria-label={t(label || options[0]?.label || "Filter")}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="appearance-none w-full pl-4 pr-9 py-2.5 text-sm font-medium text-[#2D2638] bg-white border border-[#E5E1ED] rounded-xl hover:border-[#CFC7DC] focus:border-[#401457]/40 outline-none cursor-pointer transition-colors"
+        className="h-10 w-full cursor-pointer appearance-none rounded-lg border border-line bg-field pl-3.5 pr-9 text-sm font-medium text-ink outline-none transition-colors hover:border-line-strong focus:border-focus"
       >
         {options.map((opt) => (
           <option key={opt.value} value={opt.value}>
@@ -218,22 +218,115 @@ export function FilterSelect({ value, onChange, options, label, className = '' }
           </option>
         ))}
       </select>
-      <ChevronDown className="w-4 h-4 text-[#766E84] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <ChevronDown className="w-4 h-4 text-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
     </div>
   );
 }
 
+// The top of every page: its name, one line on what it is for, and the page's actions (the main one last).
 export function PageHeader({ title, subtitle, actions }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <div>
-        <h1 className="text-[28px] sm:text-[30px] font-bold text-[#1E1926] tracking-tight leading-tight">
-          {title}
-        </h1>
-        {subtitle && <p className="text-sm text-[#766E84] mt-1">{subtitle}</p>}
+    <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <h1 className="break-words text-2xl font-semibold leading-tight tracking-tight text-ink">{title}</h1>
+        {subtitle && <p className="mt-1 max-w-3xl text-sm text-muted">{subtitle}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2.5 flex-wrap shrink-0">{actions}</div>}
+      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+    </header>
+  );
+}
+
+// A row of key numbers under the page header. Four to a row on wide screens, two on phones.
+export function KpiRow({ children, className = '' }) {
+  return <div className={`grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4 ${className}`}>{children}</div>;
+}
+
+// A white panel. Lists, forms and summaries each sit in one; a list's search and filters go at its top
+// (Toolbar), its title above them (CardHeader) and its pages at the bottom (Pagination).
+export function Card({ as: Element = 'section', className = '', children, ...props }) {
+  return (
+    <Element className={`min-w-0 rounded-2xl border border-line bg-surface shadow-card ${className}`} {...props}>
+      {children}
+    </Element>
+  );
+}
+
+// A card's title, with a count or a line of description, and actions on the right.
+export function CardHeader({ id, title, count, description, actions, className = '' }) {
+  return (
+    <div className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-4 ${className}`}>
+      <div className="min-w-0">
+        <h2 id={id} className="flex flex-wrap items-baseline gap-x-2 text-base font-semibold text-ink">
+          {title}
+          {count != null && <span className="text-sm font-medium text-muted tabular-nums">{count}</span>}
+        </h2>
+        {description && <p className="mt-0.5 text-[13px] text-muted">{description}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
+  );
+}
+
+// The search and filters of the list below, at the top of its card. ``summary`` (such as "12 clients")
+// goes to the right; ``bordered={false}`` for a toolbar that is a card of its own (the task board's).
+export function Toolbar({ children, summary, bordered = true, className = '' }) {
+  return (
+    <div className={`flex flex-col gap-2.5 px-5 py-3 sm:flex-row sm:flex-wrap sm:items-center ${bordered ? 'border-b border-line' : ''} ${className}`}>
+      {children}
+      {summary != null && <p className="shrink-0 text-xs font-medium text-muted tabular-nums sm:ml-auto">{summary}</p>}
+    </div>
+  );
+}
+
+// Two or three views of the same records (Clients to collect / All invoices): a row of tabs in a tray.
+export function SegmentedTabs({ label, value, onChange, options, className = '' }) {
+  return (
+    <div role="tablist" aria-label={label} className={`inline-flex w-fit shrink-0 items-center gap-1 rounded-lg bg-tint p-1 ${className}`}>
+      {options.map((option) => (
+        <button key={option.value} type="button" role="tab" aria-selected={value === option.value} onClick={() => onChange(option.value)}
+          className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors cursor-pointer ${
+            value === option.value ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink'}`}>
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// "Nothing here" inside a card or list.
+export function EmptyState({ children, className = '' }) {
+  return <p className={`px-5 py-12 text-center text-sm text-muted ${className}`}>{children}</p>;
+}
+
+// Rows on one page of a long list, the same on every page of the workspace.
+export const PAGE_SIZE = 20;
+
+// Pages of a long list: which rows are showing, and the page buttons. Nothing shows for a single page.
+export function Pagination({ page, pageSize, total, onChange }) {
+  const { t } = useLanguage();
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  if (pages <= 1) return null;
+  const first = (page - 1) * pageSize + 1;
+  const last = Math.min(page * pageSize, total);
+  const step = 'grid size-8 place-items-center rounded-lg text-muted transition-colors hover:bg-tint hover:text-ink disabled:pointer-events-none disabled:opacity-40 cursor-pointer';
+  return (
+    <nav aria-label={t('Pages')} className="flex flex-col gap-3 border-t border-line px-5 py-3 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
+      <p className="tabular-nums">{t`${first}–${last} of ${total}`}</p>
+      <div className="flex items-center gap-1">
+        <button type="button" className={step} disabled={page === 1} onClick={() => onChange(page - 1)} aria-label={t('Previous page')}>
+          <ChevronLeft size={16} aria-hidden="true" />
+        </button>
+        {Array.from({ length: pages }, (_, index) => index + 1).map((number) => (
+          <button key={number} type="button" onClick={() => onChange(number)} aria-current={number === page ? 'page' : undefined}
+            className={`size-8 rounded-lg text-xs font-semibold tabular-nums transition-colors cursor-pointer ${number === page ? 'bg-brand text-white' : 'text-body hover:bg-tint'}`}>
+            {number}
+          </button>
+        ))}
+        <button type="button" className={step} disabled={page === pages} onClick={() => onChange(page + 1)} aria-label={t('Next page')}>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      </div>
+    </nav>
   );
 }
 
@@ -281,7 +374,7 @@ export function Modal({ open, onClose, title, subtitle, children, maxWidth = 'ma
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1A0B24]/40 backdrop-blur-[2px]"
+      className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim/40 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
@@ -291,18 +384,18 @@ export function Modal({ open, onClose, title, subtitle, children, maxWidth = 'ma
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={handleKeyDown}
-        className={`bg-white w-full ${maxWidth} rounded-2xl border border-[#ECE9F1] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col`}
+        className={`modal-panel bg-surface w-full ${maxWidth} rounded-2xl border border-line shadow-2xl overflow-hidden max-h-[min(90vh,100%)] flex flex-col`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-6 py-4 border-b border-[#ECE9F1] flex items-start justify-between gap-4">
+        <div className="px-6 py-4 border-b border-line flex items-start justify-between gap-4">
           <div>
-            <h2 id={titleId} className="text-lg font-bold text-[#1E1926]">{title}</h2>
-            {subtitle && <p className="text-xs text-[#766E84] mt-0.5">{subtitle}</p>}
+            <h2 id={titleId} className="text-lg font-semibold text-ink">{title}</h2>
+            {subtitle && <p className="text-xs text-muted mt-0.5">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#766E84] hover:text-[#1E1926] hover:bg-[#F5F4F8] transition-colors"
+            className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-tint transition-colors"
             aria-label={t("Close modal")}
           >
             <X className="w-4 h-4" />
@@ -329,7 +422,7 @@ export function PrimaryButton({ children, onClick, type = 'button', className = 
       onClick={onClick}
       disabled={disabled || lock.locked}
       title={lock.title}
-      className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#401457] hover:bg-[#320E45] active:scale-[0.99] text-white text-sm font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
+      className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-brand hover:bg-brand-hover active:scale-[0.99] text-white text-sm font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
     >
       {children}
     </button>
@@ -345,7 +438,7 @@ export function SecondaryButton({ children, onClick, type = 'button', className 
       disabled={disabled || lock.locked}
       title={lock.title}
       aria-label={ariaLabel}
-      className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-white hover:bg-[#F8F7FA] text-[#2D2638] border border-[#E4E0EC] text-sm font-semibold transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
+      className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-surface hover:bg-canvas text-ink border border-line text-sm font-semibold transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
     >
       {children}
     </button>

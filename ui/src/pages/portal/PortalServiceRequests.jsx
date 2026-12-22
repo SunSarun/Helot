@@ -7,8 +7,8 @@ import { useCrm } from '../../context/CrmContext';
 import { dateLabel, timestampKey } from '../../lib/dates';
 import { useLanguage } from '../../locales/language';
 
-const fieldClass = 'w-full rounded-xl border border-[#E5E1ED] bg-[#F8F7FA] px-3.5 py-2.5 text-sm text-[#1E1926] outline-none transition-all focus:border-[#401457]/40 focus:bg-white';
-const labelClass = 'mb-1.5 block text-xs font-semibold text-[#4E465C]';
+const fieldClass = 'w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm text-ink outline-none transition-all focus:border-brand-border/40 focus:bg-surface';
+const labelClass = 'mb-1.5 block text-xs font-semibold text-body';
 
 // What the customer sees for each request status.
 const STATUS_LABELS = {
@@ -53,11 +53,11 @@ export function RequestServiceModal({ onClose }) {
           </select>
         </div>
         {service?.requiredDocs?.length > 0 && (
-          <div className="rounded-xl bg-[#F8F5FB] p-4">
-            <p className="mb-2 text-xs font-semibold text-[#4E465C]">{t('Documents usually needed')}</p>
-            <ul className="space-y-1.5 text-sm text-[#3E374B]">
+          <div className="rounded-xl bg-brand-softer p-4">
+            <p className="mb-2 text-xs font-semibold text-body">{t('Documents usually needed')}</p>
+            <ul className="space-y-1.5 text-sm text-body">
               {service.requiredDocs.map((doc) => (
-                <li key={doc} className="flex gap-2"><FileText size={15} aria-hidden="true" className="mt-0.5 shrink-0 text-[#6C378B]" />{t(doc)}</li>
+                <li key={doc} className="flex gap-2"><FileText size={15} aria-hidden="true" className="mt-0.5 shrink-0 text-brand-text" />{t(doc)}</li>
               ))}
             </ul>
           </div>
@@ -82,14 +82,14 @@ export function ServiceRequestList() {
   const { serviceRequests = [], cancelServiceRequest, deleteServiceRequest, saving } = useCrm();
   return (
     <SelectableList rows={serviceRequests} kind="requests" describe={r => t(r.serviceName) + ' · ' + t(r.status)}>
-      <ul className="divide-y divide-[#F1EFF5]">
+      <ul className="divide-y divide-line-soft">
         {serviceRequests.map((item) => (
           <li key={item.id} className="flex flex-col gap-2 py-3.5 first:pt-0 last:pb-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <RowCheck row={item} />
               <div className="min-w-0">
-                <p className="font-semibold text-[#1E1926]">{t(item.serviceName)}</p>
-                <p className="text-xs text-[#766E84]">{t('Requested')} <RequestDate value={item.requestedAt} /></p>
+                <p className="font-semibold text-ink">{t(item.serviceName)}</p>
+                <p className="text-xs text-muted">{t('Requested')} <RequestDate value={item.requestedAt} /></p>
               </div>
               <div className="flex items-center gap-2">
                 <StatusBadge label={STATUS_LABELS[item.status] || item.status} variant={item.status} />
@@ -104,10 +104,10 @@ export function ServiceRequestList() {
                     : 'The request is removed from your list. The data stays in our records.')} />
               </div>
             </div>
-            {item.note && <p className="whitespace-pre-wrap break-words text-sm text-[#5A5268]">{item.note}</p>}
+            {item.note && <p className="whitespace-pre-wrap break-words text-sm text-body">{item.note}</p>}
             {item.response && (
-              <p className="flex gap-2 rounded-xl bg-[#F8F5FB] px-3 py-2 text-sm text-[#3E374B]">
-                <MessageSquareReply size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-[#6C378B]" />
+              <p className="flex gap-2 rounded-xl bg-brand-softer px-3 py-2 text-sm text-body">
+                <MessageSquareReply size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-brand-text" />
                 <span className="whitespace-pre-wrap break-words"><span className="font-semibold">{t('Reply from our team:')}</span> {item.response}</span>
               </p>
             )}

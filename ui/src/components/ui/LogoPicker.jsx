@@ -15,8 +15,8 @@ export default function LogoPicker({ initials, logo, onChange, disabled, bg, tex
     <div className="flex flex-wrap items-center gap-4">
       <AvatarMonogram initials={initials} src={logo} bg={bg} text={text} size="lg" />
       <div className="min-w-0 space-y-2">
-        <p className="text-sm font-semibold text-[#1E1926]">{t('Company logo')}</p>
-        <p className="text-xs text-[#766E84]">{t('JPG, PNG, or WebP, up to 5 MB. The whole logo is kept on a white square.')}</p>
+        <p className="text-sm font-semibold text-ink">{t('Company logo')}</p>
+        <p className="text-xs text-muted">{t('JPG, PNG, or WebP, up to 5 MB. The whole logo is kept on a white square.')}</p>
         <div className="flex flex-wrap gap-2">
           <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={disabled} onChange={pick} />
           <SecondaryButton disabled={disabled} onClick={() => input.current?.click()}>

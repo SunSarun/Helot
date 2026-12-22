@@ -47,7 +47,7 @@ INSERT INTO clients (id, code, initials, profile_initials, avatar_bg, avatar_tex
                      phone, email, company_email, address, primary_service, status, created_on,
                      last_activity, assigned_manager, notes)
 SELECT 'SAMPLE-CL-' || c.number, 'SAMPLE-' || lpad(c.number::text, 3, '0'), c.initials, c.initials,
-       'bg-[#F3ECF8]', 'text-[#4F2170]', c.name || ' (Sample)', 'SAMPLE-REG-' || c.number,
+       'bg-brand-soft', 'text-brand-text', c.name || ' (Sample)', 'SAMPLE-REG-' || c.number,
        'Private limited company', c.industry, 'SAMPLE-TIN-' || c.number, c.contact,
        '', 'accounts@sample-' || c.number || '.example', 'office@sample-' || c.number || '.example',
        c.province || ', Cambodia', s.short_name, c.status, to_char(today + c.started, 'DD Mon YYYY'),
@@ -153,8 +153,8 @@ SELECT 'SAMPLE-TASK-' || c.number || '-' || work.position, work.title, client.id
        'Record source documents and open questions in the engagement before handoff.'
 FROM preview_companies c JOIN preview_services s ON s.id = c.service_id
 JOIN clients client ON client.id = 'SAMPLE-CL-' || c.number CROSS JOIN preview_clock
-CROSS JOIN LATERAL (VALUES (1, 'Reconcile ' || lower(s.short_name) || ' inputs', CASE WHEN c.completed_stages = 4 THEN c.ends - 4 ELSE (c.number % 7) - 3 END),
-                           (2, 'Review ' || lower(s.short_name) || ' workpapers', CASE WHEN c.completed_stages = 4 THEN c.ends - 1 ELSE (c.number % 10) + 3 END)) work(position, title, offset_days)
+CROSS JOIN LATERAL (VALUES (1, 'Reconcile ' || s.short_name || ' inputs', CASE WHEN c.completed_stages = 4 THEN c.ends - 4 ELSE (c.number % 7) - 3 END),
+                           (2, 'Review ' || s.short_name || ' workpapers', CASE WHEN c.completed_stages = 4 THEN c.ends - 1 ELSE (c.number % 10) + 3 END)) work(position, title, offset_days)
 ON CONFLICT (id) DO NOTHING;
 
 CREATE TEMP TABLE preview_billing ON COMMIT DROP AS
@@ -212,7 +212,7 @@ ON CONFLICT (reservation_id) DO NOTHING;
 INSERT INTO communications (id, client_id, client_name, badge_letter, badge_bg, badge_text, channel,
                             summary, pending_request, employee, date, follow_up_date, follow_up_full_date,
                             status, status_type, calendar_task, reminder_enabled)
-SELECT 'SAMPLE-COM-' || c.number, client.id, client.company_name, 'E', 'bg-[#F3ECF8]', 'text-[#4F2170]', 'Email',
+SELECT 'SAMPLE-COM-' || c.number, client.id, client.company_name, 'E', 'bg-brand-soft', 'text-brand-text', 'Email',
        CASE WHEN c.completed_stages >= 3 THEN 'Shared the review summary and confirmed delivery dates'
             ELSE 'Sent the document checklist and agreed on the handoff date' END,
        CASE WHEN c.completed_stages >= 3 THEN '' ELSE 'Confirm the document delivery date' END,
@@ -227,10 +227,15 @@ FROM preview_companies c JOIN clients client ON client.id = 'SAMPLE-CL-' || c.nu
 WHERE c.status = 'Active'
 ON CONFLICT (id) DO NOTHING;
 
+-- A second person at each active company, who looks after its books. The primary contact is the one on
+-- the client record, so this is someone else: saving the same person again would list them twice.
 INSERT INTO client_contacts (id, client_id, name, job_title, email, notes)
-SELECT 'SAMPLE-CONTACT-' || c.number, client.id, c.contact, 'Finance and operations lead',
-       client.email, 'Primary contact for filing documents and approvals.'
+SELECT 'SAMPLE-CONTACT-' || c.number, client.id, finance.name, 'Finance and operations lead',
+       'finance@sample-' || c.number || '.example', 'Sends the monthly records and approves filings.'
 FROM preview_companies c JOIN clients client ON client.id = 'SAMPLE-CL-' || c.number
+JOIN (VALUES (1, 'Dara Chhim'), (2, 'Kanha Ouk'), (3, 'Rithy Seng'), (4, 'Sreyneang Phan'), (5, 'Vuthy Kim'),
+             (6, 'Bunthoeun Mao'), (8, 'Leakhena Sor'), (9, 'Piseth Chan'), (12, 'Sophal Nhem'))
+  AS finance(number, name) ON finance.number = c.number
 WHERE c.status = 'Active'
 ON CONFLICT (id) DO NOTHING;
 
@@ -305,13 +310,14 @@ FROM staff_chat_threads thread CROSS JOIN preview_clock WHERE thread.id = 'INT-S
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO activities (id, initials, avatar_bg, avatar_text, text, target, time, client_id)
-SELECT 'SAMPLE-ACT-' || c.number, 'CV', 'bg-[#F3ECF8]', 'text-[#4F2170]',
+SELECT 'SAMPLE-ACT-' || c.number, 'CV', 'bg-brand-soft', 'text-brand-text',
        CASE WHEN c.status = 'Inactive' THEN 'Chenda marked the annual filing complete'
             WHEN c.status = 'Pending' THEN 'Chenda opened a consultation request'
             ELSE 'Chenda confirmed the service timetable' END,
        client.company_name, client.last_activity, client.id
 FROM preview_companies c JOIN clients client ON client.id = 'SAMPLE-CL-' || c.number
-ORDER BY c.number
+-- History lists activity in the order it was saved, newest last saved first: save the oldest first.
+ORDER BY to_date(client.last_activity, 'DD Mon YYYY'), c.number
 ON CONFLICT (id) DO NOTHING;
 
 COMMIT;

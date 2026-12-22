@@ -18,7 +18,7 @@ const FORMATS = [
   { id: 'csv', icon: FileText, label: 'CSV', extension: '.csv', note: 'Plain text any spreadsheet can open, one table per file.' },
   { id: 'pdf', icon: FileType2, label: 'PDF', extension: '.pdf', note: 'A table to print or share, in your language. Up to 1,000 rows.' },
 ];
-const LINK = 'text-sm font-semibold text-[#5B2B79] hover:text-[#401457] disabled:opacity-50 cursor-pointer';
+const LINK = 'text-sm font-semibold text-brand-text hover:text-brand-text disabled:opacity-50 cursor-pointer';
 
 const identify = (record, index) => String(record.id ?? index);
 
@@ -27,7 +27,7 @@ function Choices({ count, total, canAll, canClear, onAll, onClear, disabled, lab
   const { t } = useLanguage();
   return (
     <div className="flex items-center gap-3">
-      <span className="text-xs text-[#766E84] tabular-nums">{t`${count} of ${total} selected`}</span>
+      <span className="text-xs text-muted tabular-nums">{t`${count} of ${total} selected`}</span>
       <button type="button" className={LINK} disabled={disabled || !canAll} onClick={onAll} aria-label={label ? `${t('Select all')}: ${label}` : undefined}>{t('Select all')}</button>
       <button type="button" className={LINK} disabled={disabled || !canClear} onClick={onClear} aria-label={label ? `${t('Clear')}: ${label}` : undefined}>{t('Clear')}</button>
     </div>
@@ -144,22 +144,22 @@ export default function ExportDialog({ kind, data, note, format: initialFormat =
       subtitle={t('Choose the format, then the rows and columns to put in the file.')}>
       <div className="space-y-6">
         <fieldset disabled={busy}>
-          <legend className="text-sm font-bold text-[#1E1926]">{t('Format')}</legend>
+          <legend className="text-sm font-bold text-ink">{t('Format')}</legend>
           <div className="mt-2 grid grid-cols-3 gap-2">
             {FORMATS.map(({ id, icon: Icon, label, extension }) => (
-              <label key={id} className={`flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border px-2 py-2.5 text-sm font-semibold transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#401457] ${format === id ? 'border-[#401457] bg-[#F3ECF8] text-[#401457]' : 'border-[#E4E0EC] bg-white text-[#4E465C] hover:bg-[#F8F7FA]'}`}>
+              <label key={id} className={`flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border px-2 py-2.5 text-sm font-semibold transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-brand-border ${format === id ? 'border-brand-border bg-brand-soft text-brand-text' : 'border-line bg-surface text-body hover:bg-canvas'}`}>
                 <input type="radio" name={`${ids}-format`} value={id} checked={format === id} className="sr-only"
                   onChange={() => change(() => setFormat(id))} />
                 <Icon size={16} aria-hidden="true" className="shrink-0" />
-                <span>{label} <span className="hidden font-normal text-[#766E84] sm:inline">{extension}</span></span>
+                <span>{label} <span className="hidden font-normal text-muted sm:inline">{extension}</span></span>
               </label>
             ))}
           </div>
           {format === 'csv' && spec.sheets.length > 1 && (
             <div className="mt-3 flex flex-wrap items-center gap-2" role="radiogroup" aria-label={t('Table')}>
-              <span className="text-xs font-semibold text-[#4E465C]">{t('Table')}</span>
+              <span className="text-xs font-semibold text-body">{t('Table')}</span>
               {spec.sheets.map((item) => (
-                <label key={item.name} className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[#401457] ${sheet === item.name ? 'bg-[#401457] text-white' : 'border border-[#E4E0EC] bg-white text-[#4E465C] hover:bg-[#F8F7FA]'}`}>
+                <label key={item.name} className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand-border ${sheet === item.name ? 'bg-brand text-white' : 'border border-line bg-surface text-body hover:bg-canvas'}`}>
                   <input type="radio" name={`${ids}-sheet`} value={item.name} checked={sheet === item.name} className="sr-only"
                     onChange={() => change(() => setSheet(item.name))} />
                   {t(item.name)}
@@ -167,48 +167,48 @@ export default function ExportDialog({ kind, data, note, format: initialFormat =
               ))}
             </div>
           )}
-          <p className="mt-2 text-xs text-[#766E84]">{t(formatSpec.note)}</p>
+          <p className="mt-2 text-xs text-muted">{t(formatSpec.note)}</p>
         </fieldset>
 
         <section aria-labelledby={`${ids}-rows`} className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-            <h3 id={`${ids}-rows`} className="text-sm font-bold text-[#1E1926]">{kind === 'billing' ? t('Invoices') : t('Rows')}</h3>
+            <h3 id={`${ids}-rows`} className="text-sm font-semibold text-ink">{kind === 'billing' ? t('Invoices') : t('Rows')}</h3>
             <Choices count={chosen.size} total={rows.length} disabled={busy}
               canAll={matching.some((row) => !chosen.has(row.id))} canClear={matching.some((row) => chosen.has(row.id))}
               onAll={() => setRows(true)} onClear={() => setRows(false)} />
           </div>
           {(note || kind === 'billing') && (
-            <p className="text-xs text-[#766E84]">
+            <p className="text-xs text-muted">
               {note}{note && kind === 'billing' ? ' ' : ''}{kind === 'billing' && t('Payments follow the invoices you choose.')}
             </p>
           )}
           <SearchInput value={query} onChange={setQuery} placeholder="Search rows…" />
-          {needle && <p className="text-xs text-[#766E84]">{t('Select all and Clear change only the rows that match.')}</p>}
-          <ul className="max-h-[30vh] divide-y divide-[#F1EFF5] overflow-y-auto rounded-xl border border-[#ECE9F1]" aria-label={kind === 'billing' ? t('Invoices') : t('Rows')}>
+          {needle && <p className="text-xs text-muted">{t('Select all and Clear change only the rows that match.')}</p>}
+          <ul className="max-h-[30vh] divide-y divide-line-soft overflow-y-auto rounded-xl border border-line" aria-label={kind === 'billing' ? t('Invoices') : t('Rows')}>
             {matching.slice(0, SHOWN_ROWS).map((row) => (
               <li key={row.id}>
-                <label className="flex cursor-pointer items-start gap-3 px-3.5 py-2.5 hover:bg-[#F8F7FA]">
-                  <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[#401457]" checked={chosen.has(row.id)}
+                <label className="flex cursor-pointer items-start gap-3 px-3.5 py-2.5 hover:bg-canvas">
+                  <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-brand" checked={chosen.has(row.id)}
                     disabled={busy} onChange={() => toggle(row.id)} />
                   <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold text-[#1E1926]">{row.title}</span>
-                    {row.detail && <span className="block truncate text-xs text-[#766E84]">{row.detail}</span>}
+                    <span className="block truncate text-sm font-semibold text-ink">{row.title}</span>
+                    {row.detail && <span className="block truncate text-xs text-muted">{row.detail}</span>}
                   </span>
                 </label>
               </li>
             ))}
             {!matching.length && (
-              <li className="px-3.5 py-6 text-center text-sm text-[#766E84]">{rows.length ? t('No rows match your search.') : t('There are no rows to export.')}</li>
+              <li className="px-3.5 py-6 text-center text-sm text-muted">{rows.length ? t('No rows match your search.') : t('There are no rows to export.')}</li>
             )}
           </ul>
           {matching.length > SHOWN_ROWS && (
-            <p className="text-xs text-[#766E84]">{t`Showing the first ${SHOWN_ROWS} of ${matching.length}. Search to find the others.`}</p>
+            <p className="text-xs text-muted">{t`Showing the first ${SHOWN_ROWS} of ${matching.length}. Search to find the others.`}</p>
           )}
         </section>
 
         <section aria-labelledby={`${ids}-columns`} className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-            <h3 id={`${ids}-columns`} className="text-sm font-bold text-[#1E1926]">{t('Columns')}</h3>
+            <h3 id={`${ids}-columns`} className="text-sm font-semibold text-ink">{t('Columns')}</h3>
             {shownSheets.length === 1 && (
               <Choices count={columns[shownSheets[0].name].size} total={shownSheets[0].columns.length} disabled={busy}
                 canAll={columns[shownSheets[0].name].size < shownSheets[0].columns.length} canClear={columns[shownSheets[0].name].size > 0}
@@ -220,10 +220,10 @@ export default function ExportDialog({ kind, data, note, format: initialFormat =
             const kept = columns[item.name];
             return (
               <div key={item.name} role="group" aria-labelledby={several ? `${ids}-${item.name}` : `${ids}-columns`}
-                className={several ? 'rounded-xl border border-[#ECE9F1] p-3.5' : ''}>
+                className={several ? 'rounded-xl border border-line p-3.5' : ''}>
                 {several && (
                   <div className="mb-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                    <h4 id={`${ids}-${item.name}`} className="text-xs font-bold uppercase tracking-wider text-[#4E465C]">{t(item.name)}</h4>
+                    <h4 id={`${ids}-${item.name}`} className="text-xs font-bold uppercase tracking-wider text-body">{t(item.name)}</h4>
                     <Choices count={kept.size} total={item.columns.length} disabled={busy} label={t(item.name)}
                       canAll={kept.size < item.columns.length} canClear={kept.size > 0}
                       onAll={() => setSheetColumns(item.name, true)} onClear={() => setSheetColumns(item.name, false)} />
@@ -231,8 +231,8 @@ export default function ExportDialog({ kind, data, note, format: initialFormat =
                 )}
                 <div className="grid grid-cols-1 gap-x-4 gap-y-2 min-[420px]:grid-cols-2 sm:grid-cols-3">
                   {item.columns.map((column) => (
-                    <label key={column.header} className="flex min-w-0 cursor-pointer items-center gap-2 text-sm text-[#2D2638]">
-                      <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#401457]" checked={kept.has(column.header)}
+                    <label key={column.header} className="flex min-w-0 cursor-pointer items-center gap-2 text-sm text-ink">
+                      <input type="checkbox" className="h-4 w-4 shrink-0 accent-brand" checked={kept.has(column.header)}
                         disabled={busy} onChange={() => toggleColumn(item.name, column.header)} />
                       <span className="min-w-0 truncate" title={t(column.header)}>{t(column.header)}</span>
                     </label>
@@ -242,19 +242,19 @@ export default function ExportDialog({ kind, data, note, format: initialFormat =
             );
           })}
           {format === 'pdf' && widest > PDF_COLUMNS && (
-            <p className="rounded-xl border border-[#F0DDB4] bg-[#FDF2DC] px-3.5 py-2.5 text-xs text-[#9A6314]">
+            <p className="rounded-xl border border-warning-line bg-warning-soft px-3.5 py-2.5 text-xs text-warning">
               {t('A PDF is easiest to read with 10 columns or fewer. Wider tables print in smaller text.')}
             </p>
           )}
         </section>
 
         {problem && (
-          <p role="alert" className="flex items-start gap-2 rounded-xl border border-[#F4C4CF] bg-[#FCE9ED] px-3.5 py-2.5 text-sm text-[#A42843]">
+          <p role="alert" className="flex items-start gap-2 rounded-xl border border-danger-line bg-danger-soft px-3.5 py-2.5 text-sm text-danger">
             <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />{t(problem)}
           </p>
         )}
-        <div className="flex flex-col gap-3 border-t border-[#ECE9F1] pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className={`text-xs ${blocked ? 'text-[#9A6314]' : 'text-[#766E84]'}`} aria-live="polite">
+        <div className="flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className={`text-xs ${blocked ? 'text-warning' : 'text-muted'}`} aria-live="polite">
             {blocked ? t(blocked) : `${rowsLabel} · ${columnsLabel}`}
           </p>
           <div className="flex flex-col-reverse gap-2 sm:flex-row">

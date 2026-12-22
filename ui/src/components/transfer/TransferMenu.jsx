@@ -6,8 +6,8 @@ import { EXPORTS } from '../../lib/dataTransfer';
 const ExportDialog = lazy(() => import('./ExportDialog'));
 const ImportDialog = lazy(() => import('./ImportDialog'));
 
-const ITEM = 'flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-[#F8F7FA] focus:bg-[#F8F7FA] focus:outline-none cursor-pointer';
-const HEADING = 'px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]';
+const ITEM = 'flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-canvas focus:bg-canvas focus:outline-none cursor-pointer';
+const HEADING = 'px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-faint';
 
 // One button for moving a page's records in and out: export the rows the page shows (after its
 // search and filters) as Excel, CSV or PDF, choosing rows and columns in the export window, or
@@ -130,11 +130,11 @@ export default function TransferMenu({ kind, data, note, canExport = false, canI
           const box = event.currentTarget.getBoundingClientRect();
           setAnchor(anchor ? null : { top: box.top, bottom: box.bottom, right: box.right });
         }}
-        className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#E4E0EC] bg-white px-4 py-2.5 text-sm font-semibold text-[#2D2638] transition-all hover:bg-[#F8F7FA] cursor-pointer"
+        className="inline-flex items-center justify-center gap-2 rounded-lg border border-line bg-surface px-4 py-2.5 text-sm font-semibold text-ink transition-all hover:bg-canvas cursor-pointer"
       >
         <ButtonIcon size={15} aria-hidden="true" />
         {label}
-        {!only && <ChevronDown size={14} aria-hidden="true" className="text-[#766E84]" />}
+        {!only && <ChevronDown size={14} aria-hidden="true" className="text-muted" />}
       </button>
       {anchor && (
         <>
@@ -145,24 +145,24 @@ export default function TransferMenu({ kind, data, note, canExport = false, canI
             aria-label={label}
             onKeyDown={onMenuKey}
             style={place}
-            className="fixed z-50 overflow-y-auto rounded-xl border border-[#ECE9F1] bg-white p-1.5 text-left shadow-xl"
+            className="menu-pop fixed z-50 overflow-y-auto rounded-xl border border-line bg-surface p-1.5 text-left shadow-xl"
           >
             {[exports, imports].filter((items) => items.length).map((items, group) => (
               <div key={items[0].id} role="group" aria-label={both ? (group ? t('Import') : t('Export')) : undefined}
-                className={group ? 'mt-1 border-t border-[#ECE9F1] pt-1' : undefined}>
+                className={group ? 'mt-1 border-t border-line pt-1' : undefined}>
                 {both && <p className={HEADING} aria-hidden="true">{group ? t('Import') : t('Export')}</p>}
                 {items.map(({ id, icon: Icon, label: itemLabel, detail, open: target }) => (
                   <button key={id} type="button" role="menuitem" onClick={() => choose(target)} className={ITEM}>
-                    <Icon size={17} aria-hidden="true" className="mt-0.5 shrink-0 text-[#5B2B79]" />
+                    <Icon size={17} aria-hidden="true" className="mt-0.5 shrink-0 text-brand-text" />
                     <span className="min-w-0">
-                      <span className="block text-sm font-semibold text-[#1E1926]">{itemLabel}</span>
-                      <span className="block text-xs text-[#766E84]">{detail}</span>
+                      <span className="block text-sm font-semibold text-ink">{itemLabel}</span>
+                      <span className="block text-xs text-muted">{detail}</span>
                     </span>
                   </button>
                 ))}
               </div>
             ))}
-            {note && canExport && <p className="mt-1 border-t border-[#ECE9F1] px-3 pb-1 pt-2 text-xs text-[#766E84]">{note}</p>}
+            {note && canExport && <p className="mt-1 border-t border-line px-3 pb-1 pt-2 text-xs text-muted">{note}</p>}
           </div>
         </>
       )}

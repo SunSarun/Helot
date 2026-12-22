@@ -24,15 +24,23 @@ The staff roles are Administrator, Manager, Agent, and Finance Employee. The cli
 | API | Python 3.12, Flask, Gunicorn, REST JSON | [`core-system/`](core-system/) |
 | Production-shaped storage | PostgreSQL 18 and Redis 8 | [`compose.run.yml`](compose.run.yml) |
 
-## Local preview
+## Install on a server
 
-The default Compose stack runs the API, PostgreSQL, and Redis. It does not seed production data or create an administrator automatically. Create a root `.env` with strong local-only passwords before first startup:
+On Ubuntu, Arch Linux or Alpine Linux, without Docker:
 
 ```sh
-cat > .env <<'EOF'
-POSTGRES_PASSWORD=replace-with-a-unique-long-password
-REDIS_PASSWORD=replace-with-another-unique-long-password
-EOF
+curl -fsSL https://raw.githubusercontent.com/SunSarun/Helot/slop/install.sh | sudo bash
+```
+
+It asks for the settings, writes `/opt/helot/.env` and starts the services. See [Install without Docker](docs/install.md).
+
+## Local preview
+
+The default Compose stack runs the API, PostgreSQL, and Redis. It does not seed production data or create an administrator automatically. Every setting lives in the root `.env`. Copy the template, which lists them all with their defaults, then set strong local-only `POSTGRES_PASSWORD` and `REDIS_PASSWORD` values in `.env` before first startup:
+
+```sh
+cp .env.example .env
+chmod 600 .env
 ```
 
 Build the backend images and start the backend services:

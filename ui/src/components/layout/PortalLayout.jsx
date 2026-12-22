@@ -1,5 +1,5 @@
 import QuickPreferences from './QuickPreferences';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BriefcaseBusiness, CalendarDays, ChevronDown, CircleAlert, FileText, FileUp, FolderOpen, LayoutDashboard, LogOut, Menu, MessagesSquare, ReceiptText, Settings, X } from 'lucide-react';
 import { Link, NavLink, useLocation } from 'react-router';
 import { UploadProgress } from '../ui/UploadProgress';
@@ -81,7 +81,8 @@ export function PortalLayout({ children }) {
     return () => dialog.close();
   }, [drawerOpen]);
 
-  useEffect(() => {
+  // A new page opens at the top (a link to a #section keeps its place), before it is drawn.
+  useLayoutEffect(() => {
     if (!hash) window.scrollTo(0, 0);
   }, [hash, pathname]);
 
@@ -106,22 +107,22 @@ export function PortalLayout({ children }) {
         <header className="workspace-toolbar">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button ref={menuButton} type="button" className="toolbar-button workspace-mobile-toggle" aria-label={t('Open navigation')} aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}><Menu size={20} /></button>
-            <Link to="/portal" className="flex min-w-0 items-center gap-2 text-sm font-semibold text-[#372A43]">
+            <Link to="/portal" className="flex min-w-0 items-center gap-2 text-sm font-semibold text-ink">
               {clients[0]?.logo && <AvatarMonogram initials={initialsOf(clients[0].companyName)} src={clients[0].logo} size="sm" />}
               <span className="truncate">{clients[0]?.companyName || t('Client portal')}</span>
             </Link>
           </div>
           <QuickPreferences />
           <div className="relative shrink-0" ref={account}>
-            <button type="button" className="flex items-center gap-2 rounded-lg p-1 hover:bg-[#F3EFF7]" aria-expanded={accountOpen} aria-label={t('Account menu')} onClick={() => setAccountOpen(!accountOpen)}>
+            <button type="button" className="flex items-center gap-2 rounded-lg p-1 hover:bg-tint" aria-expanded={accountOpen} aria-label={t('Account menu')} onClick={() => setAccountOpen(!accountOpen)}>
               <AvatarMonogram initials={activeUser.initials} src={activeUser.settings.profilePhoto} size="circle" />
               <span className="hidden sm:block max-w-44 truncate text-left text-sm font-semibold">{activeUser.settings.displayName}</span>
-              <ChevronDown size={14} className="hidden sm:block text-[#665D74]" aria-hidden="true" />
+              <ChevronDown size={14} className="hidden sm:block text-muted" aria-hidden="true" />
             </button>
             {accountOpen && (
               <div className="workspace-popover right-0 w-56">
                 <p className="truncate px-3 pt-2 text-sm font-semibold">{activeUser.settings.displayName}</p>
-                <p className="truncate px-3 pb-3 text-xs text-[#665D74]">{activeUser.email}</p>
+                <p className="truncate px-3 pb-3 text-xs text-muted">{activeUser.email}</p>
                 <Link to="/portal/settings" className="workspace-result justify-start!" onClick={() => setAccountOpen(false)}><Settings size={16} aria-hidden="true" /> {t('Settings')}</Link>
                 <button type="button" className="workspace-result justify-start! disabled:opacity-50" disabled={saving} onClick={async () => {
                   setAccountOpen(false);
@@ -131,15 +132,15 @@ export function PortalLayout({ children }) {
             )}
           </div>
         </header>
+        <ConnectionNotice />
         <main id="workspace-main" className="workspace-main" tabIndex={-1}>{children}</main>
       </div>
       <TelegramTabBar items={telegramTabs} />
       <div className="workspace-toasts fixed bottom-4 right-4 z-[70] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
-        <ConnectionNotice />
         <UploadProgress />
         {toasts.map((toast) => (
-          <div key={toast.id} className="flex items-center gap-3 rounded-xl bg-[#261B30] px-4 py-3 text-sm text-white shadow-lg">
-            {toast.tone === 'error' && <CircleAlert size={18} className="shrink-0 text-rose-300" aria-hidden="true" />}
+          <div key={toast.id} className={`toast flex items-center gap-3 rounded-xl bg-inverse px-4 py-3 text-sm text-white shadow-lg ${toast.leaving ? 'toast-leave' : ''}`}>
+            {toast.tone === 'error' && <CircleAlert size={18} className="shrink-0 text-inverse-danger" aria-hidden="true" />}
             <span className="flex-1">{t(toast.message)}</span>
             <button type="button" onClick={() => dismissToast(toast.id)} aria-label={t('Dismiss message')} className="p-1 text-white/70 hover:text-white"><X size={16} /></button>
           </div>

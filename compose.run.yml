@@ -1,3 +1,6 @@
+# Every setting below comes from the project-root .env (.env.example lists them all). The defaults written here
+# apply only when a setting is missing there. Fixed values (PGHOST, /app/data, /app/secrets) are wiring between
+# these containers, not settings.
 x-postgres-environment: &postgres-environment
   HELOT_DATABASE_URL: "${HELOT_DATABASE_URL:-}"
   PGHOST: db
@@ -48,7 +51,7 @@ services:
       # Uploaded files (crm/files.py) are stored in the host folder mounted here.
       HELOT_FILE_DIR: /app/data
     ports:
-      - "127.0.0.1:${HELOT_API_PORT:-5001}:5000"
+      - "${HELOT_API_BIND:-127.0.0.1}:${HELOT_API_PORT:-5001}:5000"
     volumes:
       - crm_secrets:/app/secrets
       # Host folder for uploaded files. It must exist and be writable by UID 1000 (the API's
@@ -101,8 +104,8 @@ services:
     init: true
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${HELOT_STALWART_SETUP_PORT:-8082}:8080"
-      - "127.0.0.1:${HELOT_STALWART_HTTPS_PORT:-8443}:443"
+      - "${HELOT_STALWART_BIND:-127.0.0.1}:${HELOT_STALWART_SETUP_PORT:-8082}:8080"
+      - "${HELOT_STALWART_BIND:-127.0.0.1}:${HELOT_STALWART_HTTPS_PORT:-8443}:443"
     volumes:
       - stalwart_config:/etc/stalwart
       - stalwart_data:/var/lib/stalwart

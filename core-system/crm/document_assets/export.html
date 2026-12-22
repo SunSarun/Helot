@@ -16,15 +16,15 @@
     @bottom-left {
       content: "Shalom Solution Co., Ltd  ·  " string(document-title);
       font: 7pt "Noto Sans", "Noto Sans Khmer", "Droid Sans Fallback", sans-serif;
-      color: #8E869C;
+      color: #8F8A93;
     }
     @bottom-right {
       content: counter(page) " / " counter(pages);
       font: 7pt "Noto Sans", sans-serif;
-      color: #8E869C;
+      color: #8F8A93;
     }
   }
-  html { font: {{ size }}pt/1.35 "Noto Sans", "Noto Sans Khmer", "Droid Sans Fallback", sans-serif; color: #1E1926; }
+  html { font: {{ size }}pt/1.35 "Noto Sans", "Noto Sans Khmer", "Droid Sans Fallback", sans-serif; color: #201825; }
   body { margin: 0; }
   .letterhead { width: 100%; border-collapse: collapse; border-bottom: 1.2pt solid #401457; margin-bottom: 4mm; }
   .letterhead td { vertical-align: bottom; padding: 0 0 2.5mm; }
@@ -32,16 +32,16 @@
   .logo { width: 11mm; height: auto; display: block; }
   .brand { font-size: 10pt; font-weight: bold; color: #401457; white-space: nowrap; }
   .heading { text-align: right; }
-  h1 { string-set: document-title content(); font-size: 15pt; line-height: 1.2; margin: 0; color: #1E1926; }
-  .subtitle { font-size: 8pt; color: #6B6378; margin-top: 0.8mm; }
+  h1 { string-set: document-title content(); font-size: 15pt; line-height: 1.2; margin: 0; color: #201825; }
+  .subtitle { font-size: 8pt; color: #655D6B; margin-top: 0.8mm; }
   h2 { font-size: 10pt; margin: 5mm 0 2mm; color: #401457; break-after: avoid; }
   table.rows { width: 100%; border-collapse: collapse; table-layout: fixed; }
   .rows thead { display: table-header-group; }
-  .rows th { font-weight: bold; color: #4E465C; background: #F3ECF8; border-bottom: 0.8pt solid #401457;
+  .rows th { font-weight: bold; color: #493F50; background: #F4EBFA; border-bottom: 0.8pt solid #401457;
              padding: 1.6mm {{ padding }}mm; text-align: left; vertical-align: bottom; overflow-wrap: anywhere; }
-  .rows td { padding: 1.3mm {{ padding }}mm; border-bottom: 0.4pt solid #E4E0EC; vertical-align: top;
+  .rows td { padding: 1.3mm {{ padding }}mm; border-bottom: 0.4pt solid #E6E1DB; vertical-align: top;
              overflow-wrap: anywhere; white-space: pre-line; }
-  .rows tbody tr:nth-child(even) td { background: #FAF9FC; }
+  .rows tbody tr:nth-child(even) td { background: #FCFAF8; }
   .rows tr { break-inside: avoid; }
   .rows .right { text-align: right; font-variant-numeric: tabular-nums; }
   {#- Column widths come from the text in them (crm/export_documents.py), so a word only breaks

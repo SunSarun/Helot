@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react';
 import { requestWorkspace } from './workspaceApi';
 
-export function useWorkspaceData(path) {
+// The last answer for each address. A page opened again shows it at once and refreshes it meanwhile, so moving
+// between pages does not flash "Loading…". It holds one session's data: CrmContext empties it on sign-in and sign-out.
+const cache = new Map();
+export function clearWorkspaceCache() {
+  cache.clear();
+}
+
+// keepPrevious: while a new address loads for the first time, keep what the old one returned on screen (Files
+// moving between folders keeps its places and list instead of blanking them).
+export function useWorkspaceData(path, { keepPrevious = false } = {}) {
   const [version, setVersion] = useState(0);
   const [result, setResult] = useState({ path: null, version: -1, data: null, error: null });
 
@@ -10,7 +19,9 @@ export function useWorkspaceData(path) {
     const controller = new AbortController();
     requestWorkspace(path, 'GET', undefined, { signal: controller.signal })
       .then((data) => {
-        if (!controller.signal.aborted) setResult({ path, version, data, error: null });
+        if (controller.signal.aborted) return;
+        cache.set(path, data);
+        setResult({ path, version, data, error: null });
       })
       .catch((error) => {
         if (!controller.signal.aborted) {
@@ -24,8 +35,12 @@ export function useWorkspaceData(path) {
 
   const currentPath = result.path === path;
   const loading = Boolean(path && (!currentPath || result.version !== version));
+  const cached = path && !currentPath ? cache.get(path) : undefined;
+  const previous = keepPrevious && path && !currentPath && cached === undefined ? result.data : null;
   return {
-    data: currentPath ? result.data : null,
+    data: currentPath ? result.data : cached ?? previous,
+    // True while the data on screen is the previous address's (keepPrevious).
+    stale: Boolean(previous),
     error: currentPath && !loading ? result.error : null,
     loading,
     reload: () => setVersion((previous) => previous + 1),

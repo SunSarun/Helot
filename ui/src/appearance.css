@@ -1,90 +1,80 @@
-/* Existing records carry Tailwind palette classes for their avatars and badges.
-   Map those same classes for both server-provided and static UI colors. */
+/* Dark mode: the palette tokens from index.css with dark values. Components only use the tokens,
+   so nothing else needs a dark rule. LanguageProvider sets data-theme from the user's appearance setting. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas-dark: #17151c;
-  --surface-dark: #231f2a;
-  --surface-raised: #302b38;
-  --ink-dark: #f3eef7;
-  --accent-dark: #dcaff1;
-  --workspace-plum: #321b41;
-  --workspace-muted: #c3b9ce;
-  --workspace-border: #493f53;
-  --workspace-input: #302a37;
-  --color-plum-50: #382941;
-  --color-plum-100: #493354;
-  --color-plum-700: #e3bbfa;
-
-  body, .workspace-shell, .auth-shell { background-color: var(--canvas-dark); color: var(--ink-dark); }
-  .workspace-toolbar, .workspace-popover, .auth-card, .bg-white { background-color: var(--surface-dark); }
-  .toolbar-button, .auth-field { color: var(--ink-dark); }
-  .auth-field :is(input, select, textarea), .auth-form .auth-field :is(input, select, textarea), .language-select, option {
-    background-color: var(--workspace-input);
-    color: var(--ink-dark);
-    border-color: var(--workspace-border);
-  }
-  .read-only-fields .auth-field :is(input, select, textarea) { background-color: var(--surface-dark); color: var(--workspace-muted); }
-  .auth-link, .text-plum-900, .workspace-result-type, .skip-link { color: var(--accent-dark); }
-  .skip-link, .workspace-result-type { background-color: var(--surface-raised); }
-  .workspace-sidebar { background-color: var(--workspace-plum); }
-  .auth-wordmark-icon { background-color: #60347a; }
-  .workspace-drawer::backdrop { background-color: #08060bb3; }
-  .tg-tabbar { background-color: var(--surface-dark); }
-  .tg-tabbar a { color: var(--workspace-muted); }
-  .tg-tabbar a[aria-current="page"] { color: var(--accent-dark); background-color: var(--surface-raised); }
-  input::placeholder, textarea::placeholder { color: #b0a5bd; }
-  .workspace-search input:focus, .auth-field :focus-visible, :focus-visible { outline-color: var(--accent-dark); }
-  ::-webkit-scrollbar-thumb { background-color: #65596f; }
-  .upload-track > div { background-color: var(--accent-dark); }
-  .task-board-drop { --tw-ring-color: var(--accent-dark); }
-
-  :is([class~="text-[#1E1926]"], [class~="text-[#292135]"], [class~="text-[#2D2638]"],
-      [class~="text-[#372A43]"], [class~="text-[#3E374B]"]) { color: var(--ink-dark); }
-  :is([class~="text-[#4E465C]"], [class~="text-[#51465D]"], [class~="text-[#5A5268]"],
-      [class~="text-[#625A70]"], [class~="text-[#665D74]"], [class~="text-[#6D667A]"],
-      [class~="text-[#766E84]"], [class~="text-[#8E869C]"]) { color: var(--workspace-muted); }
-  :is([class~="text-[#3F1458]"], [class~="text-[#401457]"], [class~="text-[#4F2170]"],
-      [class~="text-[#5B2B79]"], [class~="text-[#5E257E]"]) { color: var(--accent-dark); }
-  :is([class~="text-[#0F6B66]"], [class~="text-[#146C66]"]) { color: #87d9d1; }
-  [class~="text-[#1E6F43]"] { color: #92dbaf; }
-  [class~="text-[#245888]"] { color: #a8d3ff; }
-  :is([class~="text-[#76480D]"], [class~="text-[#9A6314]"]) { color: #f1ca86; }
-  [class~="text-[#A42843]"] { color: #ffabb9; }
-  [class~="text-[#B34D17]"] { color: #ffb88f; }
-
-  :is([class~="bg-[#FAF9FC]"], [class~="bg-[#FCFBFD]"], [class~="bg-[#F8F7FA]"],
-      [class~="bg-[#F5F4F8]"]) { background-color: #292530; }
-  :is([class~="bg-[#ECE9F1]"], [class~="bg-[#F1EFF5]"], [class~="bg-[#F1EDF5]"],
-      [class~="bg-[#F3F1F6]/85"]) { background-color: var(--surface-raised); }
-  :is([class~="bg-[#F3ECF8]"], [class~="bg-[#F8F5FB]"]) { background-color: #3b2a45; }
-  :is([class~="bg-[#E6F4F2]"], [class~="bg-[#E6F3F2]"]) { background-color: #203d3c; }
-  [class~="bg-[#E6F4EC]"] { background-color: #203b2e; }
-  [class~="bg-[#E4EFFB]"] { background-color: #253c55; }
-  :is([class~="bg-[#FDF2DC]"], [class~="bg-[#FDF4E3]"], [class~="bg-[#FBF0DC]"]) { background-color: #40331e; }
-  [class~="bg-[#FCE9ED]"] { background-color: #472935; }
-  [class~="hover:bg-[#FCE9ED]"]:hover { background-color: #5a3242; }
-  [class~="bg-[#FFFBF3]"] { background-color: #2f281c; }
-  [class~="bg-[#FBEAE0]"] { background-color: #43291b; }
-  [class~="bg-[#401457]"] { background-color: #733d90; }
-
-  :is([class~="border-[#CFC7DC]"], [class~="border-[#DDD7E8]"], [class~="border-[#E4E0EC]"],
-      [class~="border-[#E5E1ED]"], [class~="border-[#E7E0ED]"], [class~="border-[#ECE9F1]"],
-      [class~="border-[#F1EFF5]"], [class~="border-[#F5F3F8]"]) { border-color: var(--workspace-border); }
-  [class~="divide-[#F1EFF5]"] > * { border-color: var(--workspace-border); }
-  [class~="border-[#401457]"], .border-plum-900 { border-color: #ac7dc4; }
-  [class~="border-[#F4C4CF]"] { border-color: #835363; }
-  [class~="border-[#F0DDB4]"] { border-color: #6b5530; }
-  [class~="border-[#F2C9B0]"] { border-color: #7a4a30; }
-  [class~="divide-[#F3E6CB]"] > * { border-color: #4a3d26; }
-  :is([class~="hover:bg-[#F1EFF5]"], [class~="hover:bg-[#F3ECF8]"], [class~="hover:bg-[#F3ECF8]/40"],
-      [class~="hover:bg-[#F3EFF7]"], [class~="hover:bg-[#F5F4F8]"], [class~="hover:bg-[#F8F5FB]"],
-      [class~="hover:bg-[#F8F7FA]"], [class~="hover:bg-[#FAF9FC]"], [class~="hover:bg-[#FDFBFE]"]):hover,
-  [class~="focus:bg-white"]:focus, [class~="focus:bg-[#F8F7FA]"]:focus { background-color: #393240; }
-  [class~="hover:bg-[#E6F4F2]"]:hover { background-color: #2d4946; }
-  [class~="hover:bg-[#E6F4EC]"]:hover { background-color: #2b4939; }
-  :is([class~="hover:bg-[#320E45]"], [class~="hover:bg-[#5B217A]"]):hover { background-color: #834da2; }
-  [class~="hover:text-[#1E1926]"]:hover { color: var(--ink-dark); }
-  :is([class~="hover:text-[#401457]"], [class~="hover:text-plum-900"]):hover,
-  .group:hover [class~="group-hover:text-[#401457]"] { color: var(--accent-dark); }
-  [class~="hover:text-[#1E6F43]"]:hover { color: #92dbaf; }
+  /* Neutrals: page, cards, inset panels, fills, form fields, lines, and text from strongest to faintest. */
+  --color-canvas: #110F13;
+  --color-surface: #1A171D;
+  --color-inset: #161318;
+  --color-tint: #242026;
+  --color-tint-strong: #2D2930;
+  --color-field: #1F1C22;
+  --color-line-soft: #262329;
+  --color-line: #332F37;
+  --color-line-strong: #49444D;
+  --color-ink: #F2EFF4;
+  --color-body: #D5D0DA;
+  --color-muted: #B0A9B5;
+  --color-faint: #97919C;
+  --color-placeholder: #79737D;
+  /* Brand plum: solid fills, brand text and outlines, soft tints, the brighter plum for marks and charts, focus rings. */
+  --color-brand: #753C97;
+  --color-brand-hover: #874EAA;
+  --color-brand-strong: #5E2D7A;
+  --color-brand-text: #D7B4F0;
+  --color-brand-border: #AE84CA;
+  --color-brand-soft: #372542;
+  --color-brand-softer: #261C2C;
+  --color-brand-line: #594269;
+  --color-brand-bright: #AF75D5;
+  --color-focus: #C89DE5;
+  --color-on-brand-muted: #E7D7F2;
+  /* Gold accent: sidebar badges and the current page marker. */
+  --color-gold: #ECB84E;
+  --color-on-gold: #2C1D36;
+  --color-gold-text: #EEC976;
+  --color-gold-soft: #3B2B0D;
+  /* Status: text, soft background, line and solid mark for each meaning; teal-strong takes white text. */
+  --color-success: #88D9A5;
+  --color-success-soft: #143320;
+  --color-success-line: #2A583C;
+  --color-success-solid: #37AB6B;
+  --color-teal: #7FD6CF;
+  --color-teal-soft: #083230;
+  --color-teal-line: #205A56;
+  --color-teal-solid: #30A39C;
+  --color-teal-strong: #0B625E;
+  --color-warning: #F0C374;
+  --color-warning-strong: #F5D293;
+  --color-warning-soft: #3C2A0E;
+  --color-warning-softer: #291E10;
+  --color-warning-line: #6C4F25;
+  --color-warning-solid: #E49921;
+  --color-danger: #FCA0AB;
+  --color-danger-soft: #441D23;
+  --color-danger-line: #7C3B45;
+  --color-danger-solid: #B52F48;
+  --color-danger-solid-hover: #CA4459;
+  --color-info: #9AC9FA;
+  --color-info-soft: #172D43;
+  --color-info-line: #335578;
+  --color-info-solid: #4D97DE;
+  --color-orange: #F9B189;
+  --color-orange-soft: #412211;
+  --color-orange-line: #79472C;
+  --color-orange-solid: #E27641;
+  /* Dark toast surface and its marks, the modal backdrop, the sidebar, and large plum banners (white text). */
+  --color-inverse: #312B36;
+  --color-inverse-success: #8AE5AB;
+  --color-inverse-danger: #FCA0AB;
+  --color-inverse-warning: #F8C970;
+  --color-scrim: #030104;
+  --color-sidebar: #281334;
+  --color-sidebar-end: #150C1C;
+  --color-sidebar-text: #EEE8F3;
+  --color-sidebar-muted: #BBA9C9;
+  --color-banner: #48235E;
+  --color-banner-end: #311741;
 }
+
+:root[data-theme="dark"] .workspace-drawer::backdrop { background: color-mix(in oklab, var(--color-scrim) 72%, transparent); }

@@ -1,18 +1,10 @@
-.chart-track { background-color: #efebf3; }
-.chart-grid-line { border-top: 1px solid #ded7e6; }
-.chart-tick { width: 1px; background-color: #77618740; }
+.chart-track { background-color: var(--color-tint-strong); }
+.chart-grid-line { border-top: 1px solid var(--color-line); }
+.chart-tick { width: 1px; background-color: color-mix(in oklab, var(--color-muted) 30%, transparent); }
 .chart-swatch { width: 0.625rem; height: 0.625rem; flex-shrink: 0; border-radius: 0.15rem; }
-:is(.chart-fill, .chart-swatch)[data-tone="plum"] { background-color: #713e8f; }
-:is(.chart-fill, .chart-swatch)[data-tone="teal"] { background-color: #16847a; }
-:is(.chart-fill, .chart-swatch)[data-tone="green"] { background-color: #328254; }
-:is(.chart-fill, .chart-swatch)[data-tone="amber"] { background-color: #aa6c22; }
-:is(.chart-fill, .chart-swatch)[data-tone="gray"] { background-color: #847990; }
 
-:root[data-theme="dark"] .chart-track { background-color: #393241; }
-:root[data-theme="dark"] .chart-grid-line { border-color: #4f455a; }
-:root[data-theme="dark"] .chart-tick { background-color: #e9d5f447; }
-:root[data-theme="dark"] :is(.chart-fill, .chart-swatch)[data-tone="plum"] { background-color: #b882d4; }
-:root[data-theme="dark"] :is(.chart-fill, .chart-swatch)[data-tone="teal"] { background-color: #56baaa; }
-:root[data-theme="dark"] :is(.chart-fill, .chart-swatch)[data-tone="green"] { background-color: #66b983; }
-:root[data-theme="dark"] :is(.chart-fill, .chart-swatch)[data-tone="amber"] { background-color: #dbac62; }
-:root[data-theme="dark"] :is(.chart-fill, .chart-swatch)[data-tone="gray"] { background-color: #a69ab4; }
+:is(.chart-fill, .chart-swatch)[data-tone="plum"] { background-color: var(--color-brand-bright); }
+:is(.chart-fill, .chart-swatch)[data-tone="teal"] { background-color: var(--color-teal-solid); }
+:is(.chart-fill, .chart-swatch)[data-tone="green"] { background-color: var(--color-success-solid); }
+:is(.chart-fill, .chart-swatch)[data-tone="amber"] { background-color: var(--color-warning-solid); }
+:is(.chart-fill, .chart-swatch)[data-tone="gray"] { background-color: var(--color-faint); }

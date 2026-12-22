@@ -2,18 +2,18 @@ import { useLanguage } from '../../locales/language';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { dateKey, todayKey } from '../../lib/dates';
-import { Upload, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useCrm } from '../../context/CrmContext';
 import { ACCESS_ROLES } from '../../data/accessRoles';
 import { Modal, PrimaryButton, SecondaryButton, StatusSelect } from '../ui/Primitives';
 import DeleteAction from '../ui/DeleteAction';
 import LogoPicker from '../ui/LogoPicker';
-import { InlineUploadProgress } from '../ui/UploadProgress';
+import { UploadField } from '../ui/UploadProgress';
 import { CombinedPaymentModal, CreateBillModal, RecordPaymentModal } from './BillingModals';
 
 const inputClass =
-  'w-full px-3.5 py-2.5 text-sm bg-[#F8F7FA] border border-[#E5E1ED] rounded-xl text-[#1E1926] placeholder-[#9B93AA] focus:bg-white focus:border-[#401457]/40 outline-none transition-all';
-const labelClass = 'block text-xs font-semibold text-[#4E465C] mb-1.5';
+  'w-full px-3.5 py-2.5 text-sm bg-canvas border border-line rounded-xl text-ink placeholder-placeholder focus:bg-surface focus:border-brand-border/40 outline-none transition-all';
+const labelClass = 'block text-xs font-semibold text-body mb-1.5';
 
 function ClientFormModal({ isEdit }) {
   const { t } = useLanguage();
@@ -61,7 +61,7 @@ function ClientFormModal({ isEdit }) {
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {isEdit && (
-          <div className="border-b border-[#ECE9F1] pb-4">
+          <div className="border-b border-line pb-4">
             <LogoPicker initials={live.profileInitials || live.initials} logo={live.logo} bg={live.avatarBg} text={live.avatarText}
               disabled={saving} onChange={(file) => updateClientLogo(live.id, file)} />
           </div>
@@ -88,7 +88,7 @@ function ClientFormModal({ isEdit }) {
             />
           </div>
           <div>
-            <label className={labelClass} htmlFor="business-type-3">{t("Business Type")}</label>
+            <label className={labelClass} htmlFor="business-type-3">{t("Business type")}</label>
             <input id="business-type-3"
               className={inputClass}
               placeholder="e.g., Trading company"
@@ -137,7 +137,7 @@ function ClientFormModal({ isEdit }) {
             />
           </div>
           <div>
-            <label className={labelClass} htmlFor="company-email-8">{t("Company Email")}</label>
+            <label className={labelClass} htmlFor="company-email-8">{t("Company email")}</label>
             <input id="company-email-8"
               type="email"
               className={inputClass}
@@ -149,7 +149,7 @@ function ClientFormModal({ isEdit }) {
         </div>
 
         <div>
-          <label className={labelClass} htmlFor="business-address-9">{t("Business Address")}</label>
+          <label className={labelClass} htmlFor="business-address-9">{t("Business address")}</label>
           <input id="business-address-9"
             className={inputClass}
             placeholder={t("Street, Sangkat, Khan, City")}
@@ -161,7 +161,7 @@ function ClientFormModal({ isEdit }) {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {!isEdit && (
             <div>
-              <label className={labelClass} htmlFor="initial-service-10">{t("Initial Service")}</label>
+              <label className={labelClass} htmlFor="initial-service-10">{t("Initial service")}</label>
               <select id="initial-service-10"
                 className={inputClass}
                 value={form.primaryService}
@@ -176,7 +176,7 @@ function ClientFormModal({ isEdit }) {
             </div>
           )}
           <div>
-            <label className={labelClass} htmlFor="account-status-11">{t("Account Status")}</label>
+            <label className={labelClass} htmlFor="account-status-11">{t("Account status")}</label>
             <select id="account-status-11"
               className={inputClass}
               value={form.status}
@@ -274,7 +274,7 @@ function ServiceTypeModal() {
           {t('Document checklist')}
           <textarea name="documents" rows={4} maxLength={2420} defaultValue={service?.requiredDocs.join('\n')}
             disabled={saving} aria-describedby="service-checklist-help" />
-          <span id="service-checklist-help" className="text-xs font-normal text-[#766E84]">{t('Optional. Enter one document per line.')}</span>
+          <span id="service-checklist-help" className="text-xs font-normal text-muted">{t('Optional. Enter one document per line.')}</span>
         </label>
         <div className="flex justify-end gap-2.5 pt-2">
           <SecondaryButton onClick={closeModal} disabled={saving}>{t('Cancel')}</SecondaryButton>
@@ -295,11 +295,11 @@ function OwnerPicker({ owners, options, onChange, disabled }) {
       <legend className={labelClass}>{t("Agents")}</legend>
       <ul className="flex flex-wrap gap-2" aria-label={t("Agents")}>
         {owners.map((name) => (
-          <li key={name} className="inline-flex items-center gap-1 rounded-full border border-[#E5E1ED] bg-[#F3ECF8] py-1 pl-3 pr-1 text-xs font-semibold text-[#401457]">
+          <li key={name} className="inline-flex items-center gap-1 rounded-full border border-line bg-brand-soft py-1 pl-3 pr-1 text-xs font-semibold text-brand-text">
             {name}
             <button type="button" aria-label={t`Remove agent ${name}`} disabled={owners.length === 1}
               onClick={() => onChange(owners.filter((owner) => owner !== name))}
-              className="rounded-full p-1 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40">
+              className="rounded-full p-1 hover:bg-surface disabled:cursor-not-allowed disabled:opacity-40">
               <X size={12} aria-hidden="true" />
             </button>
           </li>
@@ -351,8 +351,8 @@ function AddServiceModal() {
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {request && (
-          <p className="rounded-xl bg-[#FFFBF3] px-4 py-3 text-sm text-[#5A5268]">
-            <span className="font-semibold text-[#1E1926]">{t`Requested by ${request.requestedBy}`}</span>
+          <p className="rounded-xl bg-warning-softer px-4 py-3 text-sm text-body">
+            <span className="font-semibold text-ink">{t`Requested by ${request.requestedBy}`}</span>
             {request.note && <span className="mt-1 block whitespace-pre-wrap break-words">{request.note}</span>}
           </p>
         )}
@@ -393,7 +393,7 @@ function AddServiceModal() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="sm:col-span-2">
-            <label className={labelClass} htmlFor="engagement-status-17">{t("Engagement Status")}</label>
+            <label className={labelClass} htmlFor="engagement-status-17">{t("Service status")}</label>
             <StatusSelect
               id="engagement-status-17"
               value={form.status}
@@ -403,7 +403,7 @@ function AddServiceModal() {
             />
           </div>
           <div>
-            <label className={labelClass} htmlFor="contract-start-date-18">{t("Contract Start Date")}</label>
+            <label className={labelClass} htmlFor="contract-start-date-18">{t("Contract start date")}</label>
             <input id="contract-start-date-18"
               type="date"
               className={inputClass}
@@ -412,7 +412,7 @@ function AddServiceModal() {
             />
           </div>
           <div>
-            <label className={labelClass} htmlFor="contract-expiration-date-19">{t("Contract Expiration Date")}</label>
+            <label className={labelClass} htmlFor="contract-expiration-date-19">{t("Contract end date")}</label>
             <input id="contract-expiration-date-19"
               type="date"
               className={inputClass}
@@ -428,12 +428,12 @@ function AddServiceModal() {
             <input className={inputClass} value={form.fee} onChange={(event) => setForm({ ...form, fee: event.target.value })} />
           </label>
         )}
-        {!existing && <label className="flex items-center gap-2.5 text-xs font-medium text-[#2D2638] cursor-pointer pt-1">
+        {!existing && <label className="flex items-center gap-2.5 text-xs font-medium text-ink cursor-pointer pt-1">
           <input
             type="checkbox"
             checked={form.generateChecklist}
             onChange={(e) => setForm({ ...form, generateChecklist: e.target.checked })}
-            className="rounded border-[#CFC7DC] text-[#401457] focus:ring-[#401457]"
+            className="rounded border-line-strong text-brand-text focus:ring-brand-border"
           />
           {t("Auto-generate required document checklist for this service")}
         </label>}
@@ -544,20 +544,14 @@ function UploadDocumentModal() {
         </div>
 
         <div>
-          <label className={labelClass} htmlFor="attach-file-optional-23">{t("Attach File (Optional)")}</label>
-          <label className="flex items-center justify-center gap-2.5 px-4 py-4 rounded-xl border border-dashed border-[#CFC7DC] bg-[#F8F7FA] hover:bg-[#F3ECF8]/40 cursor-pointer transition-colors">
-            <Upload className="w-4 h-4 text-[#401457]" />
-            <span className="text-xs font-medium text-[#4E465C]">
-              {form.file?.name || t("Choose a file up to 1 GB")}
-            </span>
-            <input type="file" aria-label={t("Attach file")} className="sr-only focus-visible:not-sr-only" onChange={handleFileChange} />
-          </label>
-          <InlineUploadProgress target="document-form" className="mt-2" />
+          <p className={labelClass}>{t("Attach File (Optional)")}</p>
+          <UploadField target="document-form" name={form.file?.name} hint={t("Choose a file up to 1 GB")}
+            aria-label={t("Attach file")} onChange={handleFileChange} />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className={labelClass}>{t("Document Status")}</label>
+            <label className={labelClass}>{t("Document status")}</label>
             <select id="attach-file-optional-23"
               className={inputClass}
               value={form.status}
@@ -570,7 +564,7 @@ function UploadDocumentModal() {
           </div>
           <div>
             <label className={labelClass} htmlFor="form-status-received-date-received-target-due-date-24">
-              {form.status === 'Received' ? t("Date Received") : t("Target Due Date")}
+              {form.status === 'Received' ? t("Date received") : t("Due date")}
             </label>
             <input id="form-status-received-date-received-target-due-date-24"
               type="date"
@@ -586,7 +580,7 @@ function UploadDocumentModal() {
         </div>
 
         <div>
-          <label className={labelClass} htmlFor="verification-notes-25">{t("Verification Notes")}</label>
+          <label className={labelClass} htmlFor="verification-notes-25">{t("Verification notes")}</label>
           <input id="verification-notes-25"
             className={inputClass}
             placeholder={t("Notes about completeness or missing pages...")}
@@ -692,7 +686,7 @@ function CreateTaskModal() {
             </select>
           </div>
           <div>
-            <label className={labelClass} htmlFor="deadline-date-30">{t("Deadline Date")}</label>
+            <label className={labelClass} htmlFor="deadline-date-30">{t("Deadline")}</label>
             <input id="deadline-date-30"
               type="date"
               className={inputClass}
@@ -710,7 +704,7 @@ function CreateTaskModal() {
             />
           </div>
           <div>
-            <label className={labelClass} htmlFor="initial-status-32">{t("Initial Status")}</label>
+            <label className={labelClass} htmlFor="initial-status-32">{t("Initial status")}</label>
             <StatusSelect id="initial-status-32"
               value={form.status}
               options={['Not Started', 'In Progress', 'Review', 'Completed']}
@@ -721,7 +715,7 @@ function CreateTaskModal() {
         </div>
 
         <div>
-          <label className={labelClass} htmlFor="task-instructions-33">{t("Task Instructions")}</label>
+          <label className={labelClass} htmlFor="task-instructions-33">{t("Task instructions")}</label>
           <textarea id="task-instructions-33"
             rows={2}
             className={inputClass}
@@ -849,7 +843,7 @@ function LogInteractionModal() {
               onChange={(e) => setForm({ ...form, statusType: e.target.value })}
             >
               <option value="followup">{t("Follow-up Needed")}</option>
-              <option value="awaiting">{t("Awaiting Reply")}</option>
+              <option value="awaiting">{t("Awaiting reply")}</option>
               <option value="completed">{t("Completed")}</option>
             </select>
           </div>
@@ -864,7 +858,7 @@ function LogInteractionModal() {
             />
           </div>
           <div>
-            <label className={labelClass} htmlFor="logged-by-41">{t("Logged By")}</label>
+            <label className={labelClass} htmlFor="logged-by-41">{t("Logged by")}</label>
             <select id="logged-by-41"
               className={inputClass}
               value={form.employee}
@@ -879,12 +873,12 @@ function LogInteractionModal() {
           </div>
         </div>
 
-        <label className="flex items-center gap-2 text-xs font-medium text-[#2D2638] cursor-pointer">
+        <label className="flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
           <input
             type="checkbox"
             checked={form.reminderEnabled}
             onChange={(e) => setForm({ ...form, reminderEnabled: e.target.checked })}
-            className="rounded border-[#CFC7DC] text-[#401457]"
+            className="rounded border-line-strong text-brand-text"
           />
           {t("Show a workspace reminder before the follow-up")}
         </label>
@@ -935,7 +929,7 @@ function MemberModal() {
     <Modal open onClose={closeModal} title={link ? t("Invitation ready") : existing ? t("Edit member access") : t("Invite workspace member")}>
       {link ? (
         <div className="space-y-4">
-          <p className="text-sm text-[#665D74]">{t`Share this one-time link with ${form.email}. It expires after seven days.`}</p>
+          <p className="text-sm text-muted">{t`Share this one-time link with ${form.email}. It expires after seven days.`}</p>
           <input readOnly value={link} className={inputClass} aria-label={t("Invitation link")} onFocus={(event) => event.target.select()} />
           <div className="flex justify-end gap-2">
             <SecondaryButton onClick={closeModal}>{t("Close")}</SecondaryButton>
@@ -976,11 +970,11 @@ function MemberModal() {
                 <option value="">{t('Select a client company')}</option>
                 {clients.map((client) => <option key={client.id} value={client.id}>{client.companyName} · {client.code}</option>)}
               </select>
-              <span className="mt-1.5 block text-xs text-[#766E84]">{t('This customer account can access the selected company’s portal.')}</span>
+              <span className="mt-1.5 block text-xs text-muted">{t('This customer account can access the selected company’s portal.')}</span>
             </label>
           )}
           {['Agent', 'Finance Employee'].includes(form.role) && (
-            <fieldset className="max-h-44 overflow-auto rounded-lg border border-[#E5E1ED] p-3 text-sm">
+            <fieldset className="max-h-44 overflow-auto rounded-lg border border-line p-3 text-sm">
               <legend className="px-1 font-semibold">{t("Assigned clients")}</legend>
               {clients.map((client) => (
                 <label key={client.id} className="flex items-center gap-2 py-1">

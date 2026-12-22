@@ -1,4 +1,4 @@
-import SelectableList, { RowCheck } from '../components/ui/SelectableList';
+import SelectableList, { RowCheck, SelectAllCheck } from '../components/ui/SelectableList';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { ArrowUpRight } from 'lucide-react';
@@ -7,7 +7,7 @@ import { dateKey, dateLabel } from '../lib/dates';
 import { useWorkspaceData } from '../lib/useWorkspaceData';
 import { requestWorkspace } from '../lib/workspaceApi';
 import { useLanguage } from '../locales/language';
-import { AvatarMonogram, FilterSelect, PageHeader, SearchInput, SecondaryButton, StatusBadge } from '../components/ui/Primitives';
+import { AvatarMonogram, Card, CardHeader, FilterSelect, PageHeader, SearchInput, SecondaryButton, StatusBadge, Toolbar } from '../components/ui/Primitives';
 
 const recordTypes = ['Client', 'Service', 'Task', 'Follow-up', 'Invoice', 'Consultation'];
 const recordFilters = [{ value: '', label: 'All records' }, ...recordTypes.map((type) => ({ value: type, label: type }))];
@@ -41,35 +41,37 @@ function ActivityHistory() {
   }
 
   return (
-    <section className="rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-base font-bold text-[#1E1926]">{t("Activity history")}</h2>
-        <SearchInput value={search} onChange={setSearch} placeholder={t("Search loaded activity")} className="sm:w-64" />
-      </div>
+    <Card as="section" aria-labelledby="activity-history-title" className="overflow-hidden">
+      <CardHeader id="activity-history-title" title={t("Activity history")} description={t("Newest first.")}
+        actions={<SearchInput value={search} onChange={setSearch} placeholder={t("Search loaded activity")} className="sm:w-64" />} />
       {error && (
-        <p className="mt-4 rounded-lg bg-[#FCE9ED] px-3 py-2 text-sm text-[#A42843]" role="alert">
+        <p className="mx-5 mt-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">
           {t(error.message)} <button type="button" onClick={reload} className="ml-1 font-semibold underline">{t("Retry")}</button>
         </p>
       )}
-      {loading && <p className="mt-4 text-sm text-[#766E84]" role="status">{t("Loading activity…")}</p>}
-      {!loading && !error && entries.length === 0 && <p className="mt-4 text-sm text-[#766E84]">{t("No activity matches your search.")}</p>}
-      <ul className="mt-4 divide-y divide-[#F1EFF5]">
+      {loading && !data && <p className="px-5 py-12 text-center text-sm text-muted" role="status">{t("Loading activity…")}</p>}
+      {data && !error && entries.length === 0 && <p className="px-5 py-12 text-center text-sm text-muted">{t("No activity matches your search.")}</p>}
+      <ul className="divide-y divide-line-soft border-t border-line">
         {entries.map((item) => (
-          <li key={item.id} className="flex items-start gap-3 py-3">
+          <li key={item.id} className="flex items-start gap-3 px-5 py-3">
             <AvatarMonogram initials={item.initials} src={photoByName[item.actor]} bg={item.avatarBg} text={item.avatarText} size="circle" />
             <div className="min-w-0 flex-1">
-              <p className="break-words text-sm font-semibold text-[#1E1926]">{item.text}</p>
-              <p className="break-words text-xs text-[#766E84]">
-                {item.clientId ? <Link className="hover:underline" to={`/clients/${encodeURIComponent(item.clientId)}`}>{item.target}</Link> : item.target}
-                {' · '}{formatDate(item.time)}
+              <p className="break-words text-sm font-medium text-ink">{item.text}</p>
+              <p className="break-words text-xs text-muted">
+                {item.clientId ? <Link className="hover:text-brand-text hover:underline" to={`/clients/${encodeURIComponent(item.clientId)}`}>{item.target}</Link> : item.target}
               </p>
             </div>
+            <time className="shrink-0 whitespace-nowrap pt-0.5 text-xs tabular-nums text-muted">{formatDate(item.time)}</time>
           </li>
         ))}
       </ul>
-      {pageError && <p role="alert" className="py-3 text-sm text-[#A42843]">{t(pageError)}</p>}
-      {nextBefore && <SecondaryButton onClick={loadMore} className="mt-3" disabled={paging}>{paging ? t("Loading activity…") : t("Load more activity")}</SecondaryButton>}
-    </section>
+      {pageError && <p role="alert" className="px-5 py-3 text-sm text-danger">{t(pageError)}</p>}
+      {nextBefore && (
+        <div className="border-t border-line px-5 py-3">
+          <SecondaryButton onClick={loadMore} disabled={paging}>{paging ? t("Loading activity…") : t("Load more activity")}</SecondaryButton>
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -95,7 +97,7 @@ function ArchivedRecords() {
     })),
     ...communications.filter((item) => item.statusType === 'completed').map((item) => ({
       type: 'Follow-up', id: item.id, title: item.summary, detail: item.clientName, date: item.date,
-      dateName: 'Date', status: 'Completed', to: recordLink('/communications', item.id),
+      dateName: 'Logged', status: 'Completed', to: recordLink('/communications', item.id),
     })),
     ...invoices.filter((item) => item.balance <= 0).map((item) => ({
       type: 'Invoice', id: item.id, title: item.id, detail: item.clientName, date: item.issuedFullDate,
@@ -110,57 +112,76 @@ function ArchivedRecords() {
     .sort((left, right) => dateKey(right.date).localeCompare(dateKey(left.date)) || left.title.localeCompare(right.title));
 
   return (
-    <section className="rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-base font-bold text-[#1E1926]">{t("Archived records")}</h2>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <SearchInput value={search} onChange={setSearch} placeholder={t("Search archived records")} className="sm:w-56" />
-          <FilterSelect value={kind} onChange={setKind} options={filters} label="Record type" />
-        </div>
-      </div>
+    <Card as="section" aria-labelledby="archived-records-title" className="overflow-hidden">
+      <CardHeader id="archived-records-title" title={t("Archived records")}
+        description={t("Inactive clients, finished services and tasks, paid invoices and past consultations. Newest first.")} />
+      <Toolbar summary={t`${entries.length} records`} className="border-t">
+        <SearchInput value={search} onChange={setSearch} placeholder={t("Search archived records")} className="sm:w-72" />
+        <FilterSelect value={kind} onChange={setKind} options={filters} label="Record type" className="sm:w-44" />
+      </Toolbar>
       {error && (
-        <p className="mt-4 rounded-lg bg-[#FDF4E3] px-3 py-2 text-sm text-[#76480D]" role="status">
+        <p className="mx-5 mt-4 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning-strong" role="status">
           {t("Past consultations could not be loaded.")} <button type="button" onClick={reload} className="ml-1 font-semibold underline">{t("Retry")}</button>
         </p>
       )}
       <SelectableList rows={entries} kind="archive" reload={reload} identify={r => r.type + ':' + r.id} describe={r => [r.title, r.detail, t(r.status)].filter(Boolean).join(' · ')}>
-        <ul className="mt-4 divide-y divide-[#F1EFF5]">
-          {entries.map((entry) => (
-            <li className="flex items-center gap-3" key={`${entry.type}-${entry.id}`}>
-              <RowCheck row={entry} />
-              <Link to={entry.to} className="flex flex-1 flex-wrap items-start justify-between gap-2 rounded-lg py-3 hover:bg-[#FAF9FC]">
-                <span className="min-w-0 flex-1 basis-40">
-                  <span className="block text-xs text-[#766E84]">{t(entry.type)}</span>
-                  <span className="block break-words text-sm font-semibold text-[#1E1926]">{entry.title}</span>
-                  {entry.detail && <span className="block break-words text-xs text-[#766E84]">{entry.detail}</span>}
-                </span>
-                <span className="flex flex-wrap items-center gap-2 sm:gap-4">
-                  {entry.date && <span className="text-xs text-[#766E84]">{t(entry.dateName)} · {formatDate(entry.date, true, dateLabel(entry.date))}</span>}
-                  <StatusBadge label={entry.status} variant={entry.variant} />
-                  <ArrowUpRight size={16} className="text-[#665D74]" aria-hidden="true" />
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        {entries.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col" className="cell-check"><SelectAllCheck /></th>
+                  <th scope="col">{t("Record")}</th>
+                  <th scope="col" className="hidden sm:table-cell">{t("Type")}</th>
+                  <th scope="col" className="hidden md:table-cell">{t("Date")}</th>
+                  <th scope="col">{t("Status")}</th>
+                  <th scope="col" className="cell-actions"><span className="sr-only">{t("Open")}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {entries.map((entry) => (
+                  <tr key={`${entry.type}-${entry.id}`}>
+                    <td className="cell-check"><RowCheck row={entry} /></td>
+                    <td>
+                      <Link to={entry.to} className="break-words font-semibold text-ink hover:text-brand-text hover:underline">{entry.title}</Link>
+                      {entry.detail && <p className="break-words text-xs text-muted">{entry.detail}</p>}
+                      <p className="text-xs text-muted sm:hidden">{t(entry.type)}</p>
+                      {entry.date && <p className="text-xs text-muted md:hidden">{t(entry.dateName)} · {formatDate(entry.date, true, dateLabel(entry.date))}</p>}
+                    </td>
+                    <td className="hidden sm:table-cell">{t(entry.type)}</td>
+                    <td className="hidden md:table-cell whitespace-nowrap">
+                      {entry.date ? <><span className="tabular-nums">{formatDate(entry.date, true, dateLabel(entry.date))}</span><span className="block text-xs text-muted">{t(entry.dateName)}</span></> : '—'}
+                    </td>
+                    <td><StatusBadge label={entry.status} variant={entry.variant} /></td>
+                    <td className="cell-actions">
+                      <Link to={entry.to} aria-label={t`Open ${entry.title}`} className="inline-flex rounded-lg p-1.5 text-muted hover:bg-tint hover:text-ink">
+                        <ArrowUpRight size={16} aria-hidden="true" />
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </SelectableList>
       {!entries.length && (
-        <p className="mt-4 text-sm text-[#766E84]" role={loading ? 'status' : undefined}>
+        <p className="px-5 py-12 text-center text-sm text-muted" role={loading ? 'status' : undefined}>
           {loading && (!kind || kind === 'Consultation') ? t("Loading consultations…") : t("No archived records match your filters.")}
         </p>
       )}
-    </section>
+    </Card>
   );
 }
 
 export default function ArchivePage() {
   const { t } = useLanguage();
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
         title={t("History")}
         subtitle={t("Finished work, inactive clients, and everything the team did.")}
-        actions={<Link to="/communications?view=chat&tab=archive" className="text-sm font-semibold text-[#401457] hover:underline">{t("Open archived messages")}</Link>}
+        actions={<Link to="/communications?view=chat&tab=archive" className="text-sm font-semibold text-brand-text hover:underline">{t("Open archived messages")}</Link>}
       />
       <ArchivedRecords />
       <ActivityHistory />

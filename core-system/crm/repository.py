@@ -21,6 +21,12 @@ from . import access, cache, files, photos, profile_requests, service_requests
 from .database import get_connection, lock_writes
 from .billing_allocations import decorate_invoice
 
+# Avatar and badge colours, sent to the UI as class names. They are palette tokens from
+# ui/src/index.css, which keeps them generated with @source inline: plum by default, teal as the
+# alternate. Older versions stored hex classes instead; see use_palette_tokens.
+PLUM_BG, PLUM_TEXT = "bg-brand-soft", "text-brand-text"
+TEAL_BG, TEAL_TEXT = "bg-teal-soft", "text-teal"
+
 SERVICE_CATALOG = [
     {
         "id": "srv-mt",
@@ -30,8 +36,8 @@ SERVICE_CATALOG = [
         "cycle": "Recurring",
         "frequencyLabel": "Recurring • Monthly",
         "category": "Tax compliance",
-        "badgeBg": "bg-[#F3ECF8]",
-        "badgeText": "text-[#4F2170]",
+        "badgeBg": PLUM_BG,
+        "badgeText": PLUM_TEXT,
         "defaultFee": 450,
         "requiredDocs": [
             "Monthly sales records",
@@ -48,8 +54,8 @@ SERVICE_CATALOG = [
         "cycle": "Annual",
         "frequencyLabel": "Annual filing",
         "category": "Tax compliance",
-        "badgeBg": "bg-[#E6F4F2]",
-        "badgeText": "text-[#0F6B66]",
+        "badgeBg": TEAL_BG,
+        "badgeText": TEAL_TEXT,
         "defaultFee": 1200,
         "requiredDocs": [
             "Audited financial statements",
@@ -65,8 +71,8 @@ SERVICE_CATALOG = [
         "cycle": "Ongoing",
         "frequencyLabel": "Ongoing engagement",
         "category": "Bookkeeping",
-        "badgeBg": "bg-[#F3ECF8]",
-        "badgeText": "text-[#4F2170]",
+        "badgeBg": PLUM_BG,
+        "badgeText": PLUM_TEXT,
         "defaultFee": 600,
         "requiredDocs": ["Bank statement", "Cash receipts", "Vendor invoices"],
     },
@@ -78,8 +84,8 @@ SERVICE_CATALOG = [
         "cycle": "As required",
         "frequencyLabel": "As required",
         "category": "Tax advisory",
-        "badgeBg": "bg-[#E6F4F2]",
-        "badgeText": "text-[#0F6B66]",
+        "badgeBg": TEAL_BG,
+        "badgeText": TEAL_TEXT,
         "defaultFee": 2500,
         "requiredDocs": [
             "Previous tax assessment",
@@ -95,8 +101,8 @@ SERVICE_CATALOG = [
         "cycle": "As required",
         "frequencyLabel": "As required",
         "category": "Tax advisory",
-        "badgeBg": "bg-[#F3ECF8]",
-        "badgeText": "text-[#4F2170]",
+        "badgeBg": PLUM_BG,
+        "badgeText": PLUM_TEXT,
         "defaultFee": 950,
         "requiredDocs": [
             "Previous tax assessment",
@@ -112,8 +118,8 @@ SERVICE_CATALOG = [
         "cycle": "One-time",
         "frequencyLabel": "One-time registration",
         "category": "Company registration",
-        "badgeBg": "bg-[#E6F4F2]",
-        "badgeText": "text-[#0F6B66]",
+        "badgeBg": TEAL_BG,
+        "badgeText": TEAL_TEXT,
         "defaultFee": 1100,
         "requiredDocs": [
             "Director identity document",
@@ -129,8 +135,8 @@ SERVICE_CATALOG = [
         "cycle": "Annual",
         "frequencyLabel": "Annual filing",
         "category": "MOC & licenses",
-        "badgeBg": "bg-[#F3ECF8]",
-        "badgeText": "text-[#4F2170]",
+        "badgeBg": PLUM_BG,
+        "badgeText": PLUM_TEXT,
         "defaultFee": 400,
         "requiredDocs": [
             "Director identity document",
@@ -146,8 +152,8 @@ SERVICE_CATALOG = [
         "cycle": "One-time",
         "frequencyLabel": "One-time licensing",
         "category": "MOC & licenses",
-        "badgeBg": "bg-[#E6F4F2]",
-        "badgeText": "text-[#0F6B66]",
+        "badgeBg": TEAL_BG,
+        "badgeText": TEAL_TEXT,
         "defaultFee": 850,
         "requiredDocs": [
             "Patent tax certificate",
@@ -425,8 +431,8 @@ def _record_activity(
         (
             act_id,
             _initials(actor or "Dara R."),
-            "bg-[#F3ECF8]",
-            "text-[#4F2170]",
+            PLUM_BG,
+            PLUM_TEXT,
             f"{first_name} {action_text}",
             target,
             full_date(),
@@ -434,6 +440,21 @@ def _record_activity(
             actor or "",
         ),
     )
+
+
+def use_palette_tokens(conn):
+    """Once, at the release that moved the UI to palette tokens: rename the hex colour classes that
+    older versions stored for avatars and badges, which the UI no longer generates. Teal and amber
+    keep their colour; anything else becomes plum."""
+    known = {"bg-[#E6F4F2]": TEAL_BG, "text-[#0F6B66]": TEAL_TEXT, "bg-[#FDF2DC]": "bg-warning-soft", "text-[#9A6314]": "text-warning"}
+    tokens = {PLUM_BG, PLUM_TEXT, *known.values()}
+    for table, columns in (("clients", ("avatar_bg", "avatar_text")), ("activities", ("avatar_bg", "avatar_text")),
+                           ("communications", ("badge_bg", "badge_text"))):
+        for column in columns:
+            plum = PLUM_BG if column.endswith("_bg") else PLUM_TEXT
+            for old, new in known.items():
+                conn.execute(f"UPDATE {table} SET {column} = ? WHERE {column} = ?", (new, old))
+            conn.execute(f"UPDATE {table} SET {column} = ? WHERE NOT ({column} = ANY(?))", (plum, sorted(tokens)))
 
 
 SERVICE_CYCLES = {
@@ -462,8 +483,8 @@ def list_services(connection=None) -> list[dict[str, Any]]:
                 "cycle": row["cycle"],
                 "frequencyLabel": original["frequencyLabel"] if same_cycle else SERVICE_CYCLES[row["cycle"]],
                 "category": original.get("category", ""),
-                "badgeBg": original.get("badgeBg", "bg-[#F3ECF8]"),
-                "badgeText": original.get("badgeText", "text-[#4F2170]"),
+                "badgeBg": original.get("badgeBg", PLUM_BG),
+                "badgeText": original.get("badgeText", PLUM_TEXT),
                 "defaultFee": row["default_fee_cents"] / 100,
                 "requiredDocs": json.loads(row["required_docs"]),
             }
@@ -720,8 +741,7 @@ def create_client(payload: dict[str, Any], connection=None, *, start_service: bo
             catalog[0],
         )
         initials = _initials(company_name)
-        avatar_bg = "bg-[#E6F4F2]" if count % 2 == 0 else "bg-[#F3ECF8]"
-        avatar_text = "text-[#0F6B66]" if count % 2 == 0 else "text-[#4F2170]"
+        avatar_bg, avatar_text = (TEAL_BG, TEAL_TEXT) if count % 2 == 0 else (PLUM_BG, PLUM_TEXT)
         status = payload.get("status") or "Active"
         manager = payload.get("assignedManager", payload.get("actor")) or ""
 
@@ -1424,8 +1444,7 @@ def create_communication(payload: dict[str, Any], connection=None) -> dict[str, 
             else ("Awaiting reply" if status_type == "awaiting" else "Completed")
         )
         badge_letter = "E" if channel == "Email" else ("M" if channel == "Client Meeting" else "C")
-        badge_bg = "bg-[#E6F4F2]" if status_type == "awaiting" else "bg-[#F3ECF8]"
-        badge_text = "text-[#0F6B66]" if status_type == "awaiting" else "text-[#4F2170]"
+        badge_bg, badge_text = (TEAL_BG, TEAL_TEXT) if status_type == "awaiting" else (PLUM_BG, PLUM_TEXT)
         comm_id = f"COM-{uuid4().hex}"
         actor = payload.get("employee") or payload.get("actor") or "Dara Sok"
 

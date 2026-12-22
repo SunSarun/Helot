@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useReducer } from 'react';
-import { dateKey, dateLabel } from '../lib/dates';
+import { createContext, useContext, useEffect, useReducer, useSyncExternalStore } from 'react';
+import { dateKey, dateLabel, timestampKey, todayKey } from '../lib/dates';
 import { readProjectStorage } from '../lib/projectStorage';
 
 export const LanguageContext = createContext(null);
@@ -51,6 +51,65 @@ export function preferredLanguage() {
   return 'en';
 }
 
+// The language this browser shows while no account says otherwise: the one it last used or picked on the
+// sign-in page (kept as helot-language), else the browser's own. A language still being saved to an account
+// shows at once, as the theme does (chooseLanguage).
+let browserLanguage = null;
+let languageChoice = null;
+const languageListeners = new Set();
+const subscribeLanguage = (listener) => {
+  languageListeners.add(listener);
+  return () => languageListeners.delete(listener);
+};
+const announceLanguage = () => languageListeners.forEach((listener) => listener());
+const currentBrowserLanguage = () => (browserLanguage ??= preferredLanguage());
+const currentLanguageChoice = () => languageChoice;
+
+export const useBrowserLanguage = () => useSyncExternalStore(subscribeLanguage, currentBrowserLanguage, currentBrowserLanguage);
+export const useLanguageChoice = () => useSyncExternalStore(subscribeLanguage, currentLanguageChoice, () => null);
+
+export function rememberLanguage(language) {
+  if (!languages.some(({ code }) => code === language) || language === currentBrowserLanguage()) return;
+  browserLanguage = language;
+  try { localStorage.setItem('helot-language', language); } catch { /* Kept for this visit only. */ }
+  announceLanguage();
+}
+
+// Shows `language` at once (as soon as its words arrive), then runs `save` (which resolves falsy when the
+// save failed; the account's language then comes back).
+export async function chooseLanguage(language, save) {
+  languageChoice = language;
+  announceLanguage();
+  try {
+    return await save();
+  } finally {
+    languageChoice = null;
+    announceLanguage();
+  }
+}
+
+// English counts. A count of 1 makes the first plural noun after it singular, up to the next value or separator:
+// "{0} open invoices" reads "1 open invoice", "{0} of {1} campaigns" reads "1 of 1 campaign". Khmer and Chinese have
+// no plural forms, so their translations need nothing of the kind.
+const SINGULAR = {
+  accounts: 'account', activities: 'activity', bills: 'bill', campaigns: 'campaign', clients: 'client',
+  colleagues: 'colleague', companies: 'company', contacts: 'contact', conversations: 'conversation', days: 'day',
+  deadlines: 'deadline', documents: 'document', drafts: 'draft', entries: 'entry', files: 'file', folders: 'folder',
+  hours: 'hour', invoices: 'invoice', items: 'item', logins: 'login', members: 'member', messages: 'message',
+  minutes: 'minute', months: 'month', notes: 'note', payments: 'payment', people: 'person', receipts: 'receipt',
+  recipients: 'recipient', records: 'record', replies: 'reply', requests: 'request', results: 'result',
+  services: 'service', tasks: 'task', things: 'thing', updates: 'update', users: 'user', weeks: 'week', years: 'year',
+};
+const PLURAL_NOUN = new RegExp(`\\b(${Object.keys(SINGULAR).join('|')})\\b`, 'i');
+function englishCounts(message, values) {
+  return message.replace(/\{(\d+)\}([^{·,;:()]*)/g, (match, index, after) => (values[index] === 1
+    ? `{${index}}${after.replace(PLURAL_NOUN, (word) => {
+      const one = SINGULAR[word.toLowerCase()];
+      return word[0] === word[0].toUpperCase() ? one[0].toUpperCase() + one.slice(1) : one;
+    })}`
+    : match));
+}
+
 export function translator(language) {
   const messages = dictionaries[language] ?? {};
   return (source, ...values) => {
@@ -60,7 +119,7 @@ export function translator(language) {
     }
     // Tagged templates use numbered placeholders so translators can reorder values.
     const key = source.map((part, index) => part + (index < values.length ? `{${index}}` : '')).join('');
-    const message = Object.hasOwn(messages, key) ? messages[key] : key;
+    const message = Object.hasOwn(messages, key) ? messages[key] : englishCounts(key, values);
     return message.replace(/\{(\d+)\}/g, (token, index) => values[index] ?? token);
   };
 }
@@ -73,6 +132,16 @@ export function localizedDate(value, language, full = true, fallback = value) {
   if (!words[month]) return fallback;
   if (language === 'zh-CN') return `${full ? `${year}年` : ''}${words[month]}${Number(day)}日`;
   return `${Number(day)} ${words[month]}${full ? ` ${year}` : ''}`;
+}
+
+// A moment, such as when a message was sent: the date as the app writes dates ("20 Dec 2026"), then the time,
+// in the business's time zone. ``today`` drops the date for times from today.
+export function localizedDateTime(value, language, { today = false } = {}) {
+  const key = timestampKey(value);
+  if (!key) return '';
+  const time = new Intl.DateTimeFormat(language, { timeStyle: 'short', timeZone: 'Asia/Phnom_Penh' }).format(new Date(value));
+  if (today && key === todayKey()) return time;
+  return `${localizedDate(key, language, true, dateLabel(key))}, ${time}`;
 }
 
 export function useLanguage() {

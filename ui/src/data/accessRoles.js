@@ -5,8 +5,8 @@ export const ACCESS_ROLES = [
     name: 'Administrator',
     description: 'Manage users, roles, and all settings',
     badgeLabel: 'Full access',
-    badgeBg: 'bg-[#F3ECF8]',
-    badgeText: 'text-[#4F2170]',
+    badgeBg: 'bg-brand-soft',
+    badgeText: 'text-brand-text',
   },
   {
     id: 'role-manager',
@@ -14,8 +14,8 @@ export const ACCESS_ROLES = [
     name: 'Manager',
     description: 'Monitor clients, services, tasks, and reports',
     badgeLabel: 'Management',
-    badgeBg: 'bg-[#E6F4F2]',
-    badgeText: 'text-[#0F6B66]',
+    badgeBg: 'bg-teal-soft',
+    badgeText: 'text-teal',
   },
   {
     id: 'role-service',
@@ -23,8 +23,8 @@ export const ACCESS_ROLES = [
     name: 'Agent',
     description: 'Work on assigned clients and service tasks',
     badgeLabel: 'Assigned access',
-    badgeBg: 'bg-[#E4EFFB]',
-    badgeText: 'text-[#245888]',
+    badgeBg: 'bg-info-soft',
+    badgeText: 'text-info',
   },
   {
     id: 'role-finance',
@@ -32,8 +32,8 @@ export const ACCESS_ROLES = [
     name: 'Finance Employee',
     description: 'Manage invoices, payments, and billing records',
     badgeLabel: 'Finance access',
-    badgeBg: 'bg-[#FDF2DC]',
-    badgeText: 'text-[#9A6314]',
+    badgeBg: 'bg-warning-soft',
+    badgeText: 'text-warning',
   },
   {
     id: 'role-customer',
@@ -41,7 +41,7 @@ export const ACCESS_ROLES = [
     name: 'User',
     description: 'Track services and message agents for the linked company',
     badgeLabel: 'Client Portal',
-    badgeBg: 'bg-[#E6F4EC]',
-    badgeText: 'text-[#1E6F43]',
+    badgeBg: 'bg-success-soft',
+    badgeText: 'text-success',
   },
 ];

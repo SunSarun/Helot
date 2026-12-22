@@ -1,6 +1,6 @@
 import QuickPreferences from './QuickPreferences';
 import { useLanguage } from '../../locales/language';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import {
   Bell, BriefcaseBusiness, CalendarCheck, CalendarDays, ChartColumnIncreasing, CheckCircle2,
@@ -124,6 +124,11 @@ export function WorkspaceLayout({ children }) {
     return () => dialog.close();
   }, [drawerOpen]);
 
+  // A new page opens at the top (a link to a #section keeps its place), before it is drawn.
+  useLayoutEffect(() => {
+    if (!location.hash) window.scrollTo(0, 0);
+  }, [location.hash, location.pathname]);
+
   const closeDrawer = () => {
     setDrawerOpen(false);
     menuButton.current?.focus();
@@ -169,7 +174,7 @@ export function WorkspaceLayout({ children }) {
     <button type="button" key={item.to} className="workspace-result" onClick={() => openResult(item)}>
       <span className="min-w-0">
         <span className="block truncate font-semibold">{item.title}</span>
-        <span className="block truncate text-xs text-[#665D74]">{item.detail}</span>
+        <span className="block truncate text-xs text-muted">{item.detail}</span>
       </span>
       <span className="workspace-result-type">{t(item.type)}</span>
     </button>
@@ -195,7 +200,7 @@ export function WorkspaceLayout({ children }) {
               event.preventDefault();
               if (results[0]) openResult(results[0]);
             }}>
-              <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#665D74]" aria-hidden="true" />
+              <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
               <input ref={searchInput} className="search-clearable" type="search" value={search} onKeyDown={(event) => {
                 if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); setSearch(''); }
               }} onFocus={() => setPanel('search')} onChange={(event) => {
@@ -203,44 +208,44 @@ export function WorkspaceLayout({ children }) {
                 setPanel('search');
               }} placeholder={t("Search clients, tasks, invoices…")} aria-label={t("Search")} />
               {search && <button type="button" aria-label={t('Clear search')} title={t('Clear search')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[#665D74] hover:bg-[#ECE9F1]"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-muted hover:bg-tint-strong"
                 onClick={() => { setSearch(''); searchInput.current?.focus(); }}><X size={16} aria-hidden="true" /></button>}
               {panel === 'search' && query && (
                 <div className="workspace-popover search-results">
-                  {results.length ? results.map(listResult) : <p className="p-3 text-sm text-[#665D74]">{t("No matching records.")}</p>}
+                  {results.length ? results.map(listResult) : <p className="p-3 text-sm text-muted">{t("No matching records.")}</p>}
                 </div>
               )}
             </form>
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
-            <time className="hidden xl:block text-sm text-[#665D74]" dateTime={todayKey()}>{formatDate(todayKey(), true, dateLabel())}</time>
+            <time className="hidden xl:block text-sm text-muted" dateTime={todayKey()}>{formatDate(todayKey(), true, dateLabel())}</time>
             <QuickPreferences />
             <div className="relative">
               <button type="button" className="toolbar-button relative" aria-label={t`Reminders (${reminders.length})`} aria-expanded={panel === 'reminders'} onClick={() => setPanel(panel === 'reminders' ? '' : 'reminders')}>
                 <Bell size={19} />
-                {reminders.length > 0 && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full border border-white bg-[#A42843]" />}
+                {reminders.length > 0 && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full border border-surface bg-danger-solid" />}
               </button>
               {panel === 'reminders' && (
                 <div className="workspace-popover right-0 w-[min(20rem,80vw)]">
                   <p className="px-3 pb-2 pt-2 text-sm font-semibold">{t("Reminders")}</p>
-                  {reminders.length ? reminders.map(listResult) : <p className="p-3 text-sm text-[#665D74]">{t("You’re up to date.")}</p>}
+                  {reminders.length ? reminders.map(listResult) : <p className="p-3 text-sm text-muted">{t("You’re up to date.")}</p>}
                 </div>
               )}
             </div>
             <div className="relative">
-              <button type="button" className="flex items-center gap-2 rounded-lg p-1 hover:bg-[#F3EFF7]" aria-expanded={panel === 'account'} aria-label={t("Account menu")} onClick={() => setPanel(panel === 'account' ? '' : 'account')}>
+              <button type="button" className="flex items-center gap-2 rounded-lg p-1 hover:bg-tint" aria-expanded={panel === 'account'} aria-label={t("Account menu")} onClick={() => setPanel(panel === 'account' ? '' : 'account')}>
                 <AvatarMonogram initials={activeUser.initials} src={activeUser.settings.profilePhoto} size="circle" />
                 <span className="hidden sm:block max-w-36 truncate text-left leading-tight">
                   <span className="block truncate text-sm font-semibold">{activeUser.settings.displayName}</span>
-                  <span className="block text-xs text-[#665D74]">{t(activeUser.role)}</span>
+                  <span className="block text-xs text-muted">{t(activeUser.role)}</span>
                 </span>
-                <ChevronDown size={14} className="hidden sm:block text-[#665D74]" />
+                <ChevronDown size={14} className="hidden sm:block text-muted" />
               </button>
               {panel === 'account' && (
                 <div className="workspace-popover right-0 w-56">
                   <p className="truncate px-3 pt-2 font-semibold text-sm">{activeUser.settings.displayName}</p>
-                  <p className="truncate px-3 pb-3 text-xs text-[#665D74]">{activeUser.email}</p>
+                  <p className="truncate px-3 pb-3 text-xs text-muted">{activeUser.email}</p>
                   <Link to="/settings" className="workspace-result justify-start!" onClick={() => setPanel('')}><Settings size={16} /> {t("Settings")}</Link>
                   <button type="button" className="workspace-result justify-start!" onClick={async () => {
                     setPanel('');
@@ -251,21 +256,21 @@ export function WorkspaceLayout({ children }) {
             </div>
           </div>
         </header>
+        <ConnectionNotice />
 
         <main id="workspace-main" className="workspace-main" tabIndex={-1}>
-          <Fragment key={location.pathname + location.search}>{children}</Fragment>
+          {children}
         </main>
       </div>
 
       <TelegramTabBar items={TELEGRAM_TABS.filter(({ access }) => !access || activeRole?.permissions[access])} />
       <div className="workspace-toasts fixed bottom-4 right-4 z-[70] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
-        <ConnectionNotice />
         <UploadProgress />
         {toasts.map((toast) => {
           const Icon = toast.tone === 'error' ? CircleAlert : toast.tone === 'info' ? Info : CheckCircle2;
           return (
-            <div key={toast.id} className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#261B30] px-4 py-3 text-sm text-white shadow-lg">
-              <Icon size={18} className={toast.tone === 'error' ? 'shrink-0 text-rose-300' : 'shrink-0 text-emerald-300'} />
+            <div key={toast.id} className={`toast flex items-center gap-3 rounded-xl border border-white/10 bg-inverse px-4 py-3 text-sm text-white shadow-lg ${toast.leaving ? 'toast-leave' : ''}`}>
+              <Icon size={18} className={toast.tone === 'error' ? 'shrink-0 text-inverse-danger' : 'shrink-0 text-inverse-success'} />
               <span className="flex-1">{t(toast.message)}</span>
               <button type="button" onClick={() => dismissToast(toast.id)} aria-label={t("Dismiss message")} className="p-1 text-white/70 hover:text-white"><X size={16} /></button>
             </div>

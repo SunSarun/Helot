@@ -13,16 +13,16 @@ export function ProgressSummary({ percent = 0 }) {
   return (
     <span className="flex min-w-20 items-center gap-2 whitespace-nowrap">
       <span
-        className="block h-1.5 w-12 flex-1 overflow-hidden rounded-full bg-[#F1EFF5]"
+        className="block h-1.5 w-12 flex-1 overflow-hidden rounded-full bg-tint"
         role="progressbar"
         aria-label={t("Service progress")}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
       >
-        <span className="block h-full rounded-full bg-[#0F6B66]" style={{ width: `${percent}%` }} />
+        <span className="block h-full rounded-full bg-teal-solid" style={{ width: `${percent}%` }} />
       </span>
-      <span className="text-xs font-semibold tabular-nums text-[#146C66]">{percent}%</span>
+      <span className="text-xs font-semibold tabular-nums text-teal">{percent}%</span>
     </span>
   );
 }
@@ -45,10 +45,10 @@ function StageForm({ stage, engagementId, onClose }) {
   }
 
   return (
-    <form className="space-y-4 border-t border-[#ECE9F1] bg-[#FCFBFD] p-4" onSubmit={submit}>
+    <form className="space-y-4 border-t border-line bg-inset p-4" onSubmit={submit}>
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
-          <label htmlFor={`stage-status-${stage.id}`} className="mb-1.5 block text-[13px] font-semibold text-[#372A43]">{t("Status")}</label>
+          <label htmlFor={`stage-status-${stage.id}`} className="mb-1.5 block text-[13px] font-semibold text-ink">{t("Status")}</label>
           <StatusSelect id={`stage-status-${stage.id}`} value={status} options={statuses}
             onChange={(event) => setStatus(event.target.value)} disabled={saving} />
         </div>
@@ -68,7 +68,7 @@ function StageForm({ stage, engagementId, onClose }) {
           rows={3}
           disabled={saving}
         />
-        <span id={`stage-visibility-${stage.id}`} className="text-xs font-normal text-[#766E84]">{t("The customer can see this note in their portal.")}</span>
+        <span id={`stage-visibility-${stage.id}`} className="text-xs font-normal text-muted">{t("The customer can see this note in their portal.")}</span>
       </div>
       <div className="flex flex-wrap justify-end gap-2">
         <SecondaryButton onClick={onClose}>{t("Cancel")}</SecondaryButton>
@@ -89,50 +89,50 @@ export function ServiceProgressModal({ engagement, onClose }) {
   return (
     <Modal open onClose={onClose} title={t("Service progress")} subtitle={`${engagement.clientName} · ${t(engagement.serviceName)}`} maxWidth="max-w-2xl">
       <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#F8F5FB] p-4">
-          <p className="text-sm font-semibold text-[#1E1926]">{t`${completed} of ${stages.length} stages completed`}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-brand-softer p-4">
+          <p className="text-sm font-semibold text-ink">{t`${completed} of ${stages.length} stages completed`}</p>
           <ProgressSummary percent={engagement.progress?.percent} />
         </div>
         {stages.length ? (
           <ol className="space-y-3">
             {stages.map((stage, index) => (
-              <li key={stage.id} className="overflow-hidden rounded-xl border border-[#ECE9F1]">
+              <li key={stage.id} className="overflow-hidden rounded-xl border border-line">
                 <button type="button" aria-expanded={editStage === stage.id} disabled={saving} onClick={() => setEditStage((current) => current === stage.id ? '' : stage.id)}
-                  className="flex w-full items-start gap-3 p-3 text-left hover:bg-[#FAF9FC] sm:p-4">
-                  <span aria-hidden="true" className={`grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold ${stage.status === 'Completed' ? 'bg-[#E6F4EC] text-[#1E6F43]' : 'bg-[#F3ECF8] text-[#401457]'}`}>
+                  className="flex w-full items-start gap-3 p-3 text-left hover:bg-inset sm:p-4">
+                  <span aria-hidden="true" className={`grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold ${stage.status === 'Completed' ? 'bg-success-soft text-success' : 'bg-brand-soft text-brand-text'}`}>
                     {stage.status === 'Completed' ? <CheckCircle2 size={16} /> : index + 1}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block break-words text-sm font-semibold text-[#1E1926]">{t(stage.label)}</span>
-                    {stage.dueDate && <span className="block text-xs text-[#766E84]">{t`Due ${formatDate(stage.dueDate, true, dateLabel(stage.dueDate))}`}</span>}
-                    {stage.completedAt && <span className="block text-xs text-[#766E84]">{t("Completed")} · {formatDate(stage.completedAt, true, dateLabel(stage.completedAt))}</span>}
-                    {stage.customerNote && <span className="mt-1 block whitespace-pre-wrap break-words text-xs text-[#5A5268]">{stage.customerNote}</span>}
+                    <span className="block break-words text-sm font-semibold text-ink">{t(stage.label)}</span>
+                    {stage.dueDate && <span className="block text-xs text-muted">{t`Due ${formatDate(stage.dueDate, true, dateLabel(stage.dueDate))}`}</span>}
+                    {stage.completedAt && <span className="block text-xs text-muted">{t("Completed")} · {formatDate(stage.completedAt, true, dateLabel(stage.completedAt))}</span>}
+                    {stage.customerNote && <span className="mt-1 block whitespace-pre-wrap break-words text-xs text-body">{stage.customerNote}</span>}
                   </span>
                   <span className="flex shrink-0 items-center gap-1">
                     <StatusBadge label={stage.status} />
-                    <ChevronDown size={15} className={`text-[#766E84] ${editStage === stage.id ? 'rotate-180' : ''}`} aria-hidden="true" />
+                    <ChevronDown size={15} className={`text-muted ${editStage === stage.id ? 'rotate-180' : ''}`} aria-hidden="true" />
                   </span>
                 </button>
                 {editStage === stage.id && <StageForm stage={stage} engagementId={engagement.id} onClose={() => setEditStage('')} />}
               </li>
             ))}
           </ol>
-        ) : <p className="text-sm text-[#766E84]">{t("No stages are configured for this service.")}</p>}
+        ) : <p className="text-sm text-muted">{t("No stages are configured for this service.")}</p>}
         {activeRole.permissions.confidentialDocs && (
-          <section className="border-t border-[#ECE9F1] pt-4">
-            <h3 className="text-sm font-bold text-[#1E1926]">{t("Client document checklist")}</h3>
+          <section className="border-t border-line pt-4">
+            <h3 className="text-sm font-semibold text-ink">{t("Client document checklist")}</h3>
             {checklist.length ? (
-              <ul className="mt-2 divide-y divide-[#F1EFF5]">
+              <ul className="mt-2 divide-y divide-line-soft">
                 {checklist.map((item) => (
                   <li key={item.id}>
-                    <Link to={`/documents?record=${encodeURIComponent(item.id)}`} className="flex items-center justify-between gap-2 rounded-lg py-2 text-sm hover:bg-[#FAF9FC]">
-                      <span className="min-w-0 break-words text-[#401457]">{t(item.documentName)}</span>
+                    <Link to={`/documents?record=${encodeURIComponent(item.id)}`} className="flex items-center justify-between gap-2 rounded-lg py-2 text-sm hover:bg-inset">
+                      <span className="min-w-0 break-words text-brand-text">{t(item.documentName)}</span>
                       <StatusBadge label={item.status} />
                     </Link>
                   </li>
                 ))}
               </ul>
-            ) : <p className="mt-2 text-sm text-[#766E84]">{t("No documents on this checklist.")}</p>}
+            ) : <p className="mt-2 text-sm text-muted">{t("No documents on this checklist.")}</p>}
           </section>
         )}
       </div>

@@ -5,7 +5,7 @@ import { ACCESS_LABEL, driveApi } from '../../lib/drive';
 import { useLanguage } from '../../locales/language';
 import { Modal, PrimaryButton, SecondaryButton } from '../ui/Primitives';
 
-const inputClass = 'w-full rounded-xl border border-[#E5E1ED] bg-[#F8F7FA] px-3 py-2.5 text-sm text-[#1E1926] outline-none focus:border-[#401457]/40 focus:bg-white';
+const inputClass = 'w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm text-ink outline-none focus:border-brand-border/40 focus:bg-surface';
 const TYPE_LABEL = { user: 'Person', role: 'Role', staff: 'All staff', client: 'Client company' };
 const key = (share) => `${share.type}:${share.id}`;
 
@@ -75,18 +75,18 @@ export default function ShareDialog({ item, onClose, onSaved }) {
   return (
     <Modal open onClose={onClose} maxWidth="max-w-xl" title={t`Share ${item.name}`}
       subtitle={item.kind === 'folder' ? t('Everything inside this folder is shared too.') : t('People you add can find it under Shared with me.')}>
-      {!targets && !error && <p role="status" className="py-6 text-center text-sm text-[#766E84]">{t('Loading…')}</p>}
+      {!targets && !error && <p role="status" className="py-6 text-center text-sm text-muted">{t('Loading…')}</p>}
       {targets && (
         <div className="space-y-5">
           <fieldset className="space-y-2.5">
-            <legend className="mb-2 text-xs font-semibold text-[#4E465C]">{item.clientFolder ? t('Add people or a role') : t('Add people, a role, or a client company')}</legend>
+            <legend className="mb-2 text-xs font-semibold text-body">{item.clientFolder ? t('Add people or a role') : t('Add people, a role, or a client company')}</legend>
             <div className="grid gap-2 sm:grid-cols-[minmax(0,10.5rem)_minmax(0,1fr)_minmax(0,8rem)]">
               <select aria-label={t('Share with')} className={inputClass} value={type}
                 onChange={(event) => { setType(event.target.value); setTarget(''); if (event.target.value === 'client') setAccess('view'); }}>
                 {types.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
               </select>
               {type === 'staff' ? (
-                <p className="flex items-center rounded-xl bg-[#F8F7FA] px-3 py-2.5 text-sm text-[#4E465C]">{t('Everyone on the team')}</p>
+                <p className="flex items-center rounded-xl bg-canvas px-3 py-2.5 text-sm text-body">{t('Everyone on the team')}</p>
               ) : (
                 <select aria-label={t(TYPE_LABEL[type])} className={inputClass} value={target} onChange={(event) => setTarget(event.target.value)}>
                   <option value="">{choices.length ? t('Choose…') : t('Nobody left to add')}</option>
@@ -102,7 +102,7 @@ export default function ShareDialog({ item, onClose, onSaved }) {
               </select>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] text-[#766E84]">
+              <p className="text-[11px] text-muted">
                 {type === 'client' ? t('Client companies can only view and download, from their portal.') : t('Can edit lets them add files and folders inside.')}
               </p>
               <SecondaryButton onClick={add} disabled={!chosen} className="px-3! py-1.5! text-xs!">
@@ -112,21 +112,21 @@ export default function ShareDialog({ item, onClose, onSaved }) {
           </fieldset>
 
           <section aria-label={t('Shared with')} className="space-y-2">
-            <h3 className="text-xs font-semibold text-[#4E465C]">{t('Shared with')}</h3>
+            <h3 className="text-xs font-semibold text-body">{t('Shared with')}</h3>
             {rows.length === 0 ? (
-              <p className="rounded-xl bg-[#F8F7FA] px-3.5 py-3 text-sm text-[#766E84]">{t('Not shared yet. Only people who already have access see it.')}</p>
+              <p className="rounded-xl bg-canvas px-3.5 py-3 text-sm text-muted">{t('Not shared yet. Only people who already have access see it.')}</p>
             ) : (
-              <ul className="divide-y divide-[#F1EFF5] rounded-xl border border-[#ECE9F1]">
+              <ul className="divide-y divide-line-soft rounded-xl border border-line">
                 {rows.map((row) => (
                   <li key={key(row)} className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
                     <div className="min-w-0 flex-1 basis-40">
-                      <p className="truncate text-sm font-semibold text-[#1E1926]">{t(row.label)}</p>
-                      <p className="text-[11px] text-[#766E84]">{t(TYPE_LABEL[row.type])}</p>
+                      <p className="truncate text-sm font-semibold text-ink">{t(row.label)}</p>
+                      <p className="text-[11px] text-muted">{t(TYPE_LABEL[row.type])}</p>
                     </div>
                     {row.type === 'client' ? (
-                      <span className="text-xs font-medium text-[#766E84]">{t('View only')}</span>
+                      <span className="text-xs font-medium text-muted">{t('View only')}</span>
                     ) : (
-                      <select aria-label={t`Access for ${t(row.label)}`} className="rounded-lg border border-[#E5E1ED] bg-white px-2 py-1.5 text-xs text-[#2D2638]"
+                      <select aria-label={t`Access for ${t(row.label)}`} className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-ink"
                         value={row.access} onChange={(event) => setRows((current) => current.map((entry) => (key(entry) === key(row) ? { ...entry, access: event.target.value } : entry)))}>
                         <option value="view">{t('Can view')}</option>
                         <option value="edit">{t('Can edit')}</option>
@@ -134,7 +134,7 @@ export default function ShareDialog({ item, onClose, onSaved }) {
                     )}
                     <button type="button" aria-label={t`Stop sharing with ${t(row.label)}`}
                       onClick={() => setRows((current) => current.filter((entry) => key(entry) !== key(row)))}
-                      className="rounded-lg p-1.5 text-[#766E84] hover:bg-[#F5F4F8] hover:text-[#1E1926] cursor-pointer">
+                      className="rounded-lg p-1.5 text-muted hover:bg-tint hover:text-ink cursor-pointer">
                       <X size={15} aria-hidden="true" />
                     </button>
                   </li>
@@ -142,20 +142,20 @@ export default function ShareDialog({ item, onClose, onSaved }) {
               </ul>
             )}
             {inherited.length > 0 && (
-              <p className="text-[11px] text-[#766E84]">
+              <p className="text-[11px] text-muted">
                 {t('Also shared through a folder above:')} {inherited.map((share) => `${t(share.label)} (${t(ACCESS_LABEL[share.access])})`).join(', ')}
               </p>
             )}
           </section>
 
           {item.clientFolder && (
-            <p className="flex gap-2 rounded-xl border border-[#F0DDB4] bg-[#FFFBF3] px-3.5 py-3 text-xs text-[#76480D]">
+            <p className="flex gap-2 rounded-xl border border-warning-line bg-warning-softer px-3.5 py-3 text-xs text-warning-strong">
               <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
               <span>{t('This is in a client folder, so that client can already open and download it. Add colleagues here.')}</span>
             </p>
           )}
           {hasClient && (
-            <p className="flex gap-2 rounded-xl border border-[#F0DDB4] bg-[#FFFBF3] px-3.5 py-3 text-xs text-[#76480D]">
+            <p className="flex gap-2 rounded-xl border border-warning-line bg-warning-softer px-3.5 py-3 text-xs text-warning-strong">
               <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
               <span>{item.kind === 'folder'
                 ? t('The client companies listed can open and download everything in this folder, including files added later.')
@@ -164,7 +164,7 @@ export default function ShareDialog({ item, onClose, onSaved }) {
           )}
         </div>
       )}
-      {error && <p role="alert" className="mt-4 text-sm font-semibold text-[#A42843]">{t(error)}</p>}
+      {error && <p role="alert" className="mt-4 text-sm font-semibold text-danger">{t(error)}</p>}
       <div className="mt-6 flex justify-end gap-2.5">
         <SecondaryButton onClick={onClose}>{t('Cancel')}</SecondaryButton>
         <PrimaryButton onClick={save} disabled={!targets || saving}>{saving ? t('Saving…') : t('Save sharing')}</PrimaryButton>

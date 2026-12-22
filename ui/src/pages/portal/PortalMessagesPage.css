@@ -1,14 +1,8 @@
 /* Shared by the client portal and staff Communications messenger. */
 .chat-quote {
-  border-left-color: #6c378b;
-  background: rgb(108 55 139 / 0.08);
-  color: #372a43;
-}
-
-:root[data-theme="dark"] .chat-quote {
-  border-left-color: var(--accent-dark);
-  background: rgb(220 175 241 / 0.1);
-  color: var(--ink-dark);
+  border-left-color: var(--color-brand-bright);
+  background: color-mix(in oklab, var(--color-brand-bright) 9%, transparent);
+  color: var(--color-ink);
 }
 
 :root .communications-messenger[data-channel] .chat-quote {
@@ -18,19 +12,11 @@
 
 /* Outline the message being answered and the message a quote jumps to. */
 .chat-transcript article.chat-replying {
-  box-shadow: 0 0 0 2px rgb(108 55 139 / 0.45) !important;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-focus) 55%, transparent) !important;
 }
 
 .chat-transcript article[data-highlighted] {
-  box-shadow: 0 0 0 3px #6c378b !important;
-}
-
-:root[data-theme="dark"] .chat-transcript article.chat-replying {
-  box-shadow: 0 0 0 2px rgb(220 175 241 / 0.6) !important;
-}
-
-:root[data-theme="dark"] .chat-transcript article[data-highlighted] {
-  box-shadow: 0 0 0 3px var(--accent-dark) !important;
+  box-shadow: 0 0 0 3px var(--color-focus) !important;
 }
 
 :root .communications-messenger[data-channel] .chat-transcript article.chat-replying,
@@ -55,43 +41,31 @@
 .rich-input ol { list-style: decimal; padding-left: 1.35rem; }
 .rich-text blockquote,
 .rich-input blockquote {
-  border-left: 3px solid #cdb7da;
+  border-left: 3px solid var(--color-brand-line);
   padding: 0.1rem 0 0.1rem 0.65rem;
-  color: #51465d;
+  color: var(--color-body);
 }
 .rich-text code,
 .rich-input code {
   border-radius: 0.3rem;
-  background: rgb(55 42 67 / 0.08);
+  background: color-mix(in oklab, var(--color-ink) 8%, transparent);
   padding: 0.05rem 0.3rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.85em;
 }
 .rich-text a,
-.rich-input a { color: #5e257e; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.rich-input a { color: var(--color-brand-text); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 .rich-text .rich-gap { height: 0.35rem; }
 
 .rich-input[data-empty]::before {
   content: attr(data-placeholder);
-  color: #8a8197;
+  color: var(--color-placeholder);
   pointer-events: none;
   position: absolute;
 }
 .rich-input { position: relative; }
 .rich-input[aria-disabled="true"] { opacity: 0.6; }
-.rich-tool[aria-pressed="true"] { background: #f3ecf8; color: #4f2170; }
-
-:root[data-theme="dark"] .rich-editor { border-color: var(--workspace-border); background: var(--surface-dark); }
-:root[data-theme="dark"] .rich-toolbar { border-color: var(--workspace-border); }
-:root[data-theme="dark"] .rich-tool { color: var(--workspace-muted); }
-:root[data-theme="dark"] .rich-tool[aria-pressed="true"] { background: #3b2a45; color: var(--accent-dark); }
-:root[data-theme="dark"] .rich-text blockquote,
-:root[data-theme="dark"] .rich-input blockquote { border-color: #644478; color: var(--workspace-muted); }
-:root[data-theme="dark"] .rich-text code,
-:root[data-theme="dark"] .rich-input code { background: rgb(255 255 255 / 0.1); }
-:root[data-theme="dark"] .rich-text a,
-:root[data-theme="dark"] .rich-input a { color: var(--accent-dark); }
-:root[data-theme="dark"] .rich-input[data-empty]::before { color: #8f8599; }
+.rich-tool[aria-pressed="true"] { background: var(--color-brand-soft); color: var(--color-brand-text); }
 
 :root .communications-messenger[data-channel] .rich-editor:focus-within { border-color: var(--chat-ink); }
 :root .communications-messenger[data-channel] .rich-tool[aria-pressed="true"] { background: var(--chat-tint); color: var(--chat-ink); }

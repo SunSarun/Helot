@@ -84,11 +84,13 @@ def _apply_data_migrations(connection) -> None:
 
     A step that fails rolls back with its record, so the next start tries it again.
     """
-    from . import primary_contacts  # imports the repository, which imports this module
+    from . import primary_contacts, repository  # the repository imports this module
 
     steps = {
         # Company admins: keep each existing company's primary contact login as its admin.
         "company-admins": primary_contacts.backfill_admins,
+        # Palette tokens: stored avatar and badge colours move from hex classes to token names.
+        "palette-tokens": repository.use_palette_tokens,
     }
     for name, step in steps.items():
         if connection.execute(

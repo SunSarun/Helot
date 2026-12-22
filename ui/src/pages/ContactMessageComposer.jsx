@@ -7,7 +7,7 @@ import { useWorkspaceData } from '../lib/useWorkspaceData';
 import { requestWorkspace } from '../lib/workspaceApi';
 import { Modal, PrimaryButton, SecondaryButton } from '../components/ui/Primitives';
 
-const field = 'mt-1.5 w-full rounded-xl border border-[#E5E1ED] bg-[#F8F7FA] px-3.5 py-2.5 text-sm font-normal text-[#1E1926] disabled:opacity-60';
+const field = 'mt-1.5 w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm font-normal text-ink disabled:opacity-60';
 const newRequest = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export default function ContactMessageComposer({ contact, channel, onBack, onClose }) {
@@ -89,29 +89,29 @@ export default function ContactMessageComposer({ contact, channel, onBack, onClo
 
   return <Modal open onClose={() => { if (!pending.current) onClose(); }} title={t(channel === 'Email' ? 'Send email' : 'Send Telegram message')} subtitle={`${contact.name} · ${contact.clientName}`}>
     <form onSubmit={submit} className="space-y-4">
-      <div className="rounded-xl border border-[#ECE9F1] bg-[#FAF9FC] p-3 text-sm">
-        <p className="text-[#766E84]">{t('To')} <span className="break-words font-semibold text-[#1E1926]">{config?.recipient || (channel === 'Email' ? contact.email : contact.name)}</span></p>
-        {channel === 'Email' && config?.sender && <p className="mt-1 text-xs text-[#766E84]">{t('From')} {config.sender}</p>}
-        <p className="mt-2 text-xs text-[#766E84]">{t(channel === 'Email' ? 'Sends through the configured email server.' : 'Sends through the Telegram bot to this contact’s active subscription.')}</p>
+      <div className="rounded-xl border border-line bg-inset p-3 text-sm">
+        <p className="text-muted">{t('To')} <span className="break-words font-semibold text-ink">{config?.recipient || (channel === 'Email' ? contact.email : contact.name)}</span></p>
+        {channel === 'Email' && config?.sender && <p className="mt-1 text-xs text-muted">{t('From')} {config.sender}</p>}
+        <p className="mt-2 text-xs text-muted">{t(channel === 'Email' ? 'Sends through the configured email server.' : 'Sends through the Telegram bot to this contact’s active subscription.')}</p>
       </div>
-      {options.loading && <p role="status" className="text-sm text-[#766E84]">{t('Checking sending options…')}</p>}
-      {options.error && <p role="alert" className="text-sm text-[#A42843]">{t(options.error.message)} <button type="button" onClick={options.reload} className="underline">{t('Retry')}</button></p>}
-      {config && !config.ready && !sent && <div role="status" className="rounded-xl bg-[#FDF2DC] p-3 text-sm text-[#9A6314]">
+      {options.loading && <p role="status" className="text-sm text-muted">{t('Checking sending options…')}</p>}
+      {options.error && <p role="alert" className="text-sm text-danger">{t(options.error.message)} <button type="button" onClick={options.reload} className="underline">{t('Retry')}</button></p>}
+      {config && !config.ready && !sent && <div role="status" className="rounded-xl bg-warning-soft p-3 text-sm text-warning">
         <p>{t(config.reason)}</p>
         {activeRole.permissions.userAdmin && <Link to={channel === 'Email' ? '/settings#mail' : '/settings#campaign-connections'} className="mt-2 inline-block font-semibold underline">{t('Sending settings')}</Link>}
       </div>}
-      {sent ? <div role="status" className="space-y-3 rounded-xl bg-[#E6F4EC] p-4 text-sm text-[#1E6F43]">
+      {sent ? <div role="status" className="space-y-3 rounded-xl bg-success-soft p-4 text-sm text-success">
         <p className="font-bold">{t('Message sent.')}</p>
         <p>{t(channel === 'Email' ? 'The email server accepted your message.' : 'Telegram accepted your message.')}</p>
         <SecondaryButton onClick={startAnother}>{t('Write another message')}</SecondaryButton>
       </div> : <>
-        {channel === 'Email' && <div><label htmlFor={`${formId}-subject`} className="block text-xs font-semibold text-[#4E465C]">{t('Subject')}</label><input id={`${formId}-subject`} autoFocus required maxLength={160} disabled={locked} value={subject} onChange={(e) => setSubject(e.target.value)} className={field} /></div>}
-        <div><label htmlFor={`${formId}-message`} className="block text-xs font-semibold text-[#4E465C]">{t('Message')}</label><textarea id={`${formId}-message`} autoFocus={channel !== 'Email'} required rows={6} maxLength={channel === 'Telegram' ? 4000 : 10000} disabled={locked} value={message} onChange={(e) => setMessage(e.target.value)} className={field} /></div>
-        {delivery?.status === 'Sending' && <p role="status" className="text-sm text-[#766E84]">{t('This message is still being processed. Check its status shortly.')}</p>}
-        {error && <p role="alert" className="text-sm text-[#A42843]">{t(error)}</p>}
+        {channel === 'Email' && <div><label htmlFor={`${formId}-subject`} className="block text-xs font-semibold text-body">{t('Subject')}</label><input id={`${formId}-subject`} autoFocus required maxLength={160} disabled={locked} value={subject} onChange={(e) => setSubject(e.target.value)} className={field} /></div>}
+        <div><label htmlFor={`${formId}-message`} className="block text-xs font-semibold text-body">{t('Message')}</label><textarea id={`${formId}-message`} autoFocus={channel !== 'Email'} required rows={6} maxLength={channel === 'Telegram' ? 4000 : 10000} disabled={locked} value={message} onChange={(e) => setMessage(e.target.value)} className={field} /></div>
+        {delivery?.status === 'Sending' && <p role="status" className="text-sm text-muted">{t('This message is still being processed. Check its status shortly.')}</p>}
+        {error && <p role="alert" className="text-sm text-danger">{t(error)}</p>}
         {uncertain && <div className="flex flex-wrap gap-2"><SecondaryButton disabled={sending} onClick={checkStatus}>{t('Check send status')}</SecondaryButton>{delivery.status === 'Unknown' && <SecondaryButton disabled={sending} onClick={startAnother}>{t('Write another message')}</SecondaryButton>}</div>}
       </>}
-      <div className="flex flex-wrap justify-end gap-2 border-t border-[#ECE9F1] pt-4">
+      <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-4">
         <SecondaryButton disabled={sending} onClick={onBack}>{t('Back to channels')}</SecondaryButton>
         {sent ? <PrimaryButton onClick={onClose}>{t('Done')}</PrimaryButton> : !uncertain && <PrimaryButton type="submit" disabled={sending || options.loading || !config?.ready || !message.trim() || (channel === 'Email' && !subject.trim())}><Send size={15} aria-hidden="true" />{t(sending ? 'Sending…' : 'Send message')}</PrimaryButton>}
       </div>

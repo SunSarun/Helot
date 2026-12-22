@@ -12,16 +12,16 @@ import { useLanguage } from '../../locales/language';
 // The classes are ones appearance.css already maps for dark mode.
 const GOVERNMENT = 'Government tax deadline';
 const EVENT_STYLES = {
-  [GOVERNMENT]: { chip: 'bg-[#FBEAE0] text-[#B34D17]', dot: 'bg-[#D9682C]' },
-  'Service start': { chip: 'bg-[#E6F3F2] text-[#146C66]', dot: 'bg-[#1A8A82]' },
-  'Milestone due': { chip: 'bg-[#FDF2DC] text-[#9A6314]', dot: 'bg-[#D08A1E]' },
-  'Milestone completed': { chip: 'bg-[#E6F4EC] text-[#1E6F43]', dot: 'bg-[#2E9A5E]' },
-  'Document deadline': { chip: 'bg-[#F3ECF8] text-[#5B2B79]', dot: 'bg-[#8B4DB0]' },
-  Consultation: { chip: 'bg-[#E4EFFB] text-[#245888]', dot: 'bg-[#3B7BC4]' },
-  'Contract end': { chip: 'bg-[#FCE9ED] text-[#A42843]', dot: 'bg-[#C9415E]' },
+  [GOVERNMENT]: { chip: 'bg-orange-soft text-orange', dot: 'bg-orange-solid' },
+  'Service start': { chip: 'bg-teal-soft text-teal', dot: 'bg-teal-solid' },
+  'Milestone due': { chip: 'bg-warning-soft text-warning', dot: 'bg-warning-solid' },
+  'Milestone completed': { chip: 'bg-success-soft text-success', dot: 'bg-success-solid' },
+  'Document deadline': { chip: 'bg-brand-soft text-brand-text', dot: 'bg-brand-bright' },
+  Consultation: { chip: 'bg-info-soft text-info', dot: 'bg-info-solid' },
+  'Contract end': { chip: 'bg-danger-soft text-danger', dot: 'bg-danger-solid' },
 };
 const FALLBACK_STYLE = EVENT_STYLES['Document deadline'];
-const navButton = 'grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[#E5E1ED] text-[#401457] transition-colors hover:bg-[#F3ECF8]';
+const navButton = 'grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line text-brand-text transition-colors hover:bg-brand-soft';
 const CHIPS_PER_DAY = 3;
 
 function monthGrid(month) {
@@ -93,28 +93,28 @@ export default function PortalCalendarPage() {
     <div className="space-y-6">
       <PageHeader title={t('Calendar')} subtitle={t('See your consultation dates, service milestones, and document deadlines.')} />
 
-      <section aria-labelledby="calendar-month" className="rounded-2xl border border-[#ECE9F1] bg-white p-4 sm:p-6">
+      <section aria-labelledby="calendar-month" className="rounded-2xl border border-line bg-surface p-4 sm:p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <h2 id="calendar-month" className="text-xl font-bold text-[#1E1926] sm:text-2xl" aria-live="polite">{formats.month.format(first)}</h2>
+          <h2 id="calendar-month" className="text-xl font-semibold text-ink sm:text-2xl" aria-live="polite">{formats.month.format(first)}</h2>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" aria-pressed={showGovernment} onClick={() => setShowGovernment(!showGovernment)}
               className={`flex h-10 items-center gap-2 rounded-xl border px-3 text-sm font-semibold transition-colors ${showGovernment
-                ? 'border-[#F2C9B0] bg-[#FBEAE0] text-[#B34D17]' : 'border-[#E5E1ED] text-[#665D74] hover:bg-[#F3ECF8]'}`}>
+                ? 'border-orange-line bg-orange-soft text-orange' : 'border-line text-muted hover:bg-brand-soft'}`}>
               <Landmark size={16} aria-hidden="true" />{t('Tax deadlines')}
             </button>
             <button type="button" className={navButton} aria-label={t('Previous month')} onClick={() => shiftMonth(-1)}><ChevronLeft size={18} aria-hidden="true" /></button>
-            <button type="button" className="h-10 rounded-xl border border-[#E5E1ED] px-4 text-sm font-semibold text-[#401457] transition-colors hover:bg-[#F3ECF8]"
+            <button type="button" className="h-10 rounded-xl border border-line px-4 text-sm font-semibold text-brand-text transition-colors hover:bg-brand-soft"
               onClick={() => { setMonth(today.slice(0, 7)); setSelected(today); }}>{t('Today')}</button>
             <button type="button" className={navButton} aria-label={t('Next month')} onClick={() => shiftMonth(1)}><ChevronRight size={18} aria-hidden="true" /></button>
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-[#ECE9F1]">
-          <div className="grid grid-cols-7 border-b border-[#ECE9F1] bg-[#FAF9FC]" aria-hidden="true">
+        <div className="overflow-hidden rounded-xl border border-line">
+          <div className="grid grid-cols-7 border-b border-line bg-inset" aria-hidden="true">
             {Array.from({ length: 7 }, (_, index) => {
               const weekday = new Date(Date.UTC(2026, 0, 4 + index));
               return (
-                <p key={index} className="py-2.5 text-center text-xs font-semibold uppercase tracking-wide text-[#766E84]">
+                <p key={index} className="py-2.5 text-center text-xs font-semibold uppercase tracking-wide text-muted">
                   <span className="sm:hidden">{formats.weekdayNarrow.format(weekday)}</span>
                   <span className="hidden sm:inline">{formats.weekdayShort.format(weekday)}</span>
                 </p>
@@ -131,11 +131,11 @@ export default function PortalCalendarPage() {
                 <button key={key} type="button" onClick={() => pick(key)} aria-pressed={active}
                   aria-current={isToday ? 'date' : undefined}
                   aria-label={dayEvents.length ? t`${label} (${dayEvents.length} events)` : label}
-                  className={`group flex min-h-16 min-w-0 flex-col gap-1 border-[#F1EFF5] p-1.5 text-left transition-colors sm:min-h-28 sm:p-2 lg:min-h-32
+                  className={`group flex min-h-16 min-w-0 flex-col gap-1 border-line-soft p-1.5 text-left transition-colors sm:min-h-28 sm:p-2 lg:min-h-32
                     ${index % 7 ? 'border-l' : ''} ${index >= 7 ? 'border-t' : ''}
-                    ${active ? 'bg-[#F3ECF8]' : inMonth ? 'bg-white hover:bg-[#FAF9FC]' : 'bg-[#FAF9FC] hover:bg-[#F5F4F8]'}`}>
+                    ${active ? 'bg-brand-soft' : inMonth ? 'bg-surface hover:bg-inset' : 'bg-inset hover:bg-tint'}`}>
                   <span className={`grid h-7 w-7 place-items-center rounded-full text-sm font-semibold
-                    ${isToday ? 'bg-[#401457] text-white' : active ? 'text-[#401457]' : inMonth ? 'text-[#372A43]' : 'text-[#8E869C]'}`}>
+                    ${isToday ? 'bg-brand text-white' : active ? 'text-brand-text' : inMonth ? 'text-ink' : 'text-faint'}`}>
                     {formats.number.format(number)}
                   </span>
                   {dayEvents.length > 0 && (
@@ -150,7 +150,7 @@ export default function PortalCalendarPage() {
                           </span>
                         ))}
                         {dayEvents.length > CHIPS_PER_DAY && (
-                          <span className="px-1.5 text-[11px] font-semibold text-[#766E84]">{t`+${dayEvents.length - CHIPS_PER_DAY} more`}</span>
+                          <span className="px-1.5 text-[11px] font-semibold text-muted">{t`+${dayEvents.length - CHIPS_PER_DAY} more`}</span>
                         )}
                       </span>
                     </>
@@ -165,35 +165,35 @@ export default function PortalCalendarPage() {
           {types.length > 0 ? (
             <ul className="flex flex-wrap gap-x-5 gap-y-2" aria-label={t('Event types')}>
               {types.map((type) => (
-                <li key={type} className="flex items-center gap-2 text-xs font-medium text-[#665D74]">
+                <li key={type} className="flex items-center gap-2 text-xs font-medium text-muted">
                   <span className={`h-2.5 w-2.5 rounded-full ${(EVENT_STYLES[type] || FALLBACK_STYLE).dot}`} aria-hidden="true" />{t(type)}
                 </li>
               ))}
             </ul>
           ) : <span />}
           {showGovernment && lastSync && (
-            <p className="text-xs text-[#766E84]">
+            <p className="text-xs text-muted">
               {t('GDT last checked')} <time dateTime={lastSync}>{formatDate(lastSync, true, dateLabel(lastSync))}</time>
             </p>
           )}
         </div>
         {showGovernment && (taxCalendar.error || (taxCalendar.data && !taxCalendar.data.syncedAt)) && (
-          <p className="mt-3 rounded-xl bg-[#FDF2DC] px-4 py-3 text-sm text-[#76480D]" role="status">
+          <p className="mt-3 rounded-xl bg-warning-soft px-4 py-3 text-sm text-warning-strong" role="status">
             {t(taxCalendar.error ? 'The government tax calendar could not be loaded.' : 'Government tax deadlines have not been imported yet.')}
             {taxCalendar.error && <> <button type="button" onClick={taxCalendar.reload} className="font-semibold underline">{t('Retry')}</button></>}
           </p>
         )}
       </section>
 
-      <section aria-labelledby="calendar-agenda" className="rounded-2xl border border-[#ECE9F1] bg-white p-4 sm:p-6">
+      <section aria-labelledby="calendar-agenda" className="rounded-2xl border border-line bg-surface p-4 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h2 id="calendar-agenda" className="text-lg font-bold text-[#1E1926]" aria-live="polite">
+          <h2 id="calendar-agenda" className="text-lg font-semibold text-ink" aria-live="polite">
             {selected ? formats.agenda.format(date(selected)) : t('Dates this month')}
           </h2>
           {selected && <button type="button" className="auth-link text-sm" onClick={() => setSelected('')}>{t('Show entire month')}</button>}
         </div>
         {!agenda.length && (
-          <p className="rounded-xl bg-[#F8F5FB] px-4 py-4 text-sm text-[#665D74]">
+          <p className="rounded-xl bg-brand-softer px-4 py-4 text-sm text-muted">
             {selected ? t('No events on this date.') : t('No events this month.')}
           </p>
         )}
@@ -201,26 +201,26 @@ export default function PortalCalendarPage() {
           {agenda.map(({ day, events: dayEvents }) => (
             <div key={day}>
               {!selected && (
-                <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[#766E84]">
+                <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
                   <time dateTime={day}>{formats.agenda.format(date(day))}</time>
-                  {day === today && <span className="rounded-full bg-[#401457] px-2 py-0.5 text-[10px] text-white normal-case tracking-normal">{t('Today')}</span>}
+                  {day === today && <span className="rounded-full bg-brand px-2 py-0.5 text-[10px] text-white normal-case tracking-normal">{t('Today')}</span>}
                 </h3>
               )}
               <ul className="space-y-2">
                 {dayEvents.map((event) => {
                   const { id, to, href, title, type, detail, status } = event;
-                  const rowClass = 'flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-[#F1EFF5] px-3 py-3 transition-colors hover:border-[#E5E1ED] hover:bg-[#FAF9FC] sm:px-4';
+                  const rowClass = 'flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-line-soft px-3 py-3 transition-colors hover:border-line hover:bg-inset sm:px-4';
                   const content = (
                     <>
                       <span className={`h-9 w-1.5 shrink-0 rounded-full ${(EVENT_STYLES[type] || FALLBACK_STYLE).dot}`} aria-hidden="true" />
                       <span className="min-w-0 flex-1">
-                        <span className="block break-words text-sm font-semibold text-[#1E1926]">{t(title)}</span>
-                        <span className="block text-xs text-[#665D74]">{t(type)}{detail && ` · ${t(detail)}`}</span>
+                        <span className="block break-words text-sm font-semibold text-ink">{t(title)}</span>
+                        <span className="block text-xs text-muted">{t(type)}{detail && ` · ${t(detail)}`}</span>
                       </span>
                       {status && <StatusBadge label={status} className="hidden sm:inline-flex" />}
                       {href
-                        ? <ExternalLink size={16} aria-hidden="true" className="shrink-0 text-[#8E869C]" />
-                        : <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-[#8E869C]" />}
+                        ? <ExternalLink size={16} aria-hidden="true" className="shrink-0 text-faint" />
+                        : <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-faint" />}
                     </>
                   );
                   return (

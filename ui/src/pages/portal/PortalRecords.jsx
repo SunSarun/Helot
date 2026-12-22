@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Archive, ArrowLeft, ArrowRight, BriefcaseBusiness, CalendarDays, Check, Circle, Clock3, CreditCard, FileText, FileUp, MessageSquare, Paperclip, Plus, ReceiptText, Upload } from 'lucide-react';
+import { Archive, ArrowLeft, ArrowRight, BriefcaseBusiness, CalendarDays, Check, Circle, CircleCheck, Clock3, CreditCard, FileText, FileUp, Hourglass, MessageSquare, Paperclip, Plus, ReceiptText, Upload } from 'lucide-react';
 import { Link, useLocation, useParams } from 'react-router';
 import { KpiCard, PageHeader, PrimaryButton, SecondaryButton, StatusBadge } from '../../components/ui/Primitives';
 import { RequestServiceModal, ServiceRequestList } from './PortalServiceRequests';
 import { useCrm } from '../../context/CrmContext';
-import { InlineUploadProgress } from '../../components/ui/UploadProgress';
+import { UploadSpot } from '../../components/ui/UploadProgress';
 import { dateKey, dateLabel, todayKey } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
 import { useWorkspaceData } from '../../lib/useWorkspaceData';
@@ -22,9 +22,9 @@ export function PortalPanel({ id, title, action, children }) {
   }, [hash, id]);
 
   return (
-    <section ref={section} id={id} aria-labelledby={heading} className="scroll-mt-28 rounded-2xl border border-[#ECE9F1] bg-white p-5 sm:p-6">
+    <section ref={section} id={id} aria-labelledby={heading} className="scroll-mt-28 rounded-2xl border border-line bg-surface p-5 shadow-card">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h2 id={heading} className="text-lg font-bold">{title}</h2>
+        <h2 id={heading} className="text-base font-semibold">{title}</h2>
         {action}
       </div>
       {children}
@@ -43,7 +43,7 @@ function PanelLink({ to, children }) {
 }
 
 function EmptyText({ children }) {
-  return <p className="rounded-xl bg-[#F8F5FB] px-4 py-4 text-sm text-[#665D74]">{children}</p>;
+  return <p className="rounded-xl bg-brand-softer px-4 py-4 text-sm text-muted">{children}</p>;
 }
 
 function ProgressBar({ service }) {
@@ -53,10 +53,10 @@ function ProgressBar({ service }) {
   const percentText = new Intl.NumberFormat(language, { style: 'percent' }).format(percent);
   return (
     <div className="min-w-32 flex-1">
-      <div className="mb-1.5 flex justify-between gap-2 text-xs font-semibold text-[#665D74]">
+      <div className="mb-1.5 flex justify-between gap-2 text-xs font-semibold text-muted">
         <span>{t('Progress')}</span><span>{percentText}</span>
       </div>
-      <progress className="block h-2 w-full overflow-hidden rounded-full bg-[#F1EDF5] accent-[#6C378B]" value={percent} max={1} aria-label={t('Service progress')} />
+      <progress className="block h-2 w-full overflow-hidden rounded-full bg-tint accent-brand" value={percent} max={1} aria-label={t('Service progress')} />
     </div>
   );
 }
@@ -68,22 +68,22 @@ function ServiceCards({ services, empty, compact = false }) {
     <ul className={`grid gap-3 ${compact ? '' : 'md:grid-cols-2'}`}>
       {services.map((service) => (
         <li className="flex items-center gap-3" key={service.id}>
-          <Link to={portalServiceLink(service.id)} className="block flex-1 h-full rounded-xl border border-[#E7E0ED] p-4 hover:border-[#CDB7DA] hover:bg-[#FDFBFE]">
+          <Link to={portalServiceLink(service.id)} className="block flex-1 h-full rounded-xl border border-line p-4 hover:border-brand-line hover:bg-inset">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="break-words text-sm font-semibold text-[#3F1458]">{t(service.serviceName)}</p>
-                <p className="mt-1 text-xs text-[#665D74]">{t(service.cycleLabel)}</p>
+                <p className="break-words text-sm font-semibold text-brand-text">{t(service.serviceName)}</p>
+                <p className="mt-1 text-xs text-muted">{t(service.cycleLabel)}</p>
               </div>
               <StatusBadge label={service.status} />
             </div>
             <div className="mt-4 flex flex-wrap items-end justify-between gap-x-5 gap-y-3">
               <ProgressBar service={service} />
               {service.contractEnd && (
-                <p className="inline-flex items-center gap-1.5 text-xs text-[#665D74]">
+                <p className="inline-flex items-center gap-1.5 text-xs text-muted">
                   <CalendarDays size={14} aria-hidden="true" /><PortalDate value={service.contractEnd} />
                 </p>
               )}
-              <ArrowRight size={16} className="ml-auto text-[#5E257E]" aria-hidden="true" />
+              <ArrowRight size={16} className="ml-auto text-brand-text" aria-hidden="true" />
             </div>
           </Link>
         </li>
@@ -96,15 +96,14 @@ function ServiceCards({ services, empty, compact = false }) {
 const isSubmitted = (document) => document.status !== 'Received' && Boolean(document.submitted);
 const needsUpload = (document) => document.status !== 'Received' && !document.submitted;
 
+// The button keeps one size while it uploads: the progress shows on the row's own line below (UploadSpot).
 function DocumentUpload({ document }) {
   const { t } = useLanguage();
-  const { uploadPortalDocument, uploadProgress, saving } = useCrm();
+  const { uploadPortalDocument, saving } = useCrm();
   const input = useRef(null);
   const [uploading, setUploading] = useState(false);
-  const percent = uploadProgress?.target === document.id ? uploadProgress.percent : null;
-  const action = uploading
-    ? (percent === null ? t('Uploading…') : percent >= 100 ? t('Finishing upload…') : t`Uploading ${percent}%`)
-    : t(document.submitted ? 'Replace file' : 'Upload file');
+  const idle = t(document.submitted ? 'Replace file' : 'Upload file');
+  const action = uploading ? t('Uploading…') : idle;
 
   async function upload(event) {
     const file = event.target.files[0];
@@ -128,9 +127,12 @@ function DocumentUpload({ document }) {
         className="px-3! py-1.5! text-xs!"
       >
         <Upload size={14} aria-hidden="true" />
-        {action}
+        <span className="grid">
+          <span className="invisible col-start-1 row-start-1">{idle}</span>
+          <span className="invisible col-start-1 row-start-1">{t('Uploading…')}</span>
+          <span className="col-start-1 row-start-1">{action}</span>
+        </span>
       </SecondaryButton>
-      <InlineUploadProgress target={document.id} className="w-full sm:w-56" />
     </div>
   );
 }
@@ -139,28 +141,31 @@ function DocumentList({ documents, empty }) {
   const { t } = useLanguage();
   if (!documents.length) return <EmptyText>{empty}</EmptyText>;
   return (
-    <ul className="divide-y divide-[#F1EFF5]">
+    <ul className="divide-y divide-line-soft">
       {documents.map((document) => (
-        <li key={document.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <FileText size={17} className="mt-0.5 shrink-0 text-[#5E257E]" aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="break-words text-sm font-semibold">{t(document.documentName)}</p>
-              <p className="mt-0.5 text-xs text-[#665D74]">{t(document.serviceName)}</p>
-              {isSubmitted(document) && document.fileName && (
-                <p className="mt-1 inline-flex max-w-full items-center gap-1 text-xs text-[#146C66]">
-                  <Paperclip size={12} className="shrink-0" aria-hidden="true" />
-                  <span className="[overflow-wrap:anywhere]">{document.fileName}</span>
-                </p>
-              )}
+        <li key={document.id} className="py-3 first:pt-0 last:pb-0">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <FileText size={17} className="mt-0.5 shrink-0 text-brand-text" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="break-words text-sm font-semibold">{t(document.documentName)}</p>
+                <p className="mt-0.5 text-xs text-muted">{t(document.serviceName)}</p>
+                {isSubmitted(document) && document.fileName && (
+                  <p className="mt-1 inline-flex max-w-full items-center gap-1 text-xs text-teal">
+                    <Paperclip size={12} className="shrink-0" aria-hidden="true" />
+                    <span className="[overflow-wrap:anywhere]">{document.fileName}</span>
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
+              {document.status === 'Received' && document.receivedDate && <><span>{t('Received')}</span><PortalDate value={document.receivedDate} /></>}
+              {document.status !== 'Received' && document.dueDate && <><span>{t('Due date')}</span><PortalDate value={document.dueDate} /></>}
+              {isSubmitted(document) ? <StatusBadge label="Submitted" /> : <StatusBadge label={document.status} />}
+              {document.status !== 'Received' && <DocumentUpload document={document} />}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-xs text-[#665D74]">
-            {document.status === 'Received' && document.receivedDate && <><span>{t('Received')}</span><PortalDate value={document.receivedDate} /></>}
-            {document.status !== 'Received' && document.dueDate && <><span>{t('Due date')}</span><PortalDate value={document.dueDate} /></>}
-            {isSubmitted(document) ? <StatusBadge label="Submitted" /> : <StatusBadge label={document.status} />}
-            {document.status !== 'Received' && <DocumentUpload document={document} />}
-          </div>
+          {document.status !== 'Received' && <UploadSpot target={document.id} innerClassName="pt-2.5" />}
         </li>
       ))}
     </ul>
@@ -171,16 +176,16 @@ export function PortalEventList({ events, empty, showStatus = false }) {
   const { t } = useLanguage();
   if (!events.length) return <EmptyText>{empty}</EmptyText>;
   return (
-    <ul className="divide-y divide-[#F1EFF5]">
+    <ul className="divide-y divide-line-soft">
       {events.map(({ id, to, title, day, type, detail, status }) => (
         <li key={id} className="flex items-center gap-2">
-          <Link className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg px-2 py-3 hover:bg-[#F8F5FB]" to={to}>
+          <Link className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg px-2 py-3 hover:bg-brand-softer" to={to}>
             <div className="min-w-0 flex-1 basis-36">
               <p className="break-words text-sm font-semibold">{t(title)}</p>
-              <p className="mt-0.5 text-xs text-[#665D74]">{t(type)}{detail && ` · ${t(detail)}`}</p>
+              <p className="mt-0.5 text-xs text-muted">{t(type)}{detail && ` · ${t(detail)}`}</p>
             </div>
             <div className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="text-xs font-semibold text-[#5E257E]"><PortalDate value={day} /></span>
+              <span className="text-xs font-semibold text-brand-text"><PortalDate value={day} /></span>
               {showStatus && status && <StatusBadge label={status} />}
             </div>
           </Link>
@@ -221,15 +226,15 @@ export function PortalOverviewPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-5 rounded-2xl bg-plum-900 px-5 py-6 text-white sm:px-7">
+      <div className="flex flex-wrap items-center justify-between gap-5 rounded-2xl bg-linear-120 from-banner to-banner-end px-5 py-6 text-white sm:px-7">
         <div className="min-w-0">
-          {company && <p className="break-words text-xs font-semibold uppercase tracking-wider text-[#EAD9F3]">{company}</p>}
-          <h1 className="mt-1 break-words text-2xl font-bold sm:text-3xl">{greeting(t, crm.activeUser.settings.displayName)}</h1>
-          <p className="mt-2 text-sm text-[#EAD9F3]">
+          {company && <p className="break-words text-xs font-semibold uppercase tracking-wider text-on-brand-muted">{company}</p>}
+          <h1 className="mt-1 break-words text-2xl font-semibold sm:text-3xl">{greeting(t, crm.activeUser.settings.displayName)}</h1>
+          <p className="mt-2 text-sm text-on-brand-muted">
             {asks === 1 ? t('We need 1 thing from you.') : asks ? t`We need ${asks} things from you.` : t('Nothing is needed from you right now.')}
           </p>
         </div>
-        <Link to="/portal/messages" className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-plum-900 hover:bg-plum-100">
+        <Link to="/portal/messages" className="inline-flex items-center gap-2 rounded-lg bg-gold px-4 py-2.5 text-sm font-semibold text-on-gold hover:brightness-105 focus-visible:outline-gold">
           <MessageSquare size={16} aria-hidden="true" />{t('Message your team')}
         </Link>
       </div>
@@ -249,27 +254,27 @@ export function PortalOverviewPage() {
             <div className="space-y-5">
               {needed.length > 0 && (
                 <div>
-                  <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">{t('Documents to send')}</h3>
+                  <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-faint">{t('Documents to send')}</h3>
                   <DocumentList documents={needed.slice(0, 5)} />
                 </div>
               )}
               {unpaid.length > 0 && (
                 <div>
-                  <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">{t('Invoices to pay')}</h3>
-                  <ul className="divide-y divide-[#F1EFF5]">
+                  <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-faint">{t('Invoices to pay')}</h3>
+                  <ul className="divide-y divide-line-soft">
                     {unpaid.map((invoice) => (
                       <li key={invoice.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                         <div className="flex min-w-0 items-start gap-2.5">
-                          <CreditCard size={17} className="mt-0.5 shrink-0 text-[#5E257E]" aria-hidden="true" />
+                          <CreditCard size={17} className="mt-0.5 shrink-0 text-brand-text" aria-hidden="true" />
                           <div className="min-w-0">
                             <p className="text-sm font-semibold tabular-nums">{formatMoney(invoice.balance)}</p>
-                            <p className="mt-0.5 break-words text-xs text-[#665D74]">{invoice.id} · {t(invoice.serviceName)}</p>
+                            <p className="mt-0.5 break-words text-xs text-muted">{invoice.id} · {t(invoice.serviceName)}</p>
                           </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-3 text-xs text-[#665D74]">
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
                           {invoice.dueFullDate && <><span>{t('Due date')}</span><PortalDate value={invoice.dueFullDate} /></>}
                           {invoice.isOverdue && <StatusBadge label="Overdue" />}
-                          <Link to="/portal/invoices" className="rounded-lg border border-[#E4E0EC] bg-white px-3 py-1.5 text-xs font-semibold text-[#2D2638] hover:bg-[#F8F7FA]">{t('View invoice')}</Link>
+                          <Link to="/portal/invoices" className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-canvas">{t('View invoice')}</Link>
                         </div>
                       </li>
                     ))}
@@ -288,11 +293,11 @@ export function PortalOverviewPage() {
 
       {reservations.length > 0 && (
         <PortalPanel id="consultations" title={t('Consultation requests')}>
-          <ul className="divide-y divide-[#F1EFF5]">
+          <ul className="divide-y divide-line-soft">
             {reservations.map((reservation) => (
               <li key={reservation.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                 <p className="text-sm font-semibold">{t(reservation.serviceInterest)}</p>
-                <div className="flex items-center gap-3 text-xs text-[#665D74]">
+                <div className="flex items-center gap-3 text-xs text-muted">
                   {reservation.appointmentDate && <PortalDate value={reservation.appointmentDate} />}
                   <StatusBadge label={reservation.status} />
                 </div>
@@ -343,10 +348,10 @@ export function PortalDocumentsPage() {
   return (
     <div className="space-y-6">
       <PageHeader title={t('Documents')} subtitle={t('Send us the documents we need for each service. Files can be up to 1 GB, and we check each one.')} />
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <KpiCard code="DOC" label={t('To upload')} value={outstanding.length} iconBg="bg-[#FDF4E3]" iconText="text-[#9A6314]" />
-        <KpiCard code="RV" label={t('Awaiting review')} value={submitted.length} iconBg="bg-[#E6F4F2]" iconText="text-[#0F6B66]" />
-        <KpiCard code="OK" label={t('Received documents')} value={received.length} iconBg="bg-[#E6F4EC]" iconText="text-[#1E6F43]" />
+      <div className="grid grid-cols-3 gap-3 sm:gap-4">
+        <KpiCard icon={FileUp} label={t('To upload')} value={outstanding.length} iconBg="bg-warning-soft" iconText="text-warning" />
+        <KpiCard icon={Hourglass} label={t('Awaiting review')} value={submitted.length} iconBg="bg-teal-soft" iconText="text-teal" />
+        <KpiCard icon={CircleCheck} label={t('Received documents')} value={received.length} iconBg="bg-success-soft" iconText="text-success" />
       </div>
       <PortalPanel title={t('To upload')} action={<PanelLink to="/portal/messages">{t('Send a file securely')}</PanelLink>}>
         <DocumentList documents={outstanding} empty={t('There are no documents waiting for you.')} />
@@ -384,22 +389,22 @@ export function PortalServicePage() {
         <PortalPanel id="progress" title={t('Service progress')}>
           <ProgressBar service={service} />
           {stages.length ? (
-            <ol className="mt-5 divide-y divide-[#F1EFF5]">
+            <ol className="mt-5 divide-y divide-line-soft">
               {stages.map((stage) => {
                 const Icon = stage.status === 'Completed' ? Check : stage.status === 'In Progress' ? Clock3 : Circle;
                 return (
                   <li key={stage.id} className="flex items-start gap-3 py-4 first:pt-0 last:pb-0">
-                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#F3ECF8] text-[#5E257E]"><Icon size={16} aria-hidden="true" /></span>
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-soft text-brand-text"><Icon size={16} aria-hidden="true" /></span>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="break-words text-sm font-semibold">{t(stage.label)}</h3>
                         <StatusBadge label={stage.status} />
                       </div>
-                      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#665D74]">
+                      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
                         {stage.dueDate && <span>{t('Due date')} · <PortalDate value={stage.dueDate} /></span>}
                         {stage.completedAt && <span>{t('Completed')} · <PortalDate value={stage.completedAt.slice(0, 10)} /></span>}
                       </div>
-                      {stage.customerNote && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-[#51465D]">{stage.customerNote}</p>}
+                      {stage.customerNote && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-body">{stage.customerNote}</p>}
                     </div>
                   </li>
                 );
@@ -409,8 +414,8 @@ export function PortalServicePage() {
         </PortalPanel>
         <PortalPanel title={t('Engagement details')}>
           <dl className="grid grid-cols-2 gap-4 text-sm">
-            <div><dt className="mb-1 text-xs text-[#665D74]">{t('Contract Start')}</dt><dd className="font-semibold"><PortalDate value={service.contractStart} /></dd></div>
-            <div><dt className="mb-1 text-xs text-[#665D74]">{t('Contract End')}</dt><dd className="font-semibold"><PortalDate value={service.contractEnd} /></dd></div>
+            <div><dt className="mb-1 text-xs text-muted">{t('Contract start')}</dt><dd className="font-semibold"><PortalDate value={service.contractStart} /></dd></div>
+            <div><dt className="mb-1 text-xs text-muted">{t('Contract end')}</dt><dd className="font-semibold"><PortalDate value={service.contractEnd} /></dd></div>
           </dl>
         </PortalPanel>
       </div>

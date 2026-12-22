@@ -5,6 +5,14 @@
     <link rel="icon" type="image/png" href="/logo-white.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Shalom Solution | CRM</title>
+    <script>
+      // Opens in the theme this browser last used, before anything is drawn (see src/lib/theme.js).
+      try {
+        var theme = localStorage.getItem('helot-theme');
+        if (theme !== 'light' && theme !== 'dark') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.dataset.theme = theme;
+      } catch (error) { /* The app sets the theme once it loads. */ }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -12,7 +20,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#F8F7FA] text-[#1E1926] antialiased">
+  <body class="bg-canvas text-ink antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

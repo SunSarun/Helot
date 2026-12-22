@@ -5,18 +5,19 @@ import {
   Folder, FolderLock, FolderPlus, Inbox, Pencil, Share2, Upload, UserRoundX, Users, UsersRound,
 } from 'lucide-react';
 import { useCrm } from '../../context/CrmContext';
-import { downloadFile, imageBlob, looksLikeImage, MAX_PREVIEW_BYTES } from '../../lib/crmFiles';
+import { downloadFile, filePayload, imageBlob, looksLikeImage, MAX_PREVIEW_BYTES } from '../../lib/crmFiles';
 import { dateKey, dateLabel, timestampKey } from '../../lib/dates';
 import { ACCESS_LABEL, downloadPath, driveApi, drivePath, fileKind, whereFor } from '../../lib/drive';
+import { startUpload } from '../../lib/uploadProgress';
 import { useWorkspaceData } from '../../lib/useWorkspaceData';
 import { useLanguage } from '../../locales/language';
 import DeleteAction from '../ui/DeleteAction';
 import { Modal, PrimaryButton, SearchInput, SecondaryButton } from '../ui/Primitives';
-import { InlineUploadProgress } from '../ui/UploadProgress';
+import { UploadSpot } from '../ui/UploadProgress';
 import ShareDialog from './ShareDialog';
 
 const FILE_ICONS = { image: FileImage, sheet: FileSpreadsheet, archive: FileArchive, text: FileText, file: File };
-const ICON_BUTTON = 'grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-[#E4E0EC] bg-white text-[#4E465C] transition-colors hover:bg-[#F8F7FA] hover:text-[#1E1926] cursor-pointer';
+const ICON_BUTTON = 'grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line bg-surface text-body transition-colors hover:bg-canvas hover:text-ink cursor-pointer';
 const placeIcon = (place) => (place.id === 'mine' ? FolderLock : place.id === 'shared' ? Share2 : place.id === 'clients'
   ? Contact : place.id === 'team' ? Building2 : place.formerMember ? UserRoundX : UsersRound);
 // What a client sent us comes from its checklist and messages, so it downloads from its own address.
@@ -58,10 +59,10 @@ function NameDialog({ title, initial = '', submitLabel, onClose, onSubmit }) {
   return (
     <Modal open onClose={onClose} title={title}>
       <form onSubmit={submit}>
-        <label htmlFor="drive-name" className="mb-1.5 block text-xs font-semibold text-[#4E465C]">{t('Name')}</label>
+        <label htmlFor="drive-name" className="mb-1.5 block text-xs font-semibold text-body">{t('Name')}</label>
         <input id="drive-name" maxLength={255} value={name} onChange={(event) => setName(event.target.value)} onFocus={selectName}
-          className="w-full rounded-xl border border-[#E5E1ED] bg-[#F8F7FA] px-3.5 py-2.5 text-sm text-[#1E1926] outline-none focus:border-[#401457]/40 focus:bg-white" />
-        {error && <p role="alert" className="mt-2 text-sm font-semibold text-[#A42843]">{t(error)}</p>}
+          className="w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm text-ink outline-none focus:border-brand-border/40 focus:bg-surface" />
+        {error && <p role="alert" className="mt-2 text-sm font-semibold text-danger">{t(error)}</p>}
         <div className="mt-5 flex justify-end gap-2.5">
           <SecondaryButton onClick={onClose}>{t('Cancel')}</SecondaryButton>
           <PrimaryButton type="submit" disabled={!name.trim() || saving}>{submitLabel}</PrimaryButton>
@@ -98,8 +99,8 @@ function ImagePreview({ item, onClose }) {
   return (
     <Modal open onClose={onClose} maxWidth="max-w-3xl" title={item.name} subtitle={item.size}>
       {state.url && <img src={state.url} alt={item.name} className="mx-auto max-h-[65vh] w-auto rounded-xl object-contain" />}
-      {state.failed && <p className="text-sm text-[#766E84]">{t('This file cannot be previewed. Download it instead.')}</p>}
-      {!state.url && !state.failed && <p role="status" className="py-8 text-center text-sm text-[#766E84]">{t('Loading preview…')}</p>}
+      {state.failed && <p className="text-sm text-muted">{t('This file cannot be previewed. Download it instead.')}</p>}
+      {!state.url && !state.failed && <p role="status" className="py-8 text-center text-sm text-muted">{t('Loading preview…')}</p>}
       <div className="mt-5 flex justify-end gap-2.5">
         <SecondaryButton onClick={onClose}>{t('Close')}</SecondaryButton>
         <PrimaryButton onClick={() => downloadFile(source)}><Download size={15} aria-hidden="true" />{t('Download')}</PrimaryButton>
@@ -122,7 +123,7 @@ function Places({ places, current, onOpen }) {
       <label className="block lg:hidden">
         <span className="sr-only">{t('Choose a place')}</span>
         <select value={selected} onChange={(event) => onOpen({ place: event.target.value })}
-          className="w-full rounded-xl border border-[#E5E1ED] bg-white px-3.5 py-2.5 text-sm font-semibold text-[#2D2638]">
+          className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm font-semibold text-ink">
           {groups.map(([heading, items]) => (
             <optgroup key={heading || 'main'} label={heading ? t(heading) : t('Files')}>
               {items.map((place) => <option key={place.id} value={place.id}>{t(place.label)}</option>)}
@@ -133,14 +134,14 @@ function Places({ places, current, onOpen }) {
       <nav aria-label={t('File places')} className="hidden space-y-4 lg:block">
         {groups.map(([heading, items]) => (
           <div key={heading || 'main'} className="space-y-0.5">
-            {heading && <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">{t(heading)}</p>}
+            {heading && <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-faint">{t(heading)}</p>}
             {items.map((place) => {
               const Icon = placeIcon(place);
               const active = selected === place.id;
               return (
                 <button key={place.id} type="button" onClick={() => onOpen({ place: place.id })} aria-current={active ? 'page' : undefined}
                   className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors cursor-pointer ${active
-                    ? 'bg-[#F3ECF8] font-semibold text-[#401457]' : 'text-[#4E465C] hover:bg-[#F8F7FA] hover:text-[#1E1926]'}`}>
+                    ? 'bg-brand-soft font-semibold text-brand-text' : 'text-body hover:bg-canvas hover:text-ink'}`}>
                   <Icon size={16} aria-hidden="true" className="shrink-0" />
                   <span className="truncate">{t(place.label)}</span>
                 </button>
@@ -160,7 +161,7 @@ function ShareChips({ shares }) {
     <p className="mt-1.5 flex flex-wrap items-center gap-1" aria-label={t('Shared with')}>
       {shares.map((share) => (
         <span key={`${share.type}:${share.id}`} className={`inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${share.type === 'client'
-          ? 'bg-[#FDF4E3] text-[#9A6314]' : 'bg-[#F3ECF8] text-[#4F2170]'}`}>
+          ? 'bg-warning-soft text-warning' : 'bg-brand-soft text-brand-text'}`}>
           <Users size={11} aria-hidden="true" className="shrink-0" />
           <span className="truncate">{t(share.label)}{share.access === 'edit' ? ` · ${t('can edit')}` : ''}</span>
         </span>
@@ -173,9 +174,11 @@ function ShareChips({ shares }) {
 // what was shared with the company, to open and download.
 export default function FileBrowser({ place = 'mine', folder = '', onOpen, portal = false }) {
   const { t } = useLanguage();
-  const { notify, refresh, driveUpload } = useCrm();
+  const { notify, refresh } = useCrm();
   const here = folder ? `folder:${folder}` : `place:${place}`;
-  const { data, error, loading, reload } = useWorkspaceData(drivePath({ place, folder }));
+  // Moving to another place or folder keeps the current one on screen until the new one arrives, so the
+  // places and the list never blank out in between.
+  const { data, error, loading, stale, reload } = useWorkspaceData(drivePath({ place, folder }), { keepPrevious: true });
   const [filter, setFilter] = useState({ at: '', text: '' });
   const [dialog, setDialog] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -189,15 +192,17 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
     notify(failure.message, 'error');
   };
 
+  // Files go one after another under one bar that fills once for all of them (lib/uploadProgress.js).
   async function uploadFiles(fileList) {
     const picked = [...(fileList || [])];
     if (!picked.length || !listing?.canEdit || busy) return;
     const where = whereFor(listing);
+    const progress = startUpload('drive', picked);
     setBusy(true);
     let done = 0;
     try {
       for (const file of picked) {
-        const { uploadId } = await driveUpload(file);
+        const { uploadId } = await filePayload(file, progress.step(file));
         await driveApi.addFile(uploadId, where);
         done += 1;
       }
@@ -207,6 +212,7 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
     } finally {
       setBusy(false);
       if (done) reload();
+      progress.end();
     }
   }
 
@@ -234,7 +240,8 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
 
   const query = search.trim().toLowerCase();
   const items = (listing?.items ?? []).filter((item) => !query || nameOf(item).toLowerCase().includes(query));
-  const current = listing?.place || (folder ? '' : place);
+  // A place chosen on the side shows as chosen at once, before its files arrive.
+  const current = stale && !folder ? place : listing?.place || (folder ? '' : place);
   const atTop = listing && !listing.folderId;
   const team = listing?.places.find((entry) => entry.id === listing.place);
   const company = listing?.path.find((crumb) => crumb.place?.startsWith('client:'))?.label || '';
@@ -268,17 +275,17 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
                   const label = crumb.id ? crumb.name : crumb.plain ? crumb.label : t(crumb.label);
                   return (
                     <li key={crumb.id || crumb.place} className="flex min-w-0 items-center gap-1">
-                      {index > 0 && <ChevronRight size={15} aria-hidden="true" className="shrink-0 text-[#8E869C]" />}
-                      {last ? <span aria-current="page" className="font-bold text-[#1E1926] [overflow-wrap:anywhere]">{label}</span> : (
+                      {index > 0 && <ChevronRight size={15} aria-hidden="true" className="shrink-0 text-faint" />}
+                      {last ? <span aria-current="page" className="font-semibold text-ink [overflow-wrap:anywhere]">{label}</span> : (
                         <button type="button" onClick={() => onOpen(crumb.id ? { folder: crumb.id } : { place: crumb.place })}
-                          className="font-semibold text-[#766E84] hover:text-[#401457] hover:underline [overflow-wrap:anywhere] cursor-pointer">{label}</button>
+                          className="font-semibold text-muted hover:text-brand-text hover:underline [overflow-wrap:anywhere] cursor-pointer">{label}</button>
                       )}
                     </li>
                   );
                 })}
               </ol>
             </nav>}
-            {hint && <p className="mt-1 text-xs text-[#766E84]">{hint}</p>}
+            {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:justify-end">
             <SearchInput value={search} onChange={(text) => setFilter({ at: here, text })} placeholder={t('Search this folder')} className="w-full sm:w-52" />
@@ -295,7 +302,7 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
 
       {listing && listing.sharedWith.length > 0 && (
         <div className={`flex gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${clients.length
-          ? 'border-[#F0DDB4] bg-[#FFFBF3] text-[#76480D]' : 'border-[#ECE9F1] bg-[#F8F7FA] text-[#4E465C]'}`}>
+          ? 'border-warning-line bg-warning-softer text-warning-strong' : 'border-line bg-canvas text-body'}`}>
           {clients.length ? <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" /> : <Users size={15} className="mt-0.5 shrink-0" aria-hidden="true" />}
           <p>
             {t('This folder is shared with')}{' '}
@@ -305,9 +312,9 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
         </div>
       )}
 
-      <InlineUploadProgress target="drive" />
+      <UploadSpot target="drive" className="mb-0" innerClassName="pb-4" />
 
-      <section aria-label={t('Files and folders')} aria-busy={loading || busy}
+      <section aria-label={t('Files and folders')} aria-busy={loading || busy} data-stale={stale || undefined}
         onDragOver={(event) => {
           if (!listing?.canEdit || portal || !event.dataTransfer.types.includes('Files')) return;
           event.preventDefault();
@@ -320,10 +327,10 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
           setDragging(false);
           uploadFiles(event.dataTransfer.files);
         }}
-        className={`overflow-hidden rounded-2xl border bg-white transition-shadow ${dragging ? 'border-[#401457] ring-2 ring-[#401457]/30' : 'border-[#ECE9F1]'}`}>
-        {loading && !listing && <p role="status" className="px-5 py-10 text-center text-sm text-[#766E84]">{t('Loading files…')}</p>}
+        className={`files-list overflow-hidden rounded-2xl border bg-surface shadow-card ${dragging ? 'border-brand-border ring-2 ring-brand-border/30' : 'border-line'}`}>
+        {loading && !listing && <p role="status" className="px-5 py-10 text-center text-sm text-muted">{t('Loading files…')}</p>}
         {error && !listing && (
-          <div role="alert" className="px-5 py-10 text-center text-sm text-[#766E84]">
+          <div role="alert" className="px-5 py-10 text-center text-sm text-muted">
             <p>{error.status === 404 ? t('This folder is not available. It may have been deleted, or it is not shared with you.') : t('Files could not be loaded.')}</p>
             <div className="mt-3 flex justify-center gap-2">
               {error.status === 404
@@ -333,32 +340,32 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
           </div>
         )}
         {listing && items.length === 0 && (
-          <p className="px-5 py-10 text-center text-sm text-[#766E84]">
+          <p className="px-5 py-10 text-center text-sm text-muted">
             {empty}
             {listing.canEdit && !portal && !query && <span className="mt-1 block text-xs">{t('You can also drop files here.')}</span>}
           </p>
         )}
         {items.length > 0 && (
           <SelectableList off={portal} rows={items} kind="drive" reload={reload} describe={r => nameOf(r)}>
-            <ul className="divide-y divide-[#F1EFF5]">
+            <ul className="divide-y divide-line-soft">
               {items.map((item) => {
                 const Icon = item.client ? Building2 : item.sent ? Inbox : item.kind === 'folder' ? Folder : FILE_ICONS[fileKind(item.name)];
                 const count = item.itemCount === 1 ? t('1 item') : t`${item.itemCount} items`;
                 const meta = item.client ? `${item.code} · ${count}` : item.kind === 'folder' ? count : item.size;
                 const when = item.sharedBy ? item.sharedAt : item.updatedAt;
                 return (
-                  <li key={item.id} className="flex flex-col gap-2 px-4 py-3 transition-colors hover:bg-[#FAF9FC] sm:flex-row sm:items-center sm:px-5">
+                  <li key={item.id} className="flex flex-col gap-2 px-4 py-3 transition-colors hover:bg-inset sm:flex-row sm:items-center sm:px-5">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <RowCheck row={item} />
-                      <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${item.kind === 'folder' ? 'bg-[#F3ECF8] text-[#5B2B79]' : 'bg-[#F5F4F8] text-[#4E465C]'}`}>
+                      <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${item.kind === 'folder' ? 'bg-brand-soft text-brand-text' : 'bg-tint text-body'}`}>
                         <Icon size={18} aria-hidden="true" />
                       </span>
                       <div className="min-w-0 flex-1">
                         <button type="button" onClick={() => open(item)}
-                          className="max-w-full text-left text-sm font-semibold text-[#1E1926] hover:text-[#401457] hover:underline [overflow-wrap:anywhere] cursor-pointer">
+                          className="max-w-full text-left text-sm font-semibold text-ink hover:text-brand-text hover:underline [overflow-wrap:anywhere] cursor-pointer">
                           {nameOf(item)}
                         </button>
-                        <p className="text-xs text-[#766E84]">
+                        <p className="text-xs text-muted">
                           {meta}
                           {item.source && <> · {item.source === 'document' ? t`For ${t(item.title)} · ${t(item.serviceName)}` : t('Sent in Messages')}</>}
                           {item.sharedBy ? <> · {t`Shared by ${item.sharedBy}`}</>

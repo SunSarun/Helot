@@ -105,6 +105,37 @@ class WorkspaceFlowsTest(unittest.TestCase):
                 conn.execute("DELETE FROM telegram_subscribers WHERE chat_id = ?", (chat,))
             telegram_bot.forget_bot()
 
+    def test_stored_colours_are_palette_tokens(self):
+        from crm import repository
+        tokens = {"bg-brand-soft", "text-brand-text", "bg-teal-soft", "text-teal"}
+        _, admin = self.login()
+        data = self.api("GET", "/bootstrap", cookie=admin)[0]
+        self.assertTrue(data["clients"] and data["services"] and data["activities"])
+        for item in data["clients"] + data["activities"]:
+            self.assertLessEqual({item["avatarBg"], item["avatarText"]}, tokens, item["id"])
+        for item in data["services"]:
+            self.assertLessEqual({item["badgeBg"], item["badgeText"]}, tokens, item["id"])
+
+        # Rows stored by older versions carry hex classes: the one-time step renames them.
+        legacy = {"plum": ("bg-[#F3ECF8]", "text-[#4F2170]"), "teal": ("bg-[#E6F4F2]", "text-[#0F6B66]"),
+                  "amber": ("bg-[#FDF2DC]", "text-[#9A6314]"), "other": ("bg-[#123456]", "text-[#654321]")}
+        ids = [f"ACT-palette-{name}" for name in legacy]
+        with database.get_connection() as conn:
+            for id_, (bg, text) in zip(ids, legacy.values()):
+                conn.execute("""
+                    INSERT INTO activities (id, initials, avatar_bg, avatar_text, text, target, time)
+                    VALUES (?, 'PT', ?, ?, 'Palette check', '', '')
+                """, (id_, bg, text))
+            repository.use_palette_tokens(conn)
+            rows = conn.execute("SELECT id, avatar_bg, avatar_text FROM activities WHERE id = ANY(?)", (ids,)).fetchall()
+            conn.execute("DELETE FROM activities WHERE id = ANY(?)", (ids,))
+        self.assertEqual({r["id"]: (r["avatar_bg"], r["avatar_text"]) for r in rows}, {
+            "ACT-palette-plum": ("bg-brand-soft", "text-brand-text"),
+            "ACT-palette-teal": ("bg-teal-soft", "text-teal"),
+            "ACT-palette-amber": ("bg-warning-soft", "text-warning"),
+            "ACT-palette-other": ("bg-brand-soft", "text-brand-text"),
+        })
+
     def test_project_cookie_rename_preserves_previous_sessions(self):
         _, cookie = self.login()
         self.assertTrue(cookie.startswith("helot_session="))

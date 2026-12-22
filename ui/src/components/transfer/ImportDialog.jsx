@@ -121,126 +121,126 @@ export default function ImportDialog({ kind, onClose, onImported }) {
             onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
             onDragLeave={() => setDragging(false)}
             onDrop={(event) => { event.preventDefault(); setDragging(false); if (!busy) check(event.dataTransfer.files?.[0]); }}
-            className={`rounded-2xl border-2 border-dashed px-5 py-7 text-center transition-colors ${dragging ? 'border-[#401457] bg-[#F3ECF8]' : 'border-[#E4E0EC] bg-[#FAF9FC]'}`}
+            className={`rounded-2xl border-2 border-dashed px-5 py-7 text-center transition-colors ${dragging ? 'border-brand-border bg-brand-soft' : 'border-line bg-inset'}`}
           >
             {stage === 'checking' ? (
-              <p className="flex items-center justify-center gap-2 text-sm font-semibold text-[#4F2170]" role="status">
+              <p className="flex items-center justify-center gap-2 text-sm font-semibold text-brand-text" role="status">
                 <LoaderCircle size={18} className="animate-spin" aria-hidden="true" />{t('Checking the file…')}
               </p>
             ) : (
               <>
-                <Upload size={22} className="mx-auto text-[#5B2B79]" aria-hidden="true" />
-                <p className="mt-2 text-sm font-semibold text-[#1E1926]">{t('Drop an Excel or CSV file here')}</p>
-                <p className="mt-0.5 text-xs text-[#766E84]">{t('Up to 2,000 rows and 10 MB. The first sheet is read.')}</p>
+                <Upload size={22} className="mx-auto text-brand-text" aria-hidden="true" />
+                <p className="mt-2 text-sm font-semibold text-ink">{t('Drop an Excel or CSV file here')}</p>
+                <p className="mt-0.5 text-xs text-muted">{t('Up to 2,000 rows and 10 MB. The first sheet is read.')}</p>
                 <PrimaryButton className="mt-4" onClick={() => picker.current?.click()}>{t('Choose file')}</PrimaryButton>
               </>
             )}
           </div>
           {problem && (
-            <p role="alert" className="flex items-start gap-2 rounded-xl border border-[#F4C4CF] bg-[#FCE9ED] px-3.5 py-2.5 text-sm text-[#A42843]">
+            <p role="alert" className="flex items-start gap-2 rounded-xl border border-danger-line bg-danger-soft px-3.5 py-2.5 text-sm text-danger">
               <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />{t(problem)}
             </p>
           )}
           <section aria-labelledby="import-columns">
             <div className="flex flex-wrap items-end justify-between gap-2">
               <div>
-                <h3 id="import-columns" className="text-sm font-bold text-[#1E1926]">{t('Columns')}</h3>
-                <p className="text-xs text-[#766E84]">{t('Put the column names in the first row, in any order. Other columns are ignored.')}</p>
+                <h3 id="import-columns" className="text-sm font-semibold text-ink">{t('Columns')}</h3>
+                <p className="text-xs text-muted">{t('Put the column names in the first row, in any order. Other columns are ignored.')}</p>
               </div>
               <div className="flex gap-2">
                 <SecondaryButton className="!px-3 !py-1.5 text-xs" onClick={() => template('xlsx')}><FileSpreadsheet size={14} aria-hidden="true" />{t('Excel template')}</SecondaryButton>
                 <SecondaryButton className="!px-3 !py-1.5 text-xs" onClick={() => template('csv')}><FileText size={14} aria-hidden="true" />{t('CSV template')}</SecondaryButton>
               </div>
             </div>
-            <dl className="mt-3 divide-y divide-[#F1EFF5] rounded-xl border border-[#ECE9F1]">
+            <dl className="mt-3 divide-y divide-line-soft rounded-xl border border-line">
               {fields.map((field) => (
                 <div key={field.key} className="grid gap-1 px-3.5 py-2 sm:grid-cols-[12rem_minmax(0,1fr)] sm:gap-3">
-                  <dt className="text-sm font-semibold text-[#1E1926]">
+                  <dt className="text-sm font-semibold text-ink">
                     {field.header}
-                    {field.required && <span className="ml-1.5 rounded bg-[#F3ECF8] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#5B2B79]">{t('Required')}</span>}
+                    {field.required && <span className="ml-1.5 rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-text">{t('Required')}</span>}
                   </dt>
-                  <dd className="text-xs leading-5 text-[#766E84]">
+                  <dd className="text-xs leading-5 text-muted">
                     {[t(field.header) !== field.header && t(field.header), field.hint && t(field.hint)].filter(Boolean).join(' · ')}
                   </dd>
                 </div>
               ))}
             </dl>
-            {spec.note && <p className="mt-2 text-xs text-[#766E84]">{t(spec.note)}</p>}
+            {spec.note && <p className="mt-2 text-xs text-muted">{t(spec.note)}</p>}
           </section>
         </div>
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="min-w-0 truncate text-sm font-semibold text-[#1E1926]" title={file.name}>{file.name}</p>
+            <p className="min-w-0 truncate text-sm font-semibold text-ink" title={file.name}>{file.name}</p>
             <button type="button" disabled={busy} onClick={() => { setResult(null); setFile(null); setStage('pick'); }}
-              className="text-sm font-semibold text-[#5B2B79] hover:text-[#401457] disabled:opacity-50 cursor-pointer">{t('Choose another file')}</button>
+              className="text-sm font-semibold text-brand-text hover:text-brand-text disabled:opacity-50 cursor-pointer">{t('Choose another file')}</button>
           </div>
           <ul className="grid grid-cols-3 gap-2" aria-label={t('Check results')}>
-            {[['ready', 'Ready to import', 'text-[#1E6F43]'], ['duplicate', 'Already in the CRM', 'text-[#4E465C]'], ['error', 'Need fixing', 'text-[#A42843]']].map(([id, label, tone]) => (
-              <li key={id} className="rounded-xl border border-[#ECE9F1] bg-[#FAF9FC] px-3 py-2.5">
+            {[['ready', 'Ready to import', 'text-success'], ['duplicate', 'Already in the CRM', 'text-body'], ['error', 'Need fixing', 'text-danger']].map(([id, label, tone]) => (
+              <li key={id} className="rounded-xl border border-line bg-inset px-3 py-2.5">
                 <p className={`text-xl font-bold tabular-nums ${tone}`}>{result.counts[id]}</p>
-                <p className="text-xs text-[#766E84]">{t(label)}</p>
+                <p className="text-xs text-muted">{t(label)}</p>
               </li>
             ))}
           </ul>
           {file.ignored.length > 0 && (
-            <p className="text-xs text-[#766E84]">{t`Not imported, because the CRM does not use them: ${listText(file.ignored, language)}.`}</p>
+            <p className="text-xs text-muted">{t`Not imported, because the CRM does not use them: ${listText(file.ignored, language)}.`}</p>
           )}
           {filters.length > 1 && (
             <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('Show rows')}>
               {filters.map(([id, label]) => (
                 <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer ${filter === id ? 'bg-[#401457] text-white' : 'border border-[#E4E0EC] bg-white text-[#4E465C] hover:bg-[#F8F7FA]'}`}>
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer ${filter === id ? 'bg-brand text-white' : 'border border-line bg-surface text-body hover:bg-canvas'}`}>
                   {label}
                 </button>
               ))}
             </div>
           )}
-          <div className="max-h-[38vh] overflow-auto rounded-xl border border-[#ECE9F1]">
+          <div className="max-h-[38vh] overflow-auto rounded-xl border border-line">
             <table className="w-full border-collapse text-left text-sm">
-              <thead className="sticky top-0 bg-white">
-                <tr className="border-b border-[#ECE9F1] text-[11px] font-semibold uppercase tracking-wider text-[#8E869C]">
+              <thead className="sticky top-0 bg-surface">
+                <tr className="border-b border-line text-[11px] font-semibold uppercase tracking-wider text-faint">
                   <th scope="col" className="px-3 py-2">{t('Row')}</th>
                   <th scope="col" className="px-3 py-2">{t('Record')}</th>
                   <th scope="col" className="px-3 py-2">{t('Result')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#F1EFF5]">
+              <tbody className="divide-y divide-line-soft">
                 {shown.slice(0, SHOWN_ROWS).map((item) => (
                   <tr key={item.row} className="align-top">
-                    <td className="px-3 py-2 tabular-nums text-[#766E84]">{item.row}</td>
-                    <td className="max-w-[16rem] break-words px-3 py-2 text-[#1E1926]">{item.label || '—'}</td>
+                    <td className="px-3 py-2 tabular-nums text-muted">{item.row}</td>
+                    <td className="max-w-[16rem] break-words px-3 py-2 text-ink">{item.label || '—'}</td>
                     <td className="px-3 py-2">
                       <StatusBadge label={RESULT[item.status].label} variant={RESULT[item.status].variant} />
-                      {item.message && <p className="mt-1 text-xs leading-5 text-[#4E465C]">{importMessage(item, { t, language, formatDate })}</p>}
+                      {item.message && <p className="mt-1 text-xs leading-5 text-body">{importMessage(item, { t, language, formatDate })}</p>}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          {shown.length > SHOWN_ROWS && <p className="text-xs text-[#766E84]">{t`Showing the first ${SHOWN_ROWS} of ${shown.length} rows.`}</p>}
+          {shown.length > SHOWN_ROWS && <p className="text-xs text-muted">{t`Showing the first ${SHOWN_ROWS} of ${shown.length} rows.`}</p>}
           {(spec.options || []).length > 0 && (
-            <fieldset className="space-y-2.5 rounded-xl border border-[#ECE9F1] px-3.5 py-3">
-              <legend className="px-1 text-xs font-semibold text-[#4E465C]">{t('When importing')}</legend>
+            <fieldset className="space-y-2.5 rounded-xl border border-line px-3.5 py-3">
+              <legend className="px-1 text-xs font-semibold text-body">{t('When importing')}</legend>
               {spec.options.map((option) => (
-                <label key={option.key} className="flex items-start gap-2.5 text-sm text-[#1E1926] cursor-pointer">
-                  <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[#401457]" checked={options[option.key]} disabled={busy}
+                <label key={option.key} className="flex items-start gap-2.5 text-sm text-ink cursor-pointer">
+                  <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand" checked={options[option.key]} disabled={busy}
                     onChange={(event) => setOptions((current) => ({ ...current, [option.key]: event.target.checked }))} />
                   <span>
                     {t(option.label)}
-                    {option.hint && <span className="block text-xs text-[#766E84]">{t(option.hint)}</span>}
+                    {option.hint && <span className="block text-xs text-muted">{t(option.hint)}</span>}
                   </span>
                 </label>
               ))}
             </fieldset>
           )}
           {problem && (
-            <p role="alert" className="flex items-start gap-2 rounded-xl border border-[#F4C4CF] bg-[#FCE9ED] px-3.5 py-2.5 text-sm text-[#A42843]">
+            <p role="alert" className="flex items-start gap-2 rounded-xl border border-danger-line bg-danger-soft px-3.5 py-2.5 text-sm text-danger">
               <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />{t(problem)}
             </p>
           )}
-          <div className="flex flex-col-reverse gap-2 border-t border-[#ECE9F1] pt-4 sm:flex-row sm:items-center sm:justify-end">
+          <div className="flex flex-col-reverse gap-2 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-end">
             <SecondaryButton disabled={busy} onClick={onClose}>{t('Cancel')}</SecondaryButton>
             <PrimaryButton disabled={busy || !result.counts.ready} onClick={save}>
               {stage === 'importing' ? t('Importing…') : result.counts.ready === 1 ? t('Import 1 row') : t`Import ${result.counts.ready} rows`}

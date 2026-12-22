@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ACCESS_ROLES } from '../data/accessRoles';
 import { downloadFile, filePayload, inlineFilePayload } from '../lib/crmFiles';
+import { startUpload } from '../lib/uploadProgress';
 import { lockChanges, requestWorkspace as request } from '../lib/workspaceApi';
+import { clearWorkspaceCache } from '../lib/useWorkspaceData';
 import { isTelegramApp } from '../lib/telegramWebApp';
 import { useBackendStatus } from './useBackendStatus';
 
@@ -36,25 +38,19 @@ export function CrmProvider({ children }) {
   const [toasts, setToasts] = useState([]);
   const [modalState, setModalState] = useState({ type: null, payload: null });
   const [saving, setSaving] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(null);
-  // Upload spots on screen that show their own progress bar (see InlineUploadProgress).
-  const [inlineUploads, setInlineUploads] = useState([]);
-  const showUploadAt = useCallback((target) => {
-    setInlineUploads((list) => [...list, target]);
-    return () => setInlineUploads((list) => {
-      const index = list.indexOf(target);
-      return index < 0 ? list : [...list.slice(0, index), ...list.slice(index + 1)];
-    });
-  }, []);
   const mutation = useRef(false);
   const revision = useRef(0);
   const timers = useRef(new Map());
   const previousBackendStatus = useRef('checking');
 
+  // A dismissed toast is marked leaving, slides out (.toast-leave in index.css), then goes.
   const dismissToast = useCallback((id) => {
     clearTimeout(timers.current.get(id));
-    timers.current.delete(id);
-    setToasts((previous) => previous.filter((toast) => toast.id !== id));
+    setToasts((previous) => previous.map((toast) => (toast.id === id ? { ...toast, leaving: true } : toast)));
+    timers.current.set(id, setTimeout(() => {
+      timers.current.delete(id);
+      setToasts((previous) => previous.filter((toast) => toast.id !== id));
+    }, 180));
   }, []);
 
   const notify = useCallback((message, tone = 'success') => {
@@ -67,6 +63,7 @@ export function CrmProvider({ children }) {
   const openModal = useCallback((type, payload = null) => setModalState({ type, payload }), []);
 
   const clearSession = useCallback(() => {
+    clearWorkspaceCache();
     setWorkspace(emptyWorkspace);
     closeModal();
   }, [closeModal]);
@@ -144,6 +141,7 @@ export function CrmProvider({ children }) {
     revision.current += 1;
     const result = await request(path, 'POST', data);
     revision.current += 1;
+    clearWorkspaceCache();
     setWorkspace(result);
     setConnection('ready');
     return result.user;
@@ -174,15 +172,19 @@ export function CrmProvider({ children }) {
     }
   };
 
-  // Streams a picked file before the request that attaches it. `target` names the record or
-  // form the file belongs to, so that spot can show its own progress bar too.
-  const upload = async (file, target = '') => {
-    if (!file) return {};
-    setUploadProgress({ name: file.name, percent: 0, target });
+  // A change that may carry a picked file: the file streams first (POST /api/uploads), then the request names
+  // its upload ID. `target` is the record or form the file is for, where its progress shows
+  // (lib/uploadProgress.js); the bar stays up until the change is saved, not just until the bytes are sent.
+  const changeWithFile = async (target, file, path, method, fields, message) => {
+    let progress = null;
     try {
-      return await filePayload(file, (share) => setUploadProgress({ name: file.name, percent: Math.round(share * 100), target }));
+      return await change(path, method, async () => {
+        if (!file) return fields;
+        progress = startUpload(target, [file]);
+        return { ...fields, ...await filePayload(file, progress.step(file)) };
+      }, message);
     } finally {
-      setUploadProgress(null);
+      progress?.end();
     }
   };
 
@@ -261,19 +263,11 @@ export function CrmProvider({ children }) {
       deleteRecord: (module, id, message) => add(`${module}/${encodeURIComponent(id)}/delete`, {}, message),
       deleteServiceRequest: (id) => add(`portal/service-requests/${encodeURIComponent(id)}/delete`, {}, 'Request deleted.'),
       declineServiceRequest: (id, response) => add(`service-requests/${encodeURIComponent(id)}/decline`, { response }, 'Request declined.'),
-      addDocument: ({ file, ...form }) => change('/documents', 'POST', async () => ({
-        ...form, ...await upload(file, 'document-form'),
-      }), 'Document saved.'),
-      updateDocument: (id, { file, ...form }) => change(`/documents/${id}`, 'PATCH', async () => ({
-        ...form, ...await upload(file, 'document-form'),
-      }), 'Document updated.'),
-      // Files: streams one file and returns its upload ID; progress shows where `target` is on screen.
-      driveUpload: (file) => upload(file, 'drive'),
-      uploadPortalDocument: (id, file) => change(`/portal/documents/${encodeURIComponent(id)}`, 'POST', () => upload(file, id),
+      // The Add a document window shows its upload at 'document-form'; a document's own file, at its ID.
+      addDocument: ({ file, ...form }) => changeWithFile('document-form', file, '/documents', 'POST', form, 'Document saved.'),
+      updateDocument: (id, { file, ...form }) => changeWithFile(id, file, `/documents/${id}`, 'PATCH', form, 'Document updated.'),
+      uploadPortalDocument: (id, file) => changeWithFile(id, file, `/portal/documents/${encodeURIComponent(id)}`, 'POST', {},
         'Document uploaded. Our team will review it shortly.'),
-      uploadProgress,
-      inlineUploads,
-      showUploadAt,
       downloadDocument: (id) => downloadFile(`/documents/${encodeURIComponent(id)}/attachment`),
       addTask: (form) => add('tasks', form, 'Task assigned.'),
       updateTask: (id, form) => update('tasks', id, form, 'Task updated.'),
@@ -305,6 +299,7 @@ export function CrmProvider({ children }) {
         const result = await request('/telegram/app/session', 'POST', { initData });
         revision.current += 1;
         if (!result.linked) return { linked: false, firstName: result.firstName };
+        clearWorkspaceCache();
         setWorkspace(result);
         setConnection('ready');
         return { linked: true, user: result.user };

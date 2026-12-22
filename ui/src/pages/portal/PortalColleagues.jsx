@@ -8,7 +8,7 @@ import { AvatarMonogram, Modal, PrimaryButton, SecondaryButton, StatusBadge } fr
 import RowMenu from '../../components/ui/RowMenu';
 
 const path = '/portal/colleagues';
-const menuItem = 'w-full px-3.5 py-2 text-left text-xs font-medium text-[#1E1926] hover:bg-[#F8F7FA] cursor-pointer';
+const menuItem = 'w-full px-3.5 py-2 text-left text-xs font-medium text-ink hover:bg-canvas cursor-pointer';
 const inviteUrl = (token) => `${window.location.origin}/registration?invite=${encodeURIComponent(token)}`;
 
 // The one-time link for a colleague, ready to copy and send.
@@ -25,9 +25,9 @@ function InvitationLink({ invitation, onClose }) {
   }
   return (
     <div className="space-y-4">
-      <p className="text-sm text-[#665D74]">{t`Share this one-time link with ${invitation.email}. It expires after seven days.`}</p>
+      <p className="text-sm text-muted">{t`Share this one-time link with ${invitation.email}. It expires after seven days.`}</p>
       <input readOnly value={invitation.url} aria-label={t('Invitation link')} onFocus={(event) => event.target.select()}
-        className="w-full rounded-lg border border-[#E5E1ED] bg-[#F8F7FA] px-3 py-2.5 text-sm" />
+        className="w-full rounded-lg border border-line bg-canvas px-3 py-2.5 text-sm" />
       <div className="flex justify-end gap-2">
         <SecondaryButton onClick={onClose}>{t('Close')}</SecondaryButton>
         <PrimaryButton onClick={copy}><Copy size={15} aria-hidden="true" />{t('Copy link')}</PrimaryButton>
@@ -62,7 +62,7 @@ function InviteDialog({ onClose, onInvited }) {
     <Modal open onClose={() => !busy && onClose()} title={t(invitation ? 'Invitation ready' : 'Invite a colleague')}>
       {invitation ? <InvitationLink invitation={invitation} onClose={onClose} /> : (
         <form onSubmit={submit} className="space-y-4">
-          <p className="text-sm text-[#665D74]">{t('They join as a user: they see your company’s services, documents, invoices and messages.')}</p>
+          <p className="text-sm text-muted">{t('They join as a user: they see your company’s services, documents, invoices and messages.')}</p>
           <label className="auth-field">{t('Full name')}
             <input required maxLength={120} autoComplete="off" value={form.name} disabled={busy}
               onChange={(event) => setForm({ ...form, name: event.target.value })} />
@@ -71,7 +71,7 @@ function InviteDialog({ onClose, onInvited }) {
             <input required type="email" maxLength={254} autoComplete="off" value={form.email} disabled={busy}
               onChange={(event) => setForm({ ...form, email: event.target.value })} />
           </label>
-          {failure && <p role="alert" className="text-sm text-[#A42843]">{t(failure)}</p>}
+          {failure && <p role="alert" className="text-sm text-danger">{t(failure)}</p>}
           <div className="flex justify-end gap-2">
             <SecondaryButton onClick={onClose} disabled={busy}>{t('Cancel')}</SecondaryButton>
             <PrimaryButton type="submit" disabled={busy}>{t(busy ? 'Please wait…' : 'Create invitation')}</PrimaryButton>
@@ -151,15 +151,15 @@ export default function PortalColleagues() {
 
   return (
     <div className="space-y-4">
-      {loading && !data && <p role="status" className="text-sm text-[#665D74]">{t('Loading…')}</p>}
+      {loading && !data && <p role="status" className="text-sm text-muted">{t('Loading…')}</p>}
       {error && (
-        <p role="alert" className="text-sm text-[#A42843]">
+        <p role="alert" className="text-sm text-danger">
           {t(error.message)} <SecondaryButton onClick={reload}>{t('Retry')}</SecondaryButton>
         </p>
       )}
       {data && <>
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="min-w-0 flex-1 basis-64 text-sm text-[#665D74]">
+          <p className="min-w-0 flex-1 basis-64 text-sm text-muted">
             {manage ? t('You are the admin, because you are your company’s primary contact. Invite colleagues here; they join as users.')
               : data.adminName ? t`${data.adminName} is your company’s admin and invites colleagues. Ask them to add someone.`
                 : t('Your company has no admin yet. Ask our team to make your primary contact’s login the admin.')}
@@ -171,23 +171,23 @@ export default function PortalColleagues() {
           )}
         </div>
         {manage && data.members.length >= data.limit && (
-          <p className="text-xs text-[#9A6314]">{t('Your company has reached the limit of 50 portal logins. Ask our team for help.')}</p>
+          <p className="text-xs text-warning">{t('Your company has reached the limit of 50 portal logins. Ask our team for help.')}</p>
         )}
-        {failure && <p role="alert" className="text-sm text-[#A42843]">{t(failure)}</p>}
-        <ul className="divide-y divide-[#F1EFF5]" aria-label={t('Colleagues')}>
+        {failure && <p role="alert" className="text-sm text-danger">{t(failure)}</p>}
+        <ul className="divide-y divide-line-soft" aria-label={t('Colleagues')}>
           {data.members.map((member) => (
             <li key={member.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
               <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
                 <AvatarMonogram initials={member.initials} src={member.photo} size="circle"
-                  bg={member.status === 'Active' ? 'bg-[#E6F4EC]' : 'bg-[#F1EFF5]'}
-                  text={member.status === 'Active' ? 'text-[#1E6F43]' : 'text-[#625A70]'} />
+                  bg={member.status === 'Active' ? 'bg-success-soft' : 'bg-tint'}
+                  text={member.status === 'Active' ? 'text-success' : 'text-muted'} />
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="text-sm font-semibold text-[#1E1926] [overflow-wrap:anywhere]">{member.name}</span>
-                    {member.you && <span className="text-xs text-[#766E84]">{t('(you)')}</span>}
+                    <span className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">{member.name}</span>
+                    {member.you && <span className="text-xs text-muted">{t('(you)')}</span>}
                   </p>
-                  <p className="text-xs text-[#766E84] [overflow-wrap:anywhere]">{member.email}</p>
-                  {manage && <p className="text-xs text-[#8E869C]">{signIn(member)}</p>}
+                  <p className="text-xs text-muted [overflow-wrap:anywhere]">{member.email}</p>
+                  {manage && <p className="text-xs text-faint">{signIn(member)}</p>}
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -204,7 +204,7 @@ export default function PortalColleagues() {
                     {member.status === 'Inactive' ? (
                       <button type="button" className={menuItem} disabled={busy} onClick={() => turnOn(member)}>{t('Turn sign-in back on')}</button>
                     ) : (
-                      <button type="button" className={`${menuItem} text-[#A42843]!`} disabled={busy} onClick={() => setConfirming({ kind: 'off', member })}>
+                      <button type="button" className={`${menuItem} text-danger!`} disabled={busy} onClick={() => setConfirming({ kind: 'off', member })}>
                         {t(member.status === 'Invited' ? 'Cancel invitation' : 'Turn off sign-in')}
                       </button>
                     )}
@@ -225,8 +225,8 @@ export default function PortalColleagues() {
       {question && (
         <Modal open onClose={() => !busy && setConfirming(null)} title={question.title} maxWidth="max-w-md">
           <div className="space-y-4">
-            <p className="text-sm text-[#665D74]">{question.text}</p>
-            {failure && <p role="alert" className="text-sm text-[#A42843]">{t(failure)}</p>}
+            <p className="text-sm text-muted">{question.text}</p>
+            {failure && <p role="alert" className="text-sm text-danger">{t(failure)}</p>}
             <div className="flex flex-wrap justify-end gap-2">
               <SecondaryButton onClick={() => setConfirming(null)} disabled={busy}>{t('Cancel')}</SecondaryButton>
               <PrimaryButton onClick={question.run} disabled={busy}>{t(busy ? 'Please wait…' : question.action)}</PrimaryButton>

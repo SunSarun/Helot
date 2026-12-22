@@ -4,9 +4,9 @@ This guide describes the production-shaped Compose stack for **preview and deplo
 
 ## Local production-shaped preview
 
-The default stack runs the API, PostgreSQL, and authenticated Redis. PostgreSQL and Redis are private to Docker networks. The API binds to `127.0.0.1:5001`; the optional nginx UI binds to `127.0.0.1:8080`. Local preview currently uses the Docker UI on `127.0.0.1:80`.
+The default stack runs the API, PostgreSQL, and authenticated Redis. PostgreSQL and Redis are private to Docker networks. The API binds to `127.0.0.1:5001` (`HELOT_API_BIND`, `HELOT_API_PORT`); the optional nginx UI binds to `127.0.0.1:8080`. Local preview currently uses the Docker UI on `127.0.0.1:80`.
 
-Set strong, unique `POSTGRES_PASSWORD` and `REDIS_PASSWORD` values in the ignored root `.env`. Keep them out of Git, logs, screenshots, and support tickets. If you reuse the existing PostgreSQL volume, its original database password must remain the value in `.env`; changing the variable does not rotate the password inside an initialized database.
+Every setting lives in the ignored root `.env`: copy `.env.example`, which lists them all with their defaults, to `.env` and set strong, unique `POSTGRES_PASSWORD` and `REDIS_PASSWORD` values. Keep them out of Git, logs, screenshots, and support tickets. If you reuse the existing PostgreSQL volume, its original database password must remain the value in `.env`; changing the variable does not rotate the password inside an initialized database.
 
 Create the host folder for uploaded files before the first start. The API container stores every new file there (mounted at `/app/data`) and refuses to start if the folder is missing, rather than letting Docker create a root-owned one. The API runs as UID 1000, so the folder must be writable by that user (the first account on most Linux hosts):
 
@@ -94,7 +94,7 @@ docker compose -f compose.run.yml --profile mail up -d stalwart
 
 Open the [local Stalwart setup wizard](http://127.0.0.1:8082/admin/). On the first start, Stalwart prints a temporary administrator password to its container output. Retrieve it from `docker compose -f compose.run.yml --profile mail logs stalwart` in a private terminal. Complete the wizard with your chosen hostname and mail domain, select console logging for Docker, and create a dedicated mailbox for the CRM. Use manual DNS in a local preview. The `stalwart_config` and `stalwart_data` volumes hold configuration and mail data. See the [official Docker setup](https://stalw.art/docs/install/platform/docker/).
 
-The setup HTTP port defaults to loopback 8082. The HTTPS administration port defaults to loopback 8443. If you use the mapped HTTPS port for normal WebUI sign-in, configure Stalwart’s external URL for that hostname and port. SMTP is reachable on the Compose network. For public mail service, configure the domain, trusted certificates, DNS records and public ports as described in the [Stalwart documentation](https://stalw.art/docs/install/platform/docker/).
+The setup HTTP port defaults to loopback 8082 and the HTTPS administration port to loopback 8443 (`HELOT_STALWART_BIND`, `HELOT_STALWART_SETUP_PORT`, `HELOT_STALWART_HTTPS_PORT`). If you use the mapped HTTPS port for normal WebUI sign-in, configure Stalwart’s external URL for that hostname and port. SMTP is reachable on the Compose network. For public mail service, configure the domain, trusted certificates, DNS records and public ports as described in the [Stalwart documentation](https://stalw.art/docs/install/platform/docker/).
 
 Configure the CRM backend with these settings in its environment. Compose passes them to `core-system` only. For local Compose, use the ignored root `.env` and recreate the API container after changing the values (`docker compose up -d core-system`).
 
@@ -106,7 +106,7 @@ Configure the CRM backend with these settings in its environment. Compose passes
 | `HELOT_STALWART_SMTP_PASSWORD` | Password for the dedicated CRM mailbox |
 | `HELOT_STALWART_SMTP_CA_PEM` | Optional trusted CA certificate in PEM format for a privately issued server certificate |
 
-In the CRM, open **Settings → Mailbox server (Stalwart)**, save the mailbox username and sender email, then select **Check connection**. The check verifies the TLS certificate and authenticates with SMTP. It stops after authentication. The backend stores the SMTP password in its environment and the mailbox username and sender address in PostgreSQL. Stalwart is the only mail service for Email campaigns. **Send email** sends one plain-text message per pending recipient, with the campaign name as the subject, and saves each delivery as it succeeds, so a repeated send never emails anyone twice. It opens one authenticated SMTP session for the campaign, using TLS or STARTTLS with certificate verification. Messages come from the saved sender email, with a Message-ID on the sender’s domain, and each one is addressed to exactly one recipient. A refused recipient stays Pending. A dropped connection leaves that recipient Pending and reconnects for the next one. A rejected login, an untrusted certificate, an unreachable server or a refused sender address stops the send with an explanation.
+In the CRM, open **Settings → Email server**, save the mailbox username and sender email, then select **Check connection**. The check verifies the TLS certificate and authenticates with SMTP. It stops after authentication. The backend stores the SMTP password in its environment and the mailbox username and sender address in PostgreSQL. Stalwart is the only mail service for Email campaigns. **Send email** sends one plain-text message per pending recipient, with the campaign name as the subject, and saves each delivery as it succeeds, so a repeated send never emails anyone twice. It opens one authenticated SMTP session for the campaign, using TLS or STARTTLS with certificate verification. Messages come from the saved sender email, with a Message-ID on the sender’s domain, and each one is addressed to exactly one recipient. A refused recipient stays Pending. A dropped connection leaves that recipient Pending and reconnects for the next one. A rejected login, an untrusted certificate, an unreachable server or a refused sender address stops the send with an explanation.
 
 To reach outside inboxes such as Gmail, Stalwart needs a real mail domain with MX, SPF, DKIM and DMARC records, and outbound port 25. Many home and office internet connections block port 25. In that case, configure Stalwart to relay outgoing mail through an SMTP relay provider. Without this, messages may be refused or land in spam even when the CRM reports them as sent.
 
@@ -147,6 +147,6 @@ The UI's nginx sends `Content-Security-Policy: frame-ancestors 'self' https://we
 
 ## Frontend development
 
-Use `npm run dev` in `ui/` for frontend development. The Vite proxy defaults to `http://127.0.0.1:5001`. Use `VITE_API_TARGET` to point it to another local API.
+Use `npm run dev` in `ui/` for frontend development. The Vite proxy defaults to `http://127.0.0.1:5001`. Set `VITE_API_TARGET` in the root `.env` (or the shell) to point it to another local API.
 
 See the [system design](system_design.md) for configuration and operational constraints and the [database guide](../database/README.md) for preview seeding.

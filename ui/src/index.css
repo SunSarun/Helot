@@ -1,27 +1,169 @@
 @import "tailwindcss";
 @import "./appearance.css";
 
-@theme {
+@theme static {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --color-plum-950: #2C0B3F;
-  --color-plum-900: #3F1458;
-  --color-plum-800: #4C1A69;
-  --color-plum-700: #5E257E;
-  --color-plum-100: #F3ECF8;
-  --color-plum-50: #F8F5FB;
-  --color-canvas: #F8F7FA;
-  --color-teal-700: #0F6B66;
+  /* Corners: cards and dialogs 12px, fields and tiles 10px, buttons 8px. One soft shadow for cards. */
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
+  --shadow-card: 0 1px 2px rgb(32 12 46 / 0.05);
+  /* The colour palette. Light values here, dark values in appearance.css. Values come from OKLCH:
+     brand plum #401457 (hue 311), warm porcelain neutrals, a gold accent and status hues tuned to
+     them; every text colour meets WCAG AA on the backgrounds it is used on. Tailwind's own palette
+     is off, so use these names only (bg-surface, text-muted, border-line, bg-brand, text-danger…). */
+  --color-*: initial;
+  --color-white: #FFFFFF;
+  --color-black: #000000;
+  /* Neutrals: page, cards, inset panels, fills, form fields, lines, and text from strongest to faintest. */
+  --color-canvas: #F8F5F2;
+  --color-surface: #FFFFFF;
+  --color-inset: #FCFAF8;
+  --color-tint: #F2EFEA;
+  --color-tint-strong: #EBE6E1;
+  --color-field: #FFFFFF;
+  --color-line-soft: #F1EDE9;
+  --color-line: #E6E1DB;
+  --color-line-strong: #D5CFC7;
+  --color-ink: #201825;
+  --color-body: #493F50;
+  --color-muted: #655D6B;
+  --color-faint: #746D79;
+  --color-placeholder: #8F8A93;
+  /* Brand plum: solid fills, brand text and outlines, soft tints, the brighter plum for marks and charts, focus rings. */
+  --color-brand: #401457;
+  --color-brand-hover: #300E43;
+  --color-brand-strong: #250A34;
+  --color-brand-text: #4C1E66;
+  --color-brand-border: #401457;
+  --color-brand-soft: #F4EBFA;
+  --color-brand-softer: #FAF5FD;
+  --color-brand-line: #DCC8EA;
+  --color-brand-bright: #8D54B1;
+  --color-focus: #8C56AD;
+  --color-on-brand-muted: #E7D7F2;
+  /* Gold accent: sidebar badges and the current page marker. */
+  --color-gold: #ECB84E;
+  --color-on-gold: #2C1D36;
+  --color-gold-text: #865812;
+  --color-gold-soft: #FEF3DA;
+  /* Status: text, soft background, line and solid mark for each meaning; teal-strong takes white text. */
+  --color-success: #1D6E42;
+  --color-success-soft: #E2F6E8;
+  --color-success-line: #B3DDC0;
+  --color-success-solid: #269E5F;
+  --color-teal: #0D6C67;
+  --color-teal-soft: #DEF6F3;
+  --color-teal-line: #ACDCD8;
+  --color-teal-solid: #15938C;
+  --color-teal-strong: #04605B;
+  --color-warning: #935A0F;
+  --color-warning-strong: #734212;
+  --color-warning-soft: #FFF1D5;
+  --color-warning-softer: #FFFAF0;
+  --color-warning-line: #ECD4AB;
+  --color-warning-solid: #DF911A;
+  --color-danger: #A42743;
+  --color-danger-soft: #FFE9EB;
+  --color-danger-line: #F8C0C7;
+  --color-danger-solid: #B72C47;
+  --color-danger-solid-hover: #9A1C37;
+  --color-info: #265B8D;
+  --color-info-soft: #E4F1FE;
+  --color-info-line: #BCD8F5;
+  --color-info-solid: #347EC4;
+  --color-orange: #AD4912;
+  --color-orange-soft: #FEECE2;
+  --color-orange-line: #F8C4A8;
+  --color-orange-solid: #DC692E;
+  /* Dark toast surface and its marks, the modal backdrop, the sidebar, and large plum banners (white text). */
+  --color-inverse: #281E2E;
+  --color-inverse-success: #8AE5AB;
+  --color-inverse-danger: #FCA0AB;
+  --color-inverse-warning: #F8C970;
+  --color-scrim: #100617;
+  --color-sidebar: #45175E;
+  --color-sidebar-end: #2C0C3D;
+  --color-sidebar-text: #F4EDF9;
+  --color-sidebar-muted: #C9B4D8;
+  --color-banner: #401458;
+  --color-banner-end: #2C0C3D;
 }
 
+/* The API sends these for avatars and message badges (crm/repository.py), so keep them generated. */
+@source inline("bg-brand-soft text-brand-text bg-teal-soft text-teal bg-warning-soft text-warning");
+
 @layer base {
+  /* The scrollbar's room is always kept, so the page does not jump sideways when a dialog stops it scrolling. */
+  :root { color-scheme: light; scrollbar-gutter: stable; }
+
   body {
     font-family: var(--font-sans);
-    background-color: #F8F7FA;
-    color: #1E1926;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  button:not(:disabled), select { cursor: pointer; }
+
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 3px;
+  }
+
+  input::placeholder, textarea::placeholder { color: var(--color-placeholder); }
+  table { font-variant-numeric: tabular-nums; }
+  th { color: var(--color-muted); }
+}
+
+@layer components {
+  /* Tables of records: one look on every page. Cells take their padding, type and lines from here; a page adds
+     only what is particular to a column (hidden on small screens, a width). cell-check is the selection column,
+     cell-num a column of numbers or money (right-aligned, digits lined up), cell-actions the row's buttons. */
+  /* position: the box for its screen-reader-only labels, so a table that scrolls sideways clips them instead of
+     letting them widen the page. */
+  .data-table { position: relative; width: 100%; border-collapse: collapse; text-align: left; }
+  .data-table > thead > tr > th {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--color-line);
+    background: var(--color-inset);
+    color: var(--color-muted);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.35;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+  .data-table > tbody > tr > td {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--color-line-soft);
+    color: var(--color-body);
+    font-size: 14px;
+    vertical-align: middle;
+  }
+  .data-table > tbody > tr:last-child > td { border-bottom: 0; }
+  .data-table > tbody > tr:hover > td { background: color-mix(in oklab, var(--color-inset) 70%, var(--color-tint)); }
+  .data-table > tfoot > tr > :is(td, th) {
+    padding: 12px 16px;
+    border-top: 1px solid var(--color-line);
+    color: var(--color-ink);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .data-table > :is(thead, tbody, tfoot) > tr > :first-child { padding-left: 20px; }
+  .data-table > :is(thead, tbody, tfoot) > tr > :last-child { padding-right: 20px; }
+  .data-table .cell-check { width: 1%; padding-right: 4px; }
+  .data-table .cell-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .data-table .cell-actions { width: 1%; text-align: right; white-space: nowrap; }
+  .data-table .cell-primary { color: var(--color-ink); font-weight: 600; }
+  /* Phones: tighter cells, so the first column keeps room for a name. */
+  @media (width < 40rem) {
+    .data-table > :is(thead, tbody, tfoot) > tr > :is(td, th) { padding-left: 10px; padding-right: 10px; }
+    .data-table > :is(thead, tbody, tfoot) > tr > :first-child { padding-left: 16px; }
+    .data-table > :is(thead, tbody, tfoot) > tr > :last-child { padding-right: 16px; }
+    .data-table .cell-check { padding-right: 2px; }
   }
 }
 
-/* Subtle custom scrollbars matching the light lavender-gray surface */
+/* Thin scrollbars in the line colour. */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -32,68 +174,63 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #DCD6E6;
+  background: var(--color-line-strong);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #C4BBD3;
+  background: var(--color-placeholder);
 }
 
-@layer base {
-  :root {
-    color-scheme: light;
-    --workspace-plum: #3f1458;
-    --workspace-muted: #665d74;
-    --workspace-border: #e7e0ed;
-    --workspace-input: #f1edf5;
-  }
-
-  button:not(:disabled), select { cursor: pointer; }
-
-  :focus-visible {
-    outline: 2px solid #8050a0;
-    outline-offset: 3px;
-  }
-
-  table { font-variant-numeric: tabular-nums; }
-  th { color: var(--workspace-muted); }
-}
-
-.workspace-shell { display: flex; min-height: 100dvh; background: #f6f3f8; }
-.workspace-sidebar { position: sticky; top: 0; width: 248px; height: 100dvh; flex: 0 0 248px; flex-direction: column; overflow-y: auto; color: #fff; background: var(--workspace-plum); }
+.workspace-shell { display: flex; min-height: 100dvh; background: var(--color-canvas); }
+.workspace-sidebar { position: sticky; top: 0; width: 248px; height: 100dvh; flex: 0 0 248px; flex-direction: column; overflow-y: auto; color: var(--color-sidebar-text); background: linear-gradient(180deg, var(--color-sidebar), var(--color-sidebar-end)); }
 .workspace-brand { margin: 0 22px; min-height: 82px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #ffffff29; }
 .workspace-brand a { display: flex; align-items: center; gap: 11px; font-size: 19px; font-weight: 700; line-height: 1.15; }
 .workspace-brand img { width: 38px; height: 38px; padding: 5px; border-radius: 10px; object-fit: contain; background: #ffffff19; }
-.workspace-brand-caption { display: block; margin-top: 5px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .09em; color: #ead9f3; }
+.workspace-brand-caption { display: block; margin-top: 5px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .09em; color: var(--color-sidebar-muted); }
 .workspace-nav { padding: 16px 14px; }
-.workspace-nav > p { margin: 5px 9px 8px; color: #e6d0ef; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; }
+.workspace-nav > p { margin: 5px 9px 8px; color: var(--color-sidebar-muted); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; }
 .workspace-nav > p:not(:first-child) { margin-top: 25px; }
-.workspace-nav-link { display: flex; align-items: center; gap: 11px; min-height: 40px; margin: 3px 0; padding: 7px 12px; border: 1px solid transparent; border-radius: 8px; color: #f2eaf6; font-size: 13px; font-weight: 500; }
+.workspace-nav-link { display: flex; align-items: center; gap: 11px; min-height: 40px; margin: 3px 0; padding: 7px 12px; border: 1px solid transparent; border-radius: 8px; color: var(--color-sidebar-text); font-size: 13px; font-weight: 500; }
 .workspace-nav-link:hover { background: #ffffff13; }
-.workspace-nav-link[aria-current="page"] { background: #ffffff27; border-color: #ffffff13; color: #fff; font-weight: 650; }
-.workspace-nav-badge { margin-left: auto; min-width: 20px; padding: 1px 6px; border-radius: 999px; background: #f6c453; color: #2b1838; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+/* The current page: a lighter pill with a gold marker on its left edge. */
+.workspace-nav-link[aria-current="page"] { background: #ffffff21; border-color: #ffffff12; color: #fff; font-weight: 600; box-shadow: inset 3px 0 0 var(--color-gold); }
+.workspace-nav-badge { margin-left: auto; min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--color-gold); color: var(--color-on-gold); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
 .workspace-drawer { position: fixed; inset: 0 auto 0 0; height: 100dvh; max-height: none; max-width: 85vw; margin: 0; background: transparent; }
-.workspace-drawer::backdrop { background: #1a0b2480; }
+.workspace-drawer::backdrop { background: color-mix(in oklab, var(--color-scrim) 50%, transparent); }
 .workspace-drawer .workspace-sidebar { display: flex; width: min(248px, 85vw); }
-.workspace-toolbar { position: sticky; z-index: 30; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 70px; padding: 0 clamp(14px, 2.1vw, 32px); background: #fff; border-bottom: 1px solid var(--workspace-border); }
+.workspace-toolbar { position: sticky; z-index: 30; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 70px; padding: 0 clamp(14px, 2.1vw, 32px); background: var(--color-surface); border-bottom: 1px solid var(--color-line); }
 .workspace-search { position: relative; width: min(100%, 440px); }
-.workspace-search input { width: 100%; height: 38px; padding: 0 35px; border-radius: 8px; background: var(--workspace-input); font-size: 13px; }
-.workspace-search input::placeholder { color: var(--workspace-muted); }
+.workspace-search input { width: 100%; height: 38px; padding: 0 35px; border-radius: 8px; background: var(--color-tint); font-size: 13px; }
+.workspace-search input::placeholder { color: var(--color-muted); }
 .search-clearable::-webkit-search-cancel-button { display: none; }
-.toolbar-button { display: grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; border-radius: 8px; color: #4e3e5e; }
+.toolbar-button { display: grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; border-radius: 8px; color: var(--color-body); }
 .theme-toggle .lucide-sun, [data-theme="dark"] .theme-toggle .lucide-moon { display: none; }
 [data-theme="dark"] .theme-toggle .lucide-sun { display: block; }
 .settings-panel .auth-field :is(input, select) { min-height: 36px; padding: 6px 10px; }
 .settings-panel .auth-field { gap: 4px; min-width: 0; }
 /* Fields shown for reading only, such as company details for a portal user who is not the company admin. */
-.read-only-fields .auth-field :is(input, select, textarea) { background-color: #F8F7FA; color: #4E465C; cursor: default; }
-.toolbar-button:hover { background: var(--workspace-input); }
-.workspace-popover { position: absolute; z-index: 40; top: calc(100% + 8px); padding: 5px; background: #fff; border: 1px solid var(--workspace-border); border-radius: 12px; box-shadow: 0 14px 26px #2c0b3f1a; max-height: min(65vh, 420px); overflow: auto; }
+.read-only-fields .auth-field :is(input, select, textarea) { background-color: var(--color-canvas); color: var(--color-body); cursor: default; }
+.toolbar-button:hover { background: var(--color-tint); }
+.workspace-popover { position: absolute; z-index: 40; top: calc(100% + 8px); padding: 5px; background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 12px; box-shadow: 0 14px 26px #2c0b3f1a; max-height: min(65vh, 420px); overflow: auto; }
 .search-results { left: 0; width: min(340px, 78vw); }
 .workspace-result { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 9px; border-radius: 7px; padding: 8px; text-align: left; font-size: 13px; }
-.workspace-result:hover { background: var(--workspace-input); }
-.workspace-result-type { border-radius: 999px; padding: 3px 7px; background: #eee5f4; color: #56306b; font-size: 10px; font-weight: 650; }
+.workspace-result:hover { background: var(--color-tint); }
+.workspace-result-type { border-radius: 999px; padding: 3px 7px; background: var(--color-brand-soft); color: var(--color-brand-text); font-size: 10px; font-weight: 600; }
+/* Connection lost (ConnectionNotice.jsx): top centre of the page, hanging just under the 70px top bar and
+   staying there as the page scrolls. Its holder takes no room (flow-root keeps the card's margin inside it, so
+   the page does not shift). It draws over dialogs, whose save buttons are locked meanwhile; a menu opened
+   from the top bar draws over it. */
+.connection-notice { position: sticky; z-index: 70; top: 70px; display: flow-root; height: 0; padding-inline: 16px; }
+.connection-notice > * { width: min(100%, 26rem); margin: 12px auto 0; }
+.workspace-toolbar:has(.workspace-popover) { z-index: 80; }
+@media (prefers-reduced-motion: no-preference) {
+  .connection-notice > * { animation: connection-notice-in 0.2s ease-out; }
+}
+@keyframes connection-notice-in { from { opacity: 0; transform: translateY(-6px); } }
+/* While the notice shows, dialogs open below it rather than under it: ConnectionNotice sets where it ends,
+   and Modal (Primitives.jsx) keeps the dialog within the space left. */
+.modal-overlay { padding-top: max(1rem, calc(var(--connection-notice-bottom, 0px) + 12px)); }
 .workspace-main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 26px clamp(14px, 2.1vw, 32px) 40px; }
 /* Messenger pages run edge to edge under the top bar: no page padding, card corners, or outer borders. */
 .workspace-main:has(.chat-page) {
@@ -103,6 +240,8 @@
 .chat-page-body {
   padding: 26px clamp(14px, 2.1vw, 32px) 40px;
 }
+/* The selection bar (SelectableList.jsx) floats over the end of the page: leave room for it. */
+.workspace-main:has(.bulk-bar) { padding-bottom: 96px; }
 /* Telegram Mini App: bottom tabs, and room for them under every page. */
 .tg-tabbar { display: none; }
 .tg-app { --tg-tabbar-height: calc(64px + env(safe-area-inset-bottom)); }
@@ -116,86 +255,119 @@
   gap: 4px;
   height: var(--tg-tabbar-height);
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--workspace-border);
-  background: #fff;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-surface);
 }
-.tg-tabbar a { display: grid; justify-items: center; gap: 2px; min-width: 0; padding: 6px 2px; border-radius: 10px; color: #665d74; font-size: 11px; font-weight: 650; }
+.tg-tabbar a { display: grid; justify-items: center; gap: 2px; min-width: 0; padding: 6px 2px; border-radius: 10px; color: var(--color-muted); font-size: 11px; font-weight: 600; }
 .tg-tabbar a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tg-tabbar a[aria-current="page"] { color: var(--workspace-plum); background: #f3ecf8; }
+.tg-tabbar a[aria-current="page"] { color: var(--color-brand-text); background: var(--color-brand-soft); }
 .tg-app .workspace-main { padding-bottom: calc(var(--tg-tabbar-height) + 28px); }
 .tg-app .workspace-main:has(.chat-page) { padding-bottom: var(--tg-tabbar-height); }
-.tg-app .workspace-toasts { bottom: calc(var(--tg-tabbar-height) + 10px); }
+.tg-app .workspace-toasts, .tg-app .bulk-bar { bottom: calc(var(--tg-tabbar-height) + 10px); }
 .tg-entry .auth-content { padding-block: 28px; }
-.task-board-column {
-  background-color: color-mix(in srgb, currentColor 8%, transparent);
-  border-color: color-mix(in srgb, currentColor 22%, transparent);
-}
 .workspace-message { display: grid; gap: 12px; justify-items: center; padding: 72px 24px; text-align: center; }
-.skip-link { position: fixed; top: 6px; left: 6px; z-index: 80; padding: 9px 12px; border-radius: 8px; background: #fff; color: var(--workspace-plum); transform: translateY(-160%); }
+.skip-link { position: fixed; top: 6px; left: 6px; z-index: 80; padding: 9px 12px; border-radius: 8px; background: var(--color-surface); color: var(--color-brand-text); transform: translateY(-160%); }
 .skip-link:focus { transform: none; }
 
-.auth-shell { min-height: 100dvh; display: grid; background: #fcfafd; }
-.auth-photo { display: none; }
+/* Signed-out pages. AccessPage (sign in, invitation, consultation request): a brand panel on the left from 960px,
+   and a column with the language and dark mode controls (AuthPreferences) at the top, the form in the middle and a
+   footer. The Telegram link page (TelegramMiniApp) uses .auth-content, the 503 page .auth-card, and Settings
+   reuses .auth-field. */
+.auth-shell { min-height: 100dvh; display: grid; background: var(--color-surface); }
 .auth-content { display: grid; place-items: center; min-width: 0; padding: 44px 24px; }
-.auth-form { width: min(100%, 410px); }
-.auth-form-wide { width: min(100%, 565px); }
-.auth-wordmark { display: flex; align-items: center; gap: 12px; margin-bottom: clamp(28px, 5vh, 44px); }
-.auth-wordmark-icon {
+.auth-brand { display: none; }
+/* Phones: no brand panel, so a soft plum glow at the top; the form starts high, so the keyboard does not move it. */
+.auth-main {
   display: grid;
-  width: 48px;
-  height: 48px;
-  flex: 0 0 48px;
-  place-items: center;
-  border-radius: 14px;
-  background: #401457;
+  grid-template-rows: auto 1fr auto;
+  min-width: 0;
+  min-height: 100dvh;
+  padding: 14px clamp(18px, 5vw, 40px) 20px;
+  background: radial-gradient(130% 42% at 50% 0%, color-mix(in oklab, var(--color-brand-bright) 13%, transparent), transparent 72%);
 }
-.auth-wordmark-icon img { width: 30px; height: 30px; object-fit: contain; }
-.auth-form h1 { font-size: clamp(2rem, 3.4vw, 2.75rem); font-weight: 700; letter-spacing: -.045em; line-height: 1.12; }
-.auth-form .auth-field :is(input, select, textarea) { min-height: 48px; border-radius: 10px; background-color: #fff; }
-.auth-form .auth-field :is(input, select, textarea):focus { border-color: #8050a0; }
-.auth-input-icon { position: absolute; top: 50%; left: 13px; color: var(--workspace-muted); pointer-events: none; transform: translateY(-50%); }
+.auth-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
+.auth-main > .auth-form { align-self: start; justify-self: center; padding-block: clamp(36px, 9vh, 80px) 40px; }
+.auth-footer { justify-self: center; color: var(--color-faint); font-size: 12px; }
+.auth-form { width: min(100%, 400px); }
+.auth-form-wide { width: min(100%, 560px); }
+.auth-form h1 { color: var(--color-ink); font-size: clamp(1.625rem, 2.2vw, 1.875rem); font-weight: 600; letter-spacing: -.02em; line-height: 1.2; }
+.auth-lead { margin-top: 8px; color: var(--color-muted); font-size: 14px; line-height: 1.55; }
+.auth-done { display: grid; width: 44px; height: 44px; place-items: center; border-radius: 12px; background: var(--color-success-soft); color: var(--color-success); }
+.auth-wordmark { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.tg-entry .auth-wordmark { margin-bottom: clamp(28px, 5vh, 44px); }
+.auth-wordmark-icon { display: grid; width: 40px; height: 40px; flex: 0 0 40px; place-items: center; border-radius: 11px; background: var(--color-brand); }
+.auth-wordmark-icon img { width: 26px; height: 26px; object-fit: contain; }
+.auth-wordmark-name { color: var(--color-ink); font-size: 15px; font-weight: 700; line-height: 1.2; }
+.auth-wordmark-caption { margin-top: 2px; color: var(--color-muted); font-size: 12px; line-height: 1.3; }
+/* Language and dark mode: the same height and border as the form's fields, smaller. */
+.auth-preferences { display: flex; flex-shrink: 0; align-items: center; gap: 8px; margin-left: auto; }
+.auth-language { position: relative; display: inline-flex; align-items: center; height: 36px; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-surface); color: var(--color-body); }
+.auth-language > svg { position: absolute; color: var(--color-muted); pointer-events: none; }
+.auth-language > svg:first-child { left: 11px; }
+.auth-language > svg:last-child { right: 10px; }
+.auth-language select { height: 100%; padding: 0 30px 0 33px; border: 0; border-radius: inherit; background: transparent; color: inherit; font-size: 13px; font-weight: 500; cursor: pointer; appearance: none; }
+.auth-language select:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.auth-theme { display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-surface); color: var(--color-body); cursor: pointer; }
+.auth-theme:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+:is(.auth-language, .auth-theme):hover { border-color: var(--color-line-strong); color: var(--color-ink); }
+.auth-form .auth-field :is(input, select, textarea) { min-height: 44px; border-radius: 10px; background-color: var(--color-field); }
+.auth-form .auth-field :is(input, select, textarea):focus { border-color: var(--color-focus); outline: 3px solid color-mix(in oklab, var(--color-focus) 22%, transparent); outline-offset: 0; }
+.auth-input-icon { position: absolute; top: 50%; left: 13px; color: var(--color-muted); pointer-events: none; transform: translateY(-50%); }
 .auth-password-toggle {
   position: absolute;
-  top: 5px;
-  right: 5px;
-  bottom: 5px;
+  top: 4px;
+  right: 4px;
+  bottom: 4px;
   display: grid;
   width: 38px;
   place-items: center;
   border-radius: 7px;
 }
-.auth-password-toggle:hover { background-color: var(--workspace-input); }
-.auth-submit { min-height: 48px; }
-.auth-card { width: min(100%, 440px); padding: clamp(24px, 4vw, 36px); border: 1px solid var(--workspace-border); background: #fff; border-radius: 16px; box-shadow: 0 8px 28px #2c0b3f0b; }
+.auth-password-toggle:hover { background-color: var(--color-tint); }
+.auth-submit { min-height: 44px; }
+.auth-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--color-line); color: var(--color-muted); font-size: 14px; }
+.auth-card { width: min(100%, 440px); padding: clamp(24px, 4vw, 36px); border: 1px solid var(--color-line); background: var(--color-surface); border-radius: 16px; box-shadow: 0 8px 28px #2c0b3f0b; }
 .auth-card.service-unavailable { width: min(100%, 520px); }
 .auth-card h1 { font-size: clamp(24px, 3vw, 30px); font-weight: 700; letter-spacing: -.025em; line-height: 1.15; }
-.auth-field { display: grid; gap: 6px; color: #372a43; font-size: 13px; font-weight: 650; }
-.auth-field :is(input, select, textarea) { width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid #ded6e7; border-radius: 8px; color: #1e1926; font-size: 14px; font-weight: 400; }
-.auth-link { display: inline-flex; align-items: center; gap: 5px; color: var(--workspace-plum); font-weight: 650; }
+.auth-field { display: grid; gap: 6px; color: var(--color-ink); font-size: 13px; font-weight: 600; }
+.auth-field :is(input, select, textarea) { width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid var(--color-line-strong); border-radius: 8px; background-color: var(--color-field); color: var(--color-ink); font-size: 14px; font-weight: 400; }
+.auth-link { display: inline-flex; align-items: center; gap: 5px; color: var(--color-brand-text); font-weight: 600; }
 .auth-link:hover { text-decoration: underline; }
-@media (min-width: 880px) {
-  .auth-shell { grid-template-columns: minmax(0, .97fr) minmax(0, 1fr); }
-  .auth-content { padding: 50px clamp(28px, 4vw, 78px); }
-  .auth-photo {
+@media (min-width: 960px) {
+  .auth-shell:has(.auth-brand) { grid-template-columns: minmax(0, .9fr) minmax(0, 1fr); }
+  .auth-main { padding: 20px clamp(28px, 4vw, 64px) 24px; background: none; }
+  .auth-main > .auth-form { align-self: center; padding-block: 48px; }
+  .auth-top-mark { display: none; }
+  /* The workspace's sidebar plum over the consultation photo, darkest at the bottom where the words are. */
+  .auth-brand {
     display: flex;
-    align-items: flex-end;
-    padding: clamp(26px, 4.8vw, 80px);
-    margin: clamp(14px, 1.65vw, 28px) 0 clamp(14px, 1.65vw, 28px) clamp(14px, 1.65vw, 28px);
-    border-radius: 24px;
-    background-color: #401457;
-    background-image: linear-gradient(180deg, #22102a10 28%, #31153d38 51%, #24112eec 100%), var(--signin-photo);
-    background-position: center, 48% 43%;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 40px;
+    margin: 12px 0 12px 12px;
+    padding: clamp(28px, 3.4vw, 52px);
+    overflow: hidden;
+    border-radius: 20px;
+    background-color: var(--color-sidebar-end);
+    background-image:
+      radial-gradient(90% 60% at 100% 0%, color-mix(in oklab, var(--color-brand-bright) 34%, transparent), transparent 70%),
+      linear-gradient(180deg,
+        color-mix(in oklab, var(--color-sidebar) 74%, transparent) 0%,
+        color-mix(in oklab, var(--color-sidebar) 86%, transparent) 45%,
+        color-mix(in oklab, var(--color-sidebar-end) 97%, transparent) 100%),
+      var(--signin-photo);
+    background-position: center, center, 48% 43%;
     background-size: cover;
     color: #fff;
   }
-  .auth-photo p {
-    max-width: 12ch;
-    font-size: clamp(2rem, 4vw, 4.2rem);
-    font-weight: 700;
-    letter-spacing: -.045em;
-    line-height: 1.1;
-    text-wrap: balance;
-  }
+  .auth-brand .auth-wordmark-icon { background: #ffffff1f; box-shadow: inset 0 0 0 1px #ffffff29; }
+  .auth-brand .auth-wordmark-name { color: #fff; }
+  .auth-brand .auth-wordmark-caption { color: var(--color-sidebar-muted); }
+  .auth-brand-copy { max-width: 30rem; }
+  .auth-brand-headline { font-size: clamp(1.75rem, 2.5vw, 2.5rem); font-weight: 600; letter-spacing: -.025em; line-height: 1.15; text-wrap: balance; }
+  .auth-brand-points { display: grid; gap: 14px; margin-top: 28px; }
+  .auth-brand-points li { display: flex; align-items: center; gap: 12px; color: var(--color-sidebar-text); font-size: 15px; line-height: 1.4; }
+  .auth-brand-point-icon { display: grid; width: 32px; height: 32px; flex: 0 0 32px; place-items: center; border-radius: 9px; background: #ffffff1a; box-shadow: inset 0 0 0 1px #ffffff24; }
 }
 
 @media (min-width: 1024px) {
@@ -219,17 +391,19 @@
 .language-select {
   min-height: 34px;
   padding: 0 7px 0 25px;
-  border: 1px solid #e7e0ed;
+  border: 1px solid var(--color-line);
   border-radius: 8px;
-  background: white;
-  color: #3f1458;
+  background: var(--color-field);
+  color: var(--color-brand-text);
   font-family: "Noto Sans Khmer", "Noto Sans SC", var(--font-sans);
   font-size: 12px;
   font-weight: 600;
 }
 
 html[lang="km"] .workspace-nav-link { line-height: 1.65; }
-html[lang="km"] :is(.auth-card h1, .auth-form h1, .auth-photo p) { line-height: 1.45; letter-spacing: normal; }
+html[lang="km"] :is(.auth-card h1, .auth-form h1, .auth-brand-headline) { line-height: 1.45; letter-spacing: normal; }
+/* Chinese breaks a headline at its punctuation, not inside a word (服务). */
+html[lang="zh-CN"] .auth-brand-headline { word-break: keep-all; }
 html[lang="km"] :is(h1, h2, h3, h4, th, label) { line-height: 1.6; }
 
 @font-face {
@@ -250,22 +424,70 @@ html[lang="km"] :is(h1, h2, h3, h4, th, label) { line-height: 1.6; }
   justify-items: center;
   gap: .45rem;
   padding: .85rem .25rem;
-  border: 1px solid var(--workspace-border);
+  border: 1px solid var(--color-line);
   border-radius: .7rem;
-  color: var(--workspace-muted);
+  color: var(--color-muted);
   font-size: .8125rem;
   font-weight: 600;
   cursor: pointer;
 }
 .settings-theme-choice:has(:checked) {
-  background: var(--color-plum-50);
-  border-color: #9869b3;
-  color: var(--color-plum-700);
+  background: var(--color-brand-softer);
+  border-color: var(--color-focus);
+  color: var(--color-brand-text);
 }
-.settings-theme-choice:has(:focus-visible) { outline: 2px solid #9869b3; outline-offset: 3px; }
+.settings-theme-choice:has(:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 3px; }
 .settings-theme-choice:has(:disabled) { cursor: wait; }
 
 :where(tr, li, div[role="button"], div.divide-y > div):has(.record-check:checked) {
-  box-shadow: inset 3px 0 #9663b6;
-  background-color: rgb(150 99 182 / 9%);
+  box-shadow: inset 3px 0 var(--color-brand-bright);
+  background-color: color-mix(in oklab, var(--color-brand-bright) 9%, transparent);
 }
+
+/* Motion. Short and eased; everything here stays still for people whose device asks for less motion.
+   - A page fades in when you move to it (.page-enter, App.jsx). The page it replaces goes at once, so two pages
+     never show through each other. Tabs, folders and filters within a page do not animate.
+   - Dialogs, menus, popovers, toasts and the phone navigation drawer animate as they open; toasts also slide
+     out (CrmContext marks them leaving first).
+   - A theme change cross-fades the page as a whole (lib/theme.js): .theme-switching holds back elements'
+     own colour transitions meanwhile, so nothing fades at its own pace.
+   - Upload bars (components/ui/UploadProgress.jsx): the fill slides with a transform, so a progress tick never
+     lays the page out again, and a sheen runs across it while the server saves the file. A bar shown in the
+     page (.upload-spot) opens and closes its height through its grid row instead of jumping. */
+:where(.workspace-nav-link, .toolbar-button, .workspace-result, .chat-tab, .settings-theme-choice) {
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.2s ease;
+}
+.theme-switching, .theme-switching *, .theme-switching *::before, .theme-switching *::after { transition: none !important; }
+/* Files waiting for the next folder (FileBrowser.jsx): dims only when the wait is long enough to notice. */
+.files-list { transition: opacity 0.15s ease, box-shadow 0.15s ease; }
+.files-list[data-stale] { opacity: 0.6; transition-delay: 0.2s; }
+.upload-fill { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
+.upload-spot { display: grid; grid-template-rows: 1fr; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .modal-overlay { animation: fade-in 0.16s ease-out; }
+  .modal-panel { animation: rise-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .workspace-popover, .menu-pop { animation: pop-in 0.14s ease-out; transform-origin: top; }
+  .toast, .bulk-bar { animation: toast-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .toast.toast-leave { animation: toast-out 0.18s ease-in forwards; }
+  .workspace-drawer[open] { animation: drawer-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .workspace-drawer[open]::backdrop { animation: fade-in 0.24s ease-out; }
+  .page-enter { animation: page-in 0.16s ease-out; }
+  .upload-fill { transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.3, 1); }
+  .upload-finishing::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.5), transparent); animation: upload-sheen 1.2s ease-in-out infinite; }
+  .upload-spot { animation: spot-open 0.2s ease-out; }
+  .upload-spot.upload-spot-closing { animation: spot-close 0.22s ease-in forwards; }
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px); } }
+@keyframes toast-out { to { opacity: 0; transform: translateX(24px); } }
+@keyframes drawer-in { from { transform: translateX(-100%); } }
+@keyframes page-in { from { opacity: 0; } }
+@keyframes upload-sheen { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@keyframes spot-open { from { grid-template-rows: 0fr; opacity: 0; } }
+@keyframes spot-close { to { grid-template-rows: 0fr; opacity: 0; } }

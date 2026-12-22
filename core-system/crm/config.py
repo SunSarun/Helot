@@ -1,9 +1,8 @@
-"""Read PostgreSQL connection settings."""
+"""Read PostgreSQL connection settings from the environment (the project-root .env under Compose)."""
 
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
-import tomllib
 
 from .environment import getenv
 
@@ -16,14 +15,10 @@ class DatabaseConfig:
 
 
 def load_database_config() -> DatabaseConfig:
-    config_path = Path(getenv("HELOT_DB_CONFIG") or CORE_DIR / "config.toml").expanduser().resolve()
-    with config_path.open("rb") as file:
-        settings = tomllib.load(file)["database"]
-
-    dsn_env = settings["production"]["dsn_env"]
-    dsn = getenv(dsn_env, "").strip()
+    """`HELOT_DATABASE_URL`, or libpq's own `PGHOST`, `PGDATABASE`, `PGUSER` and `PGPASSWORD` when it is empty."""
+    dsn = getenv("HELOT_DATABASE_URL", "").strip()
     if not dsn and not all(os.getenv(key) for key in ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD")):
-        raise RuntimeError(f"Set {dsn_env} or configure the PostgreSQL connection environment variables.")
+        raise RuntimeError("Set HELOT_DATABASE_URL or configure the PostgreSQL connection environment variables.")
     return DatabaseConfig(postgres_dsn=dsn)
 
 

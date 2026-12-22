@@ -23,7 +23,7 @@ export default function PrimaryContactPicker({ path, current, onSaved, hint }) {
     }
   }
 
-  return <form onSubmit={submit} className="mb-5 flex flex-wrap items-end gap-3 rounded-xl bg-[#F8F7FA] p-4">
+  return <form onSubmit={submit} className="mb-5 flex flex-wrap items-end gap-3 rounded-xl bg-canvas p-4">
     <label className="auth-field min-w-0 grow">
       {t('Primary contact')}
       <select value={selected ? choice : ''} onChange={(event) => setChoice(event.target.value)} disabled={loading || saving || !people.length}>
@@ -32,8 +32,8 @@ export default function PrimaryContactPicker({ path, current, onSaved, hint }) {
       </select>
     </label>
     <SecondaryButton type="submit" disabled={!selected || loading || saving}>{t('Change primary contact')}</SecondaryButton>
-    {error && <p role="alert" className="w-full text-sm text-[#A42843]">{t(error.message)} <button type="button" onClick={reload}>{t('Retry')}</button></p>}
-    {data && !error && !people.length && <p className="w-full text-xs text-[#766E84]">{t('No other eligible people in this company.')}</p>}
-    {hint && <p className="w-full text-xs text-[#766E84]">{t(hint)}</p>}
+    {error && <p role="alert" className="w-full text-sm text-danger">{t(error.message)} <button type="button" onClick={reload}>{t('Retry')}</button></p>}
+    {data && !error && !people.length && <p className="w-full text-xs text-muted">{t('No other eligible people in this company.')}</p>}
+    {hint && <p className="w-full text-xs text-muted">{t(hint)}</p>}
   </form>;
 }

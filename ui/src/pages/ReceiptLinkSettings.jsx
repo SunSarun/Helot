@@ -15,7 +15,7 @@ const audiences = { everyone: 'Billing staff and company users', staff: 'Billing
 function ReceiptPreview({ linkId, paused }) {
   const { t } = useLanguage();
   const { data, loading, error, reload } = useWorkspaceData(`${path}/${encodeURIComponent(linkId)}/preview`);
-  if (loading) return <p role="status">{t('Opening receipt…')}</p>;
+  if (loading && !data) return <p role="status">{t('Opening receipt…')}</p>;
   if (error) return <p role="alert">{t(error.message)} <SecondaryButton onClick={reload}>{t('Retry')}</SecondaryButton></p>;
   return <Receipt {...data} paused={paused} />;
 }
@@ -55,9 +55,9 @@ export default function ReceiptLinkSettings({ canEditPolicy, clientId }) {
   }
 
   return <div className="space-y-4">
-    {loading && <p role="status">{t('Loading…')}</p>}
+    {loading && !data && <p role="status">{t('Loading…')}</p>}
     {error && <p role="alert">{t(error.message)} <SecondaryButton onClick={reload}>{t('Retry')}</SecondaryButton></p>}
-    {failure && <p role="alert" className="text-sm text-[#A42843]">{t(failure)}</p>}
+    {failure && <p role="alert" className="text-sm text-danger">{t(failure)}</p>}
     {data && <>
       {canEditPolicy ? <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); save(); }}>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -72,28 +72,28 @@ export default function ReceiptLinkSettings({ canEditPolicy, clientId }) {
             </select>
           </label>
         </div>
-        <p className="text-xs text-[#665D74]">{t('These settings apply to all companies. Turning sharing off pauses existing links until sharing is enabled again.')}</p>
+        <p className="text-xs text-muted">{t('These settings apply to all companies. Turning sharing off pauses existing links until sharing is enabled again.')}</p>
         <PrimaryButton type="submit" disabled={disabled || (data.days === policy.days && data.audience === policy.audience)}>{t('Save settings')}</PrimaryButton>
-      </form> : !clientId && data.audience !== 'everyone' && <p className="text-sm text-[#665D74]">
+      </form> : !clientId && data.audience !== 'everyone' && <p className="text-sm text-muted">
         {t(data.audience === 'off' ? 'Receipt link sharing is turned off.' : 'Only billing staff can share receipt links.')}
       </p>}
-      <div className={canEditPolicy ? 'border-t border-[#ECE9F1] pt-4' : ''}>
+      <div className={canEditPolicy ? 'border-t border-line pt-4' : ''}>
         <h3 className="mb-2 text-sm font-semibold">{t('Unexpired receipt links')}</h3>
-        {!data.links.length && <p className="text-sm text-[#766E84]">{t('No receipt links to manage.')}</p>}
+        {!data.links.length && <p className="text-sm text-muted">{t('No receipt links to manage.')}</p>}
         <SelectableList rows={data.links} kind="links" reload={reload} describe={r => r.company + ' · ' + r.receipt + ' · ' + formatMoney(r.amount)}>
-          <ul className="divide-y divide-[#ECE9F1]">
+          <ul className="divide-y divide-line">
             {data.links.map((link) => <li key={link.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
               <RowCheck row={link} />
               <div className="min-w-0 flex-1 basis-64 space-y-1 [overflow-wrap:anywhere]">
                 <p className="font-semibold">{link.company} · {formatMoney(link.amount)}</p>
                 <p>{t`Invoice ${link.invoiceId}`} · {t(link.serviceName)}</p>
-                <p className="text-xs text-[#665D74]">{link.receipt} · {t`Paid ${formatDate(link.date)}`} · {t(link.method)}</p>
-                {link.isPreview && <p className="text-xs text-[#9A6314]">{t('Preview payment — no money charged')}</p>}
-                <p className="text-xs text-[#665D74]">{t`Made by ${link.createdBy}`} · {t`Expires ${requestDay(formatDate, link.expiresAt)}`}</p>
+                <p className="text-xs text-muted">{link.receipt} · {t`Paid ${formatDate(link.date)}`} · {t(link.method)}</p>
+                {link.isPreview && <p className="text-xs text-warning">{t('Preview payment — no money charged')}</p>}
+                <p className="text-xs text-muted">{t`Made by ${link.createdBy}`} · {t`Expires ${requestDay(formatDate, link.expiresAt)}`}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" aria-expanded={preview === link.id}
-                  className="rounded-lg px-2 py-2 font-semibold text-plum-700 hover:bg-plum-50"
+                  className="rounded-lg px-2 py-2 font-semibold text-brand-text hover:bg-brand-softer"
                   onClick={() => setPreview(preview === link.id ? null : link.id)}>
                   {t(preview === link.id ? 'Close' : 'View receipt')}
                 </button>

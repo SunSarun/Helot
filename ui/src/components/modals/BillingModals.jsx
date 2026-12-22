@@ -13,8 +13,8 @@ import ReceiptActions from '../billing/ReceiptActions';
 import { combinedPlan, openInvoicesOf } from '../../lib/receivables';
 
 const inputClass =
-  'w-full px-3.5 py-2.5 text-sm bg-[#F8F7FA] border border-[#E5E1ED] rounded-xl text-[#1E1926] placeholder-[#9B93AA] focus:bg-white focus:border-[#401457]/40 outline-none transition-all';
-const labelClass = 'block text-xs font-semibold text-[#4E465C] mb-1.5';
+  'w-full px-3.5 py-2.5 text-sm bg-canvas border border-line rounded-xl text-ink placeholder-placeholder focus:bg-surface focus:border-brand-border/40 outline-none transition-all';
+const labelClass = 'block text-xs font-semibold text-body mb-1.5';
 const VAT_PERCENT = 10;
 // Matches the server: VAT is rounded half up to the cent.
 const vatCents = (subtotalCents) => Math.round((subtotalCents * VAT_PERCENT) / 100);
@@ -23,9 +23,9 @@ function Totals({ subtotal, vat, total, children }) {
   const { t } = useLanguage();
   return (
     <dl className="ml-auto w-full max-w-xs space-y-1.5 text-sm">
-      <div className="flex justify-between gap-4"><dt className="text-[#766E84]">{t('Subtotal')}</dt><dd className="tabular-nums text-[#1E1926]">{formatMoney(subtotal)}</dd></div>
-      {vat > 0 && <div className="flex justify-between gap-4"><dt className="text-[#766E84]">{t`VAT (${VAT_PERCENT}%)`}</dt><dd className="tabular-nums text-[#1E1926]">{formatMoney(vat)}</dd></div>}
-      <div className="flex justify-between gap-4 border-t border-[#ECE9F1] pt-1.5 font-bold"><dt className="text-[#1E1926]">{t('Total')}</dt><dd className="tabular-nums text-[#1E1926]">{formatMoney(total)}</dd></div>
+      <div className="flex justify-between gap-4"><dt className="text-muted">{t('Subtotal')}</dt><dd className="tabular-nums text-ink">{formatMoney(subtotal)}</dd></div>
+      {vat > 0 && <div className="flex justify-between gap-4"><dt className="text-muted">{t`VAT (${VAT_PERCENT}%)`}</dt><dd className="tabular-nums text-ink">{formatMoney(vat)}</dd></div>}
+      <div className="flex justify-between gap-4 border-t border-line pt-1.5 font-bold"><dt className="text-ink">{t('Total')}</dt><dd className="tabular-nums text-ink">{formatMoney(total)}</dd></div>
       {children}
     </dl>
   );
@@ -88,25 +88,25 @@ export function CreateBillModal() {
 
         <section aria-labelledby="bill-services">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <h3 id="bill-services" className="text-xs font-semibold text-[#4E465C]">{t('Completed services not billed yet')}</h3>
-            {services.length > 0 && <div className="flex items-center gap-3 text-xs font-semibold text-[#401457]">
+            <h3 id="bill-services" className="text-xs font-semibold text-body">{t('Completed services not billed yet')}</h3>
+            {services.length > 0 && <div className="flex items-center gap-3 text-xs font-semibold text-brand-text">
               <span>{t`${chosen.length} of ${services.length} selected`}</span>
               <button type="button" onClick={() => setSkipped(new Set())} className="hover:underline">{t('Select all')}</button>
               <button type="button" onClick={() => setSkipped(new Set(services.map((service) => service.id)))} className="hover:underline">{t('Clear selection')}</button>
             </div>}
           </div>
           {services.length ? (
-            <ul className="divide-y divide-[#F1EFF5] rounded-xl border border-[#ECE9F1]">
+            <ul className="divide-y divide-line-soft rounded-xl border border-line">
               {services.map((service) => {
                 const on = !skipped.has(service.id);
                 return (
                   <li key={service.id} className="flex flex-wrap items-center gap-3 px-3.5 py-3">
-                    <input id={`bill-${service.id}`} type="checkbox" checked={on} onChange={() => toggle(service.id)} className="h-4 w-4 accent-[#401457]" />
+                    <input id={`bill-${service.id}`} type="checkbox" checked={on} onChange={() => toggle(service.id)} className="h-4 w-4 accent-brand" />
                     <label htmlFor={`bill-${service.id}`} className="min-w-0 flex-1 cursor-pointer">
-                      <span className="block text-sm font-semibold text-[#1E1926]">{t(service.serviceName)}</span>
-                      <span className="block text-[11px] text-[#766E84]">{t`Completed ${service.completedDate}`} · {t(service.cycleLabel)}</span>
+                      <span className="block text-sm font-semibold text-ink">{t(service.serviceName)}</span>
+                      <span className="block text-[11px] text-muted">{t`Completed ${service.completedDate}`} · {t(service.cycleLabel)}</span>
                       {service.billedBefore && (
-                        <span className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-[#9A6314]">
+                        <span className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-warning">
                           <AlertTriangle size={12} aria-hidden="true" />{t`Billed before on ${service.billedBefore}. Check before billing again.`}
                         </span>
                       )}
@@ -119,7 +119,7 @@ export function CreateBillModal() {
               })}
             </ul>
           ) : (
-            <p className="rounded-xl bg-[#F8F7FA] px-3.5 py-3 text-xs text-[#766E84]">
+            <p className="rounded-xl bg-canvas px-3.5 py-3 text-xs text-muted">
               {t('No completed services are waiting for this client. Add a line below to bill other work.')}
             </p>
           )}
@@ -133,30 +133,30 @@ export function CreateBillModal() {
               <input type="number" min="0.01" step="0.01" inputMode="decimal" aria-label={t('Amount')} placeholder={t('Amount')}
                 className={`${inputClass} w-32! shrink-0 text-right tabular-nums`} value={item.amount} onChange={(event) => setExtra(item.key, { amount: event.target.value })} />
               <button type="button" aria-label={t('Remove line')} onClick={() => setExtras((list) => list.filter(({ key }) => key !== item.key))}
-                className="shrink-0 rounded-lg p-2 text-[#766E84] hover:bg-[#F3ECF8]"><X size={15} /></button>
+                className="shrink-0 rounded-lg p-2 text-muted hover:bg-brand-soft"><X size={15} /></button>
             </div>
           ))}
           <button type="button" onClick={() => setExtras((list) => [...list, { key: crypto.randomUUID(), description: '', amount: '' }])}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#401457] hover:underline cursor-pointer">
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-text hover:underline cursor-pointer">
             <Plus size={14} aria-hidden="true" />{t('Add a line')}
           </button>
         </section>
 
-        <div className="grid gap-4 border-t border-[#ECE9F1] pt-4 sm:grid-cols-2">
+        <div className="grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
           <div className="space-y-3">
-            <label className="flex items-center gap-2 text-sm text-[#1E1926] cursor-pointer">
-              <input type="checkbox" checked={vat} onChange={(event) => setVat(event.target.checked)} className="h-4 w-4 accent-[#401457]" />
+            <label className="flex items-center gap-2 text-sm text-ink cursor-pointer">
+              <input type="checkbox" checked={vat} onChange={(event) => setVat(event.target.checked)} className="h-4 w-4 accent-brand" />
               {t`Add ${VAT_PERCENT}% VAT`}
             </label>
             <div>
-              <label className={labelClass} htmlFor="bill-due">{t('Due Date')}</label>
+              <label className={labelClass} htmlFor="bill-due">{t('Due date')}</label>
               <input id="bill-due" type="date" min={todayKey()} required className={inputClass} value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
             </div>
           </div>
           <Totals subtotal={fromCents(subtotalCents)} vat={fromCents(taxCents)} total={fromCents(subtotalCents + taxCents)} />
         </div>
 
-        {!linesValid && lines.length > 0 && <p className="text-xs font-semibold text-[#A42843]">{t('Enter an amount for each line, and a description for extra lines.')}</p>}
+        {!linesValid && lines.length > 0 && <p className="text-xs font-semibold text-danger">{t('Enter an amount for each line, and a description for extra lines.')}</p>}
         <div className="flex justify-end gap-2.5">
           <SecondaryButton onClick={closeModal}>{t('Cancel')}</SecondaryButton>
           <PrimaryButton type="submit" disabled={!valid || saving}>{t('Issue bill')}</PrimaryButton>
@@ -188,16 +188,16 @@ function PaymentForm({ balance, fullHint, onSubmit, preview }) {
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4 border-t border-[#ECE9F1] pt-4">
+    <form onSubmit={submit} className="space-y-4 border-t border-line pt-4">
       <fieldset>
-        <legend className="mb-2 text-xs font-semibold text-[#1E1926]">{t('Record payment')}</legend>
+        <legend className="mb-2 text-xs font-semibold text-ink">{t('Record payment')}</legend>
         <div className="grid gap-2 sm:grid-cols-2">
           {['Full', 'Partial'].map((type) => (
-            <label key={type} className={`cursor-pointer rounded-xl border px-3.5 py-3 text-sm transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#6A3A8C] ${
-              paymentType === type ? 'border-[#401457] bg-[#F3ECF8]' : 'border-[#ECE9F1] hover:bg-[#FAF9FC]'}`}>
+            <label key={type} className={`cursor-pointer rounded-xl border px-3.5 py-3 text-sm transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus ${
+              paymentType === type ? 'border-brand-border bg-brand-soft' : 'border-line hover:bg-inset'}`}>
               <input type="radio" name="payment-type" value={type} checked={paymentType === type} onChange={() => setPaymentType(type)} className="sr-only" />
-              <span className="block font-semibold text-[#1E1926]">{t(PAYMENT_TYPE_LABEL[type])}</span>
-              <span className="block text-[11px] text-[#766E84]">{type === 'Full' ? fullHint : t('Part of the balance; the rest stays open')}</span>
+              <span className="block font-semibold text-ink">{t(PAYMENT_TYPE_LABEL[type])}</span>
+              <span className="block text-[11px] text-muted">{type === 'Full' ? fullHint : t('Part of the balance; the rest stays open')}</span>
             </label>
           ))}
         </div>
@@ -213,7 +213,7 @@ function PaymentForm({ balance, fullHint, onSubmit, preview }) {
           )}
         </div>
         <div>
-          <label className={labelClass} htmlFor="payment-method">{t('Payment Method')}</label>
+          <label className={labelClass} htmlFor="payment-method">{t('Payment method')}</label>
           <select id="payment-method" className={inputClass} value={method} onChange={(event) => setMethod(event.target.value)}>
             <option value="ABA Bank Transfer">{t('ABA Bank Transfer')}</option>
             <option value="ACLEDA Transfer">{t('ACLEDA Transfer')}</option>
@@ -222,12 +222,12 @@ function PaymentForm({ balance, fullHint, onSubmit, preview }) {
           </select>
         </div>
         <div>
-          <label className={labelClass} htmlFor="payment-date">{t('Payment Date')}</label>
+          <label className={labelClass} htmlFor="payment-date">{t('Payment date')}</label>
           <input id="payment-date" type="date" max={todayKey()} required className={inputClass} value={date} onChange={(event) => setDate(event.target.value)} />
         </div>
       </div>
       {paymentType === 'Partial' && amount !== '' && !partialValid && (
-        <p className="text-xs font-semibold text-[#A42843]">{t('A partial payment must be more than zero and less than the balance.')}</p>
+        <p className="text-xs font-semibold text-danger">{t('A partial payment must be more than zero and less than the balance.')}</p>
       )}
       {valid && preview(paymentType === 'Full' ? balance : amount)}
       <div className="flex justify-end gap-2.5">
@@ -241,12 +241,12 @@ function PaymentForm({ balance, fullHint, onSubmit, preview }) {
 function BilledTo({ clientName, children }) {
   const { t } = useLanguage();
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#F1EFF5] pb-4">
+    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line-soft pb-4">
       <div className="flex items-center gap-2.5">
         <img src={companyLogo} alt="Shalom Solution Co., Ltd" className="h-9 w-9 object-contain" />
         <div>
-          <p className="text-xs font-bold text-[#1E1926]">Shalom Solution Co., Ltd</p>
-          <p className="text-[11px] text-[#766E84]">{t`Billed to ${clientName}`}</p>
+          <p className="text-xs font-bold text-ink">Shalom Solution Co., Ltd</p>
+          <p className="text-[11px] text-muted">{t`Billed to ${clientName}`}</p>
         </div>
       </div>
       <dl className="grid grid-cols-[auto_auto] gap-x-3 gap-y-0.5 text-[11px]">{children}</dl>
@@ -265,7 +265,7 @@ function CombinedPaymentNote({ payment }) {
   if (parts.length < 2) return null;
   const total = parts.reduce((sum, item) => sum + toCents(item.amount), 0);
   return (
-    <p className="mt-2 border-t border-[#ECE9F1] pt-2 text-xs text-[#766E84]">
+    <p className="mt-2 border-t border-line pt-2 text-xs text-muted">
       {t`Part of one ${formatMoney(fromCents(total))} payment across ${parts.map((item) => item.invoiceId).join(', ')}`}
     </p>
   );
@@ -282,9 +282,9 @@ export function RecordPaymentModal() {
     <Modal open onClose={closeModal} maxWidth="max-w-2xl" title={t`Invoice ${inv.id}`} subtitle={inv.clientName}>
       <div className="space-y-5">
         <BilledTo clientName={inv.clientName}>
-          <dt className="text-[#766E84]">{t('Issued')}</dt><dd className="text-right font-semibold text-[#1E1926]">{formatDate(inv.issuedFullDate)}</dd>
-          <dt className="text-[#766E84]">{t('Due')}</dt><dd className="text-right"><InvoiceDue invoice={inv} /></dd>
-          <dt className="text-[#766E84]">{t('Status')}</dt><dd className="text-right font-semibold text-[#4F2170]">{t(inv.status)}{inv.isOverdue ? ` · ${t('Overdue')}` : ''}</dd>
+          <dt className="text-muted">{t('Issued')}</dt><dd className="text-right font-semibold text-ink">{formatDate(inv.issuedFullDate)}</dd>
+          <dt className="text-muted">{t('Due')}</dt><dd className="text-right"><InvoiceDue invoice={inv} /></dd>
+          <dt className="text-muted">{t('Status')}</dt><dd className="text-right font-semibold text-brand-text">{t(inv.status)}{inv.isOverdue ? ` · ${t('Overdue')}` : ''}</dd>
         </BilledTo>
         {inv.status !== 'Draft' && (
           <div className="-mt-2 flex justify-end">
@@ -296,36 +296,36 @@ export function RecordPaymentModal() {
 
         <InvoiceServices invoice={inv} />
         <Totals subtotal={inv.subtotal} vat={inv.vatAmount} total={inv.total}>
-          <div className="flex justify-between gap-4"><dt className="text-[#766E84]">{t('Paid')}</dt><dd className="tabular-nums text-[#1E6F43]">{formatMoney(inv.paidAmount)}</dd></div>
-          <div className="flex justify-between gap-4 font-bold"><dt className="text-[#1E1926]">{t('Balance due')}</dt><dd className="tabular-nums text-[#A42843]">{formatMoney(inv.balance)}</dd></div>
+          <div className="flex justify-between gap-4"><dt className="text-muted">{t('Paid')}</dt><dd className="tabular-nums text-success">{formatMoney(inv.paidAmount)}</dd></div>
+          <div className="flex justify-between gap-4 font-bold"><dt className="text-ink">{t('Balance due')}</dt><dd className="tabular-nums text-danger">{formatMoney(inv.balance)}</dd></div>
         </Totals>
 
         <div>
-          <p className="mb-2 text-xs font-semibold text-[#4E465C]">{t('Payment History')}</p>
+          <p className="mb-2 text-xs font-semibold text-body">{t('Payment history')}</p>
           {inv.payments.length === 0 ? (
-            <p className="rounded-xl bg-[#F8F7FA] px-3.5 py-2.5 text-xs text-[#8E869C]">{t('No payments recorded yet.')}</p>
+            <p className="rounded-xl bg-canvas px-3.5 py-2.5 text-xs text-faint">{t('No payments recorded yet.')}</p>
           ) : (
             <ul className="space-y-2">
               {inv.payments.map((payment) => (
-                <li key={payment.id} className="rounded-xl border border-[#ECE9F1] px-3.5 py-2.5 text-xs">
+                <li key={payment.id} className="rounded-xl border border-line px-3.5 py-2.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4 text-[#1E6F43]" aria-hidden="true" />
+                    <CheckCircle2 className="h-4 w-4 text-success" aria-hidden="true" />
                     <div>
-                      <p className="font-semibold text-[#1E1926]">
+                      <p className="font-semibold text-ink">
                         {formatMoney(payment.amount)}
-                        {payment.paymentType && <span className="ml-1.5 font-medium text-[#766E84]">· {t(PAYMENT_TYPE_LABEL[payment.paymentType])}</span>}
+                        {payment.paymentType && <span className="ml-1.5 font-medium text-muted">· {t(PAYMENT_TYPE_LABEL[payment.paymentType])}</span>}
                       </p>
-                      <p className="text-[#766E84]">{t(payment.method)} • {payment.reference}</p>
-                      {payment.isPreview && <p className="mt-1 text-[#9A6314]">{t('Preview payment — no money charged')}</p>}
+                      <p className="text-muted">{t(payment.method)} • {payment.reference}</p>
+                      {payment.isPreview && <p className="mt-1 text-warning">{t('Preview payment — no money charged')}</p>}
                     </div>
                   </div>
-                  <span className="font-medium text-[#766E84]">{formatDate(payment.date)}</span>
+                  <span className="font-medium text-muted">{formatDate(payment.date)}</span>
                   </div>
                   <PaymentAllocations payment={payment} />
                   <CombinedPaymentNote payment={payment} />
-                  <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-[#ECE9F1] pt-2">
-                    <span className="mr-auto min-w-0 break-all font-medium text-[#766E84]">{payment.receiptNumber}</span>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2">
+                    <span className="mr-auto min-w-0 break-all font-medium text-muted">{payment.receiptNumber}</span>
                     <ReceiptActions compact basePath={`/invoices/${inv.id}/receipts/${payment.id}`} receiptNumber={payment.receiptNumber} />
                   </div>
                 </li>
@@ -362,7 +362,7 @@ export function CombinedPaymentModal() {
   if (open.length < 2) {
     return (
       <Modal open onClose={closeModal} maxWidth="max-w-md" title={t('Combined invoice')} subtitle={clientName}>
-        <p className="text-sm text-[#4E465C]">{open.length ? t('Only one invoice is open for this company now.') : t('All invoices for this company are paid.')}</p>
+        <p className="text-sm text-body">{open.length ? t('Only one invoice is open for this company now.') : t('All invoices for this company are paid.')}</p>
         <div className="mt-5 flex justify-end gap-2.5">
           <SecondaryButton onClick={closeModal}>{t('Close')}</SecondaryButton>
           {open.length === 1 && <PrimaryButton onClick={() => openModal('recordPayment', { invoiceId: open[0].id })}>{t('Open invoice')}</PrimaryButton>}
@@ -375,16 +375,16 @@ export function CombinedPaymentModal() {
     <Modal open onClose={closeModal} maxWidth="max-w-2xl" title={t('Combined invoice')} subtitle={clientName}>
       <div className="space-y-5">
         <BilledTo clientName={clientName}>
-          <dt className="text-[#766E84]">{t('Invoices')}</dt><dd className="text-right font-semibold text-[#1E1926]">{open.length}</dd>
-          <dt className="text-[#766E84]">{t('Due')}</dt><dd className="text-right"><InvoiceDue invoice={open[0]} /></dd>
-          <dt className="text-[#766E84]">{t('Balance due')}</dt><dd className="text-right font-semibold text-[#A42843]">{formatMoney(balance)}</dd>
+          <dt className="text-muted">{t('Invoices')}</dt><dd className="text-right font-semibold text-ink">{open.length}</dd>
+          <dt className="text-muted">{t('Due')}</dt><dd className="text-right"><InvoiceDue invoice={open[0]} /></dd>
+          <dt className="text-muted">{t('Balance due')}</dt><dd className="text-right font-semibold text-danger">{formatMoney(balance)}</dd>
         </BilledTo>
 
         <section aria-label={t('Invoices in this bill')} className="space-y-2">
-          <h3 className="text-sm font-bold text-[#1E1926]">{t('Invoices in this bill')}</h3>
-          <div className="overflow-x-auto rounded-xl border border-[#ECE9F1]">
+          <h3 className="text-sm font-semibold text-ink">{t('Invoices in this bill')}</h3>
+          <div className="overflow-x-auto rounded-xl border border-line">
             <table className="w-full text-left text-xs sm:min-w-[480px]">
-              <thead className="bg-[#FAF9FC] text-[#766E84]">
+              <thead className="bg-inset text-muted">
                 <tr>
                   <th className="px-3 py-2.5">{t('Invoice')}</th>
                   <th className="hidden px-3 py-2.5 sm:table-cell">{t('Issued')}</th>
@@ -394,19 +394,19 @@ export function CombinedPaymentModal() {
                   <th className="px-3 py-2.5 text-right">{t('Balance')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#F1EFF5]">
+              <tbody className="divide-y divide-line-soft">
                 {open.map((invoice) => (
                   <tr key={invoice.id}>
                     <td className="px-3 py-3">
                       <button type="button" onClick={() => openModal('recordPayment', { invoiceId: invoice.id })}
-                        className="whitespace-nowrap font-semibold text-[#401457] hover:underline cursor-pointer">{invoice.id}</button>
+                        className="whitespace-nowrap font-semibold text-brand-text hover:underline cursor-pointer">{invoice.id}</button>
                       <span className="block sm:hidden"><InvoiceDue invoice={invoice} /></span>
                     </td>
-                    <td className="hidden whitespace-nowrap px-3 py-3 text-[#4E465C] sm:table-cell">{formatDate(invoice.issuedFullDate)}</td>
+                    <td className="hidden whitespace-nowrap px-3 py-3 text-body sm:table-cell">{formatDate(invoice.issuedFullDate)}</td>
                     <td className="hidden whitespace-nowrap px-3 py-3 sm:table-cell"><InvoiceDue invoice={invoice} /></td>
-                    <td className="hidden px-3 py-3 text-right tabular-nums text-[#4E465C] sm:table-cell">{formatMoney(invoice.total)}</td>
-                    <td className="hidden px-3 py-3 text-right tabular-nums text-[#1E6F43] sm:table-cell">{formatMoney(invoice.paidAmount)}</td>
-                    <td className="px-3 py-3 text-right font-bold tabular-nums text-[#1E1926]">{formatMoney(invoice.balance)}</td>
+                    <td className="hidden px-3 py-3 text-right tabular-nums text-body sm:table-cell">{formatMoney(invoice.total)}</td>
+                    <td className="hidden px-3 py-3 text-right tabular-nums text-success sm:table-cell">{formatMoney(invoice.paidAmount)}</td>
+                    <td className="px-3 py-3 text-right font-bold tabular-nums text-ink">{formatMoney(invoice.balance)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -415,36 +415,36 @@ export function CombinedPaymentModal() {
         </section>
 
         <section aria-label={t('Remaining services')} className="space-y-2">
-          <h3 className="text-sm font-bold text-[#1E1926]">{t('Remaining services')}</h3>
-          <ul className="divide-y divide-[#F1EFF5] rounded-xl border border-[#ECE9F1] text-xs">
+          <h3 className="text-sm font-semibold text-ink">{t('Remaining services')}</h3>
+          <ul className="divide-y divide-line-soft rounded-xl border border-line text-xs">
             {lines.map((line) => (
               <li key={line.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-                <span className="min-w-0 flex-1 basis-48 break-words text-[#2D2638]">{line.description}</span>
-                <span className="text-[#8E869C]">{line.invoiceId}</span>
-                <span className="w-24 text-right font-semibold tabular-nums text-[#1E1926]">{formatMoney(line.balance)}</span>
+                <span className="min-w-0 flex-1 basis-48 break-words text-ink">{line.description}</span>
+                <span className="text-faint">{line.invoiceId}</span>
+                <span className="w-24 text-right font-semibold tabular-nums text-ink">{formatMoney(line.balance)}</span>
               </li>
             ))}
           </ul>
         </section>
 
         <dl className="ml-auto w-full max-w-xs space-y-1.5 text-sm">
-          <div className="flex justify-between gap-4"><dt className="text-[#766E84]">{t('Invoiced')}</dt><dd className="tabular-nums text-[#1E1926]">{formatMoney(fromCents(cents((invoice) => invoice.total)))}</dd></div>
-          <div className="flex justify-between gap-4"><dt className="text-[#766E84]">{t('Paid')}</dt><dd className="tabular-nums text-[#1E6F43]">{formatMoney(fromCents(cents((invoice) => invoice.paidAmount)))}</dd></div>
-          <div className="flex justify-between gap-4 border-t border-[#ECE9F1] pt-1.5 font-bold"><dt className="text-[#1E1926]">{t('Balance due')}</dt><dd className="tabular-nums text-[#A42843]">{formatMoney(balance)}</dd></div>
+          <div className="flex justify-between gap-4"><dt className="text-muted">{t('Invoiced')}</dt><dd className="tabular-nums text-ink">{formatMoney(fromCents(cents((invoice) => invoice.total)))}</dd></div>
+          <div className="flex justify-between gap-4"><dt className="text-muted">{t('Paid')}</dt><dd className="tabular-nums text-success">{formatMoney(fromCents(cents((invoice) => invoice.paidAmount)))}</dd></div>
+          <div className="flex justify-between gap-4 border-t border-line pt-1.5 font-bold"><dt className="text-ink">{t('Balance due')}</dt><dd className="tabular-nums text-danger">{formatMoney(balance)}</dd></div>
         </dl>
-        <p className="text-xs text-[#766E84]">{t('One payment pays the invoice due soonest first. Each invoice keeps its own number and receipt.')}</p>
+        <p className="text-xs text-muted">{t('One payment pays the invoice due soonest first. Each invoice keeps its own number and receipt.')}</p>
 
         <PaymentForm balance={balance} fullHint={t`Settles all ${open.length} invoices: ${formatMoney(balance)}`}
           onSubmit={(payment) => recordClientPayment(clientId, { ...payment, invoiceIds: open.map((invoice) => invoice.id) })}
           preview={(amount) => {
             const plan = combinedPlan(open, toCents(amount));
             return (
-              <section aria-label={t('Payment allocation')} className="space-y-2 rounded-xl border border-[#E7E0ED] p-3.5">
-                <h4 className="text-xs font-bold text-[#1E1926]">{t('This payment will be applied to')}</h4>
+              <section aria-label={t('Payment allocation')} className="space-y-2 rounded-xl border border-line p-3.5">
+                <h4 className="text-xs font-bold text-ink">{t('This payment will be applied to')}</h4>
                 <ul className="space-y-2">{plan.map((item) => (
                   <li key={item.id} className="flex flex-wrap justify-between gap-2 text-xs">
-                    <span className="text-[#4E465C]">{item.id}</span>
-                    <span className="font-semibold tabular-nums text-[#1E1926]">{formatMoney(item.amount)} <span className="font-normal text-[#766E84]">· {item.balanceAfter === 0 ? t('Paid in full') : t`${formatMoney(item.balanceAfter)} remaining`}</span></span>
+                    <span className="text-body">{item.id}</span>
+                    <span className="font-semibold tabular-nums text-ink">{formatMoney(item.amount)} <span className="font-normal text-muted">· {item.balanceAfter === 0 ? t('Paid in full') : t`${formatMoney(item.balanceAfter)} remaining`}</span></span>
                   </li>
                 ))}</ul>
               </section>
