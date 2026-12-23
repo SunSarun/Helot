@@ -2,6 +2,19 @@
 
 Entries are newest first. Earlier work was reconstructed on December 18, 2026 from the conversation and working tree. Exact completion times for those entries were unavailable.
 
+## 2026-12-23 22:59 ICT — A personal notebook for every agent (documents only)
+
+**Prompt** “can you update agent rule to ask them to keep a personal notebook in the agent folder. also you can write you note in it. so i can resume session or create new session with full context. thank”
+
+**Changed**
+- `Agent/RULES.md`: new RULE 6. Each agent keeps `Agent/notebooks/<agent>.md`: where the work stands, open questions, how the user works, commands that work, lessons. RULE 1 has agents read it before any work.
+- `Agent/notebooks/claude.md`: Claude's notebook, with the state after 0.1.27, the open questions, the user's decisions so far, and recipes for tests, a throwaway copy of the CRM and a release.
+- `docs/system_design.md` and the “Next session” part of `PROMPT_HISTORY.md` mention the notebooks.
+
+**Checks** The test recipe (78 tests pass) and the throwaway copy (start, open a page signed in, remove) were run exactly as written in the notebook. Links and paths checked; no secrets or private addresses.
+
+**Status** Committed on `slop`, not pushed. The app did not change, so there is no new release.
+
 ## 2026-12-23 22:52 ICT — Clean-up, small fixes and ready to push (release 0.1.27: API and UI)
 
 **Prompt** “clean the project up and scan and fix minor bug. prepare for push. thank”

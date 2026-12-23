@@ -4,6 +4,7 @@ This is a project-level summary of the user requests, their outcomes, and the co
 
 | Date and time | Source | User intent | Outcome and handoff |
 | --- | --- | --- | --- |
+| 2026-12-23 22:59 ICT | Claude Opus 5.6 | A rule that every agent keeps a personal notebook in `Agent/`, and Claude's own notes, to resume or start a session with full context. | RULE 6 and [notebooks/claude.md](notebooks/claude.md). Documents only, committed on `slop`, not pushed. Next: read your notebook, or create it, before any work. |
 | 2026-12-23 22:52 ICT | Claude Opus 5.6 | Clean the project up, scan for and fix minor bugs, prepare for push. | Release 0.1.27 (API and UI) deployed. Everything since 0.1.8 committed on `slop`, not pushed. Open: whether to delete the leftover test area `crm_test_6b6ba22f…` in the live database; `ui/node_modules` still has Vite 8.3.6, because a development server was running from it: run `npm ci` in `ui/` before the next `npm run dev`. Next release 0.1.28. |
 | 2026-12-23 22:08 ICT | Claude Opus 5.6 | A small alert on every account to set up MFA. | Release 0.1.26 (API and UI) deployed, not committed. Bar under the top bar until two-step sign-in is on; × closes it for the day; User accounts marks everyone without it. Next release 0.1.27. |
 | 2026-12-23 21:17 ICT | Claude Opus 5.6 | A setting for how long until it expires (read as: the sign-in). | Release 0.1.25 (API and UI) deployed, not committed. **Settings → Sign-in expiry**, staff and clients separately, 12 hours by default; table `session_settings`. Next release 0.1.26. |
@@ -144,7 +145,7 @@ This is a project-level summary of the user requests, their outcomes, and the co
 
 ## Next session
 
-- Start by reading [RULES.md](RULES.md), [CHANGELOG.md](CHANGELOG.md), and [DOCUMENTATION.md](DOCUMENTATION.md).
+- Start by reading [RULES.md](RULES.md), [CHANGELOG.md](CHANGELOG.md), [DOCUMENTATION.md](DOCUMENTATION.md) and your notebook in [notebooks](notebooks/).
 - Inspect Git status before editing. The CRM, Settings, and profile changes were in the shared working tree at initialization.
 - Maintain account and company access checks, support both database profiles, and keep the three UI languages in sync.
 - Record new requests, decisions, and outcomes here. Update the changelog and architecture documentation as the project changes.

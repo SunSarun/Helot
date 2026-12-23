@@ -9,9 +9,10 @@ BEFORE executing any user request, modifying any code, or writing new files, you
 1. READ `Agent/CHANGELOG.md` to understand the current state, latest modifications, unresolved issues, and recent actions.
 2. READ `Agent/DOCUMENTATION.md` to understand the project architecture, dependencies, conventions, and rules.
 3. READ `Agent/PROMPT_HISTORY.md` to review recent prompts, context, and cross-model handoff instructions.
+4. READ your own notebook in `Agent/notebooks/` in full, and the **Now** and **Waiting for the user** parts of the other notebooks (RULE 6).
 
 *Execution Check:* In your very first turn or response, always include a brief line acknowledging:
-> "🔍 [Agent Init] Read Agent/CHANGELOG.md (last entry: [Date]), Agent/DOCUMENTATION.md, and Agent/PROMPT_HISTORY.md. Resuming work..."
+> "🔍 [Agent Init] Read Agent/CHANGELOG.md (last entry: [Date]), Agent/DOCUMENTATION.md, Agent/PROMPT_HISTORY.md and my notebook (updated: [Date], or new). Resuming work..."
 
 ---
 
@@ -52,3 +53,19 @@ Every prompt sequence and model state must be recorded:
 ## RULE 5: DIRECTORY INTEGRITY
 - NEVER store agent logs, prompts, or operational metadata outside the `Agent/` directory.
 - Keep `Agent/` organized, uncorrupted, and committed/tracked.
+
+---
+
+## RULE 6: PERSONAL NOTEBOOK ("Agent/notebooks/<agent>.md")
+You MUST keep your own notebook, so the user can resume a session or start a new one with full context.
+- One file per agent, named after it: `Agent/notebooks/claude.md`, `Agent/notebooks/codex.md`, `Agent/notebooks/gemini.md`. If yours is missing, create it in your first session.
+- Write it for a reader who remembers nothing of earlier sessions. Keep these parts, in this order:
+  - **Now**: date and time, branch and commit, what is deployed, what is finished, what is half done, the next step, and how to resume the session.
+  - **Waiting for the user**: open questions, and what must not be done until they answer.
+  - **How the user works**: standing instructions and decisions to keep.
+  - **How to test, build and deploy**: commands that were really run and work, and what to leave alone.
+  - **Lessons**: mistakes, surprises and choices, each with its reason.
+- Update **Now** when you start a task, after each big step, and before your last message. A session can stop at any moment, so never leave it for the end.
+- Keep it short and current: replace what is out of date instead of adding to it. History belongs in `CHANGELOG.md` and `PROMPT_HISTORY.md`, how the code works in `DOCUMENTATION.md`.
+- Edit only your own notebook. Check notes against the code and `git status` before relying on them.
+- NEVER write passwords, tokens, keys, private contact details or client data in it. `Agent/` is pushed to GitHub.

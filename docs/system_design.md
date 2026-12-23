@@ -1846,9 +1846,10 @@ AI coding agents working on this repo keep all their operational records in `Age
 
 | File | Purpose |
 | --- | --- |
-| `Agent/RULES.md` | The rules. Before any work, read CHANGELOG, DOCUMENTATION and PROMPT_HISTORY. Log every task in CHANGELOG. Keep DOCUMENTATION in step with the code. Record every prompt and its handoff in PROMPT_HISTORY. Keep everything inside `Agent/`. |
+| `Agent/RULES.md` | The rules. Before any work, read CHANGELOG, DOCUMENTATION, PROMPT_HISTORY and the notebooks. Log every task in CHANGELOG. Keep DOCUMENTATION in step with the code. Record every prompt and its handoff in PROMPT_HISTORY. Keep a personal notebook. Keep everything inside `Agent/`. |
 | `Agent/CHANGELOG.md` | Newest-first log of each session: timestamp (ICT), request, diagnosis, files, changes, verification (tests, PostgreSQL, Chromium, review rounds), status and next steps. It is the best record of how PostgreSQL and the UI were actually checked, and of operational incidents such as the stale-container rebuild. |
 | `Agent/DOCUMENTATION.md` | The agents' running architecture notes: data flow, workspace behaviour rules (portal uploads, messenger, rich-text format), how to run, environment variables and active constraints. |
 | `Agent/PROMPT_HISTORY.md` | A table of user intent, outcome and handoff notes. It lets a different model or session pick up the work without losing context. |
+| `Agent/notebooks/<agent>.md` | Each agent's own notebook, such as `claude.md`: where the work stands, open questions for the user, their standing instructions, commands that work, and lessons. Read at the start of a session and kept current during it. |
 
 Entries before December 18, 2026 were reconstructed after the fact and have no exact times. Agent/DOCUMENTATION.md also says to review `git status` before starting, because work is often left uncommitted in the working tree. Credentials and private records must stay out of these files.
