@@ -15,7 +15,7 @@ apk add bash curl
 curl -fsSL https://raw.githubusercontent.com/SunSarun/Helot/slop/install.sh | bash
 ```
 
-Press Enter to accept the value in brackets. Leave a password empty to get a random one. At the end the script asks for the first administrator's name, email and password.
+Press Enter to accept the value in brackets. Leave a password empty to get a random one. At the end the script asks for the first administrator's name, email and password. They set up Google Authenticator the first time they sign in.
 
 On Arch, bring the system up to date first (`pacman -Syu`). On Alpine, the `community` repository must be on. The build needs about 2 GB of memory.
 
@@ -29,8 +29,9 @@ To install another branch or tag, or from a checkout: `... | sudo bash -s -- --r
 | `sudo helot restart` | Restarts them; use it after editing `/opt/helot/.env` |
 | `sudo helot logs` | Follows the logs |
 | `sudo helot admin --name "Name" --email you@example.com` | Adds an administrator |
+| `sudo helot reset-two-step --email you@example.com` | Turns off [two-step sign-in](user-guide.md#two-step-sign-in) for someone who lost their phone, when no administrator can do it in the CRM |
 
-**Update, or change a setting:** run the install command again. Current values are the defaults, and data and passwords are kept. If the build fails, the running version is left alone. Back up the database before an update, because a new version may change its tables. Use this rather than a hand edit for the database settings and the upload folder. On Arch, also run it after a Python upgrade.
+**Update, or change a setting:** run the install command again. Current values are the defaults, and data and passwords are kept. If the build fails, the running version is left alone. Back up the database before an update, because a new version may change its tables, and keep a copy of `/var/lib/helot/secrets` too. Use this rather than a hand edit for the database settings and the upload folder. On Arch, also run it after a Python upgrade.
 
 ## What it sets up
 
@@ -39,6 +40,7 @@ To install another branch or tag, or from a checkout: `... | sudo bash -s -- --r
 | Settings | `/opt/helot/.env` (root and the `helot` user only) |
 | Program | `/opt/helot/current`; the previous version is kept beside it in `releases/` |
 | Uploaded files | `/var/lib/helot/files`, or the folder you chose |
+| Private keys | `/var/lib/helot/secrets`: the Telegram token, and the key for two-step sign-in codes. Back it up with the records. |
 | Records | The distribution's PostgreSQL. Set `HELOT_DATABASE_URL` to use another server. |
 | Services | `helot-redis`, `helot-api`, `helot-ui`, `helot-telegram`, and `helot-tax-calendar` if you turned it on |
 

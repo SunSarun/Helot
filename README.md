@@ -94,4 +94,4 @@ The deployment guide describes a production-shaped preview and lists the work st
 - [@Sun Sarun](https://sarun.dev/)
 - @Cheat Chanlyhour
 - @So Meta
-- @Math Ly
+- [@Math Ly](https://lymath.online)

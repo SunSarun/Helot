@@ -24,6 +24,7 @@ const emptyWorkspace = {
   activities: [],
   reservations: [],
   serviceRequests: [],
+  telegramUnread: [],
   profileRequests: [],
   staffPhotos: {},
   company: null,
@@ -137,14 +138,24 @@ export function CrmProvider({ children }) {
     };
   }, [refresh, sessionUserId]);
 
+  // Signs in and resolves to { user, recoveryCodes }; `recoveryCodes` only when an authenticator app was just set up.
+  // { twoStep } means nobody is signed in yet: the account needs that second step first (SecondStep).
   const authenticate = async (path, data) => {
     revision.current += 1;
-    const result = await request(path, 'POST', data);
+    let result;
+    try {
+      result = await request(path, 'POST', data);
+    } catch (error) {
+      if (error.answer?.twoStep) return { twoStep: error.answer.twoStep };
+      throw error;
+    }
     revision.current += 1;
+    if (!result.user) return result;
+    const { recoveryCodes, ...signedIn } = result;
     clearWorkspaceCache();
-    setWorkspace(result);
+    setWorkspace(signedIn);
     setConnection('ready');
-    return result.user;
+    return { user: signedIn.user, recoveryCodes };
   };
 
   const change = async (path, method, data, message) => {
@@ -195,6 +206,10 @@ export function CrmProvider({ children }) {
     if (file && file.size > 5 * 1024 * 1024) throw new Error('Choose a logo up to 5 MB.');
     return { logo: file ? (await inlineFilePayload(file)).fileData : '' };
   };
+  const savePhoto = (path, file) => change(path, 'PATCH', async () => {
+    if (file && file.size > 5 * 1024 * 1024) throw new Error('Choose a profile picture up to 5 MB.');
+    return { profilePhoto: file ? (await inlineFilePayload(file)).fileData : '' };
+  }, file ? 'Profile picture saved.' : 'Profile picture removed.');
   const activeUser = workspace.user;
   const role = ACCESS_ROLES.find((item) => item.name === activeUser?.role);
   const activeRole = role && { ...role, permissions: activeUser.permissions ?? {} };
@@ -232,10 +247,8 @@ export function CrmProvider({ children }) {
       openModal,
       closeModal,
       updateOwnSettings: (changes, message) => change('/me/settings', 'PATCH', () => changes, message),
-      updateOwnPhoto: (file) => change('/me/settings', 'PATCH', async () => {
-        if (file && file.size > 5 * 1024 * 1024) throw new Error('Choose a profile picture up to 5 MB.');
-        return { profilePhoto: file ? (await inlineFilePayload(file)).fileData : '' };
-      }, file ? 'Profile picture saved.' : 'Profile picture removed.'),
+      updateOwnPhoto: (file) => savePhoto('/me/settings', file),
+      updateUserPhoto: (id, file) => savePhoto(`/users/${encodeURIComponent(id)}`, file),
       addClient: (form) => add('clients', form, 'Client registered.'),
       updateClient: (id, form) => update('clients', id, form, 'Client profile updated.'),
       addEngagement: (form) => add('engagements', form, 'Service assigned.'),
@@ -283,27 +296,21 @@ export function CrmProvider({ children }) {
         payment.paymentType === 'Full' ? 'Full payment recorded. The invoice is paid.' : 'Partial payment recorded.'),
       // One payment across a company's open invoices; the server pays the oldest due first.
       recordClientPayment: (clientId, payment) => add(`clients/${encodeURIComponent(clientId)}/payments`, payment,
-        payment.paymentType === 'Full' ? 'Payment recorded. All combined invoices are paid.' : 'Partial payment recorded. It went to the oldest invoices first.'),
+        payment.paymentType === 'Full' ? 'Payment recorded. The invoices you chose are paid.' : 'Partial payment recorded. It went to the oldest invoices first.'),
       inviteUser: async (form) => {
         const result = await add('users', form, 'Invitation created.');
         if (result) await refresh();
         return result;
       },
       renewInvitation: (id) => add(`users/${id}/invitation`, {}, 'New invitation link created.'),
-      updateUser: (id, form) => update('users', id, form, 'Member access updated.'),
+      updateUser: (id, form) => update('users', id, form, 'Account saved.'),
+      resetTwoStep: (id) => add(`users/${encodeURIComponent(id)}/two-step/reset`, {}, 'Two-step sign-in reset.'),
       loginWithCredentials: (email, password) => authenticate('/auth/login', { email, password }),
       acceptInvitation: (token, password) => authenticate('/auth/accept', { token, password }),
-      // Telegram Mini App: a linked Telegram account opens a session without a password.
-      telegramSignIn: async (initData) => {
-        revision.current += 1;
-        const result = await request('/telegram/app/session', 'POST', { initData });
-        revision.current += 1;
-        if (!result.linked) return { linked: false, firstName: result.firstName };
-        clearWorkspaceCache();
-        setWorkspace(result);
-        setConnection('ready');
-        return { linked: true, user: result.user };
-      },
+      finishSignIn: (challenge, code) => authenticate('/auth/two-step', { challenge, code }),
+      // Telegram Mini App: a linked Telegram account opens a session without a password, and one that is not
+      // linked yet gets { linked: false, firstName }.
+      telegramSignIn: (initData) => authenticate('/telegram/app/session', { initData }),
       telegramLink: (initData, email, password) => authenticate('/telegram/app/link', { initData, email, password }),
       // In the Telegram app, signing out also unlinks Telegram, so the next person on this phone needs the password.
       signOut: async () => {

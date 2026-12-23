@@ -1,10 +1,13 @@
 import { useState } from 'react';
-import { RefreshCw, Send } from 'lucide-react';
+import { Link2, RefreshCw, Send } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { useLanguage } from '../locales/language';
 import { dateLabel } from '../lib/dates';
 import { requestWorkspace } from '../lib/workspaceApi';
 import { useWorkspaceData } from '../lib/useWorkspaceData';
+import FilterBar from '../components/ui/FilterBar';
+import { subscriberFilters, worthFiltering } from '../lib/listFilters';
+import { useListFilters } from '../lib/useListFilters';
 import { Modal, SecondaryButton, StatusBadge } from '../components/ui/Primitives';
 
 const linkClass = 'font-semibold text-brand-text underline-offset-4 hover:underline';
@@ -26,7 +29,8 @@ export function BotStatus({ status }) {
   );
 }
 
-function SubscribersDialog({ onClose }) {
+// With `chatId`, only that person: the Telegram chat links whoever is writing.
+function SubscribersDialog({ onClose, chatId = '' }) {
   const { t, formatDate } = useLanguage();
   const { notify, refresh } = useCrm();
   const subscribers = useWorkspaceData('/telegram/subscribers');
@@ -34,6 +38,8 @@ function SubscribersDialog({ onClose }) {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState('');
   const data = result ?? subscribers.data;
+  const list = useListFilters(subscriberFilters(), { local: true });
+  const shown = (data?.subscribers ?? []).filter((item) => (!chatId || item.chatId === chatId) && list.matches(item, [item.displayName, item.username, item.phone]));
   const choices = (contacts.data?.contacts ?? []).filter((contact) => !contact.archived);
 
   async function run(key, request) {
@@ -50,22 +56,24 @@ function SubscribersDialog({ onClose }) {
   }
 
   const check = () => run('sync', () => requestWorkspace('/telegram/sync', 'POST', {}));
-  const link = (chatId, contactId) => run(chatId, async () => {
-    const next = await requestWorkspace(`/telegram/subscribers/${chatId}`, 'PUT', { contactId: contactId || null });
+  const link = (id, contactId) => run(id, async () => {
+    const next = await requestWorkspace(`/telegram/subscribers/${id}`, 'PUT', { contactId: contactId || null });
     notify(contactId ? 'Telegram subscriber linked.' : 'Telegram subscriber unlinked.');
+    if (chatId) onClose();
     return next;
   });
 
   return (
-    <Modal open onClose={onClose} maxWidth="max-w-3xl" title={t('Telegram subscribers')}
-      subtitle={t('People who pressed Start in your Telegram bot. Campaigns send to subscribers linked to a contact.')}>
+    <Modal open onClose={onClose} maxWidth="max-w-3xl" title={t(chatId ? 'Link to a contact' : 'Telegram subscribers')}
+      subtitle={t(chatId ? 'Choose who this is. Their agents then see new messages, and campaigns can reach them.'
+        : 'People who pressed Start in your Telegram bot. Campaigns send to subscribers linked to a contact.')}>
       <div className="space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        {!chatId && <div className="flex flex-wrap items-start justify-between gap-3">
           <BotStatus status={data} />
           <SecondaryButton onClick={check} disabled={Boolean(busy)}>
             <RefreshCw size={15} aria-hidden="true" className={busy === 'sync' ? 'animate-spin' : ''} />{t('Check for new /start')}
           </SecondaryButton>
-        </div>
+        </div>}
         {subscribers.error && !data && (
           <div role="alert" className="flex items-center gap-3 text-sm text-danger">
             <span>{t(subscribers.error.message)}</span>
@@ -75,6 +83,8 @@ function SubscribersDialog({ onClose }) {
         {!data && !subscribers.error && <p role="status" className="text-sm text-muted">{t('Loading subscribers…')}</p>}
         {data && (data.subscribers.length ? (
           <div className="overflow-x-auto rounded-xl border border-line">
+            {!chatId && worthFiltering(data.subscribers) && <FilterBar list={list} placeholder="Search by name" searchClassName="sm:w-56" summary={t`${shown.length} results`} />}
+            {!shown.length && <p className="px-4 py-6 text-center text-sm text-muted">{t('No matching records.')}</p>}
             <table className="w-full text-left text-sm">
               <thead className="border-b border-line bg-inset text-xs text-muted">
                 <tr>
@@ -82,7 +92,7 @@ function SubscribersDialog({ onClose }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line-soft">
-                {data.subscribers.map((subscriber) => {
+                {shown.map((subscriber) => {
                   const name = subscriber.displayName || (subscriber.username && `@${subscriber.username}`) || subscriber.chatId;
                   return (
                     <tr key={subscriber.chatId}>
@@ -118,13 +128,13 @@ function SubscribersDialog({ onClose }) {
   );
 }
 
-export function TelegramSubscribersButton() {
+export function TelegramSubscribersButton({ chatId }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <SecondaryButton onClick={() => setOpen(true)}><Send size={15} aria-hidden="true" />{t('Telegram subscribers')}</SecondaryButton>
-      {open && <SubscribersDialog onClose={() => setOpen(false)} />}
+      <SecondaryButton onClick={() => setOpen(true)}>{chatId ? <Link2 size={15} aria-hidden="true" /> : <Send size={15} aria-hidden="true" />}{t(chatId ? 'Link to a contact' : 'Telegram subscribers')}</SecondaryButton>
+      {open && <SubscribersDialog chatId={chatId} onClose={() => setOpen(false)} />}
     </>
   );
 }

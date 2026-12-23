@@ -7,6 +7,9 @@ import { AlarmClock, Bell, CalendarClock, GripVertical, LayoutGrid, List, ListTo
 import { useTaskDrag } from './useTaskDrag';
 import TaskReportPanel from './TaskReportPanel';
 import TransferMenu from '../components/transfer/TransferMenu';
+import FilterBar from '../components/ui/FilterBar';
+import { useListFilters, withoutParams } from '../lib/useListFilters';
+import { isTaskOverdue, taskFilters } from '../lib/listFilters';
 import { useCrm } from '../context/CrmContext';
 import {
   PageHeader,
@@ -14,14 +17,12 @@ import {
   SecondaryButton,
   KpiCard,
   KpiRow,
-  SearchInput,
   FilterSelect,
   StatusBadge,
   StatusChoice,
   AvatarMonogram,
   Modal,
   Card,
-  Toolbar,
 } from '../components/ui/Primitives';
 
 const COLUMNS = [
@@ -47,10 +48,6 @@ const byDeadline = (status) => (a, b) => {
   const order = (dateKey(a.dueFullDate) || '9999-12-31').localeCompare(dateKey(b.dueFullDate) || '9999-12-31');
   return status === 'Completed' ? -order : order;
 };
-
-function isTaskOverdue(task) {
-  return task.isOverdue || task.status === 'Overdue';
-}
 
 function TaskDeadline({ task, compact = false, className = '' }) {
   const { t, formatDate } = useLanguage();
@@ -105,15 +102,12 @@ export default function TasksPage() {
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  const [search, setSearch] = useState('');
-  const [assigneeFilter, setAssigneeFilter] = useState('ALL');
-  const [overdueOnly, setOverdueOnly] = useState(false);
   const [params, setParams] = useSearchParams();
   const [selectedId, setSelectedId] = useState(params.get('record'));
   const selectedTask = tasks.find(({ id }) => id === selectedId);
   const closeTask = () => {
     setSelectedId(null);
-    if (params.has('record')) setParams({}, { replace: true });
+    if (params.has('record')) setParams(withoutParams('record'), { replace: true });
   };
   const canAssign = activeRole.permissions.tasksAssign;
   const canExport = activeRole.permissions.reportsExport;
@@ -131,7 +125,6 @@ export default function TasksPage() {
   };
   const { drag, start: startDrag, consumeClick } = useTaskDrag(move);
   const columnIndex = (status) => COLUMNS.findIndex((col) => col.id === status);
-  const assignees = [...new Set(tasks.map((task) => task.assignee))].sort();
 
   const kpis = useMemo(() => {
     const open = tasks.filter((t) => t.status !== 'Completed').length;
@@ -141,19 +134,8 @@ export default function TasksPage() {
     return { open, inProgress, dueThisWeek, overdue };
   }, [tasks]);
 
-  const filteredTasks = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return tasks.filter((t) => {
-      const matchesSearch =
-        !q ||
-        t.title.toLowerCase().includes(q) ||
-        t.clientName.toLowerCase().includes(q) ||
-        t.assignee.toLowerCase().includes(q);
-      const matchesAssignee = assigneeFilter === 'ALL' || t.assignee === assigneeFilter;
-      const matchesOverdue = !overdueOnly || isTaskOverdue(t);
-      return matchesSearch && matchesAssignee && matchesOverdue;
-    });
-  }, [tasks, search, assigneeFilter, overdueOnly]);
+  const list = useListFilters(taskFilters(tasks, { canAssign, statuses: viewMode === 'list' ? COLUMNS.map(({ id }) => id) : [] }));
+  const filteredTasks = tasks.filter((task) => list.matches(task, [task.title, task.clientName, task.assignee]));
 
   return (
     <div className="space-y-6">
@@ -204,43 +186,14 @@ export default function TasksPage() {
           value={kpis.overdue}
           subtext={t("Require attention")}
           subtextColor="text-danger"
-          onClick={() => setOverdueOnly((prev) => !prev)}
+          onClick={() => list.set('overdue', params.get('overdue') ? '' : '1')}
         />
       </KpiRow>
 
       <SelectableList rows={filteredTasks} kind="tasks" describe={r => [r.title, r.clientName, t(r.status)].filter(Boolean).join(' · ')}>
         <Card>
-          <Toolbar bordered={false}>
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder={t(canAssign ? "Search tasks, clients, or employees..." : "Search tasks or clients...")}
-              className="sm:w-64"
-            />
-            {/* Agents load only their own tasks, so a team filter would offer one name. */}
-            {canAssign && (
-              <FilterSelect
-                value={assigneeFilter}
-                onChange={setAssigneeFilter}
-                options={[
-                  { value: 'ALL', label: 'All team members' },
-                  ...assignees.map((name) => ({ value: name, label: name })),
-                ]}
-                className="sm:w-44"
-              />
-            )}
-            <button
-              type="button"
-              aria-pressed={overdueOnly}
-              onClick={() => setOverdueOnly((prev) => !prev)}
-              className={`h-10 rounded-lg border px-3.5 text-sm font-medium transition-colors cursor-pointer ${
-                overdueOnly
-                  ? 'border-danger-line bg-danger-soft text-danger'
-                  : 'border-line bg-field text-body hover:border-line-strong'
-              }`}
-            >
-              {t("Overdue only")}
-            </button>
+          <FilterBar list={list} bordered={false} searchClassName="sm:w-64"
+            placeholder={canAssign ? 'Search tasks, clients, or employees...' : 'Search tasks or clients...'}>
             <div className="flex flex-wrap items-center gap-2.5 sm:ml-auto">
               {viewMode === 'board' && (
                 <>
@@ -273,7 +226,7 @@ export default function TasksPage() {
                 ))}
               </div>
             </div>
-          </Toolbar>
+          </FilterBar>
         </Card>
 
         {/* Kanban Board View */}

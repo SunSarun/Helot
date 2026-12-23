@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
+from . import telegram_alerts
 from .database import get_connection
 
 MAX_TEXT = 2000
@@ -81,12 +82,15 @@ def submit(user: dict[str, Any], client_id: str, payload: dict[str, Any], servic
             raise ValueError("You already requested this service. Our team will reply soon.")
         if len(pending) >= MAX_PENDING:
             raise ValueError("You have 10 requests waiting. Please wait for a reply before asking for more.")
+        request_id = f"SRQ-{uuid4().hex}"
         conn.execute("""
             INSERT INTO service_requests (id, client_id, service_id, service_name, note, requested_by, requested_by_name, requested_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (f"SRQ-{uuid4().hex}", client_id, service["id"], service["name"], note,
+        """, (request_id, client_id, service["id"], service["name"], note,
               user["id"], user["name"], _timestamp()))
         record_activity(conn, user["name"], f"requested {service['shortName']}", company["company_name"], client_id)
+        telegram_alerts.staff(conn, "contractsManage", client_id, "service_requested", f"/services?serviceRequest={request_id}",
+                              client=company["company_name"], service=service["name"])
 
 
 def cancel(user: dict[str, Any], client_id: str, request_id: str) -> bool:
@@ -126,6 +130,7 @@ def decline(request_id: str, payload: dict[str, Any], actor: str, record_activit
         )
         record_activity(conn, actor, f"declined a request for {rows[0]['service_name']}",
                         rows[0]["company_name"] or "", rows[0]["client_id"])
+        telegram_alerts.company(conn, rows[0]["client_id"], "service_declined", "/portal/services", service=rows[0]["service_name"])
         return True
 
 

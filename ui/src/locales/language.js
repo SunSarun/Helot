@@ -14,7 +14,7 @@ const loaders = { km: () => import('./km.json'), 'zh-CN': () => import('./zh-CN.
 const dictionaries = {};
 const loading = {};
 
-export function languageReady(language) {
+function languageReady(language) {
   return !loaders[language] || Boolean(dictionaries[language]);
 }
 

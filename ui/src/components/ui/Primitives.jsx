@@ -1,5 +1,5 @@
 import { useLanguage } from '../../locales/language';
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { initialsOf, useAvatarSource } from '../../lib/avatars';
 import { useChangesLocked } from '../../context/CrmContext';
 import { CHANGES_LOCKED_MESSAGE } from '../../lib/workspaceApi';
@@ -174,25 +174,31 @@ export function PersonChip({ name, photo }) {
 export function SearchInput({ value, onChange, placeholder = 'Search...', className = '' }) {
   const { t } = useLanguage();
   const input = useRef(null);
+  // While someone types, the box shows its own text: a page that keeps the search in its address gets the
+  // new value a moment later, and fast typing would lose letters.
+  const [draft, setDraft] = useState(null);
+  const shown = draft ?? value;
+  const change = (text) => { setDraft(text); onChange(text); };
   // The × clears the search and keeps the cursor in the box. Escape clears it too, and only
   // closes a surrounding window when the box is already empty.
-  const clear = () => { onChange(''); input.current?.focus(); };
+  const clear = () => { change(''); input.current?.focus(); };
   return (
     <div className={`relative ${className}`}>
       <Search className="w-4 h-4 text-faint absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
       <input
         ref={input}
         type="text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
+        value={shown}
+        onChange={(e) => change(e.target.value)}
+        onBlur={() => setDraft(null)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && value) { e.stopPropagation(); onChange(''); }
+          if (e.key === 'Escape' && shown) { e.stopPropagation(); change(''); }
         }}
         placeholder={t(placeholder)}
         aria-label={t(placeholder).replace(/[.…]+$/, "")}
         className="h-10 w-full rounded-lg border border-line bg-field pl-9 pr-9 text-sm text-ink placeholder-faint outline-none transition-colors hover:border-line-strong focus:border-focus"
       />
-      {value && (
+      {shown && (
         <button type="button" onClick={clear} aria-label={t('Clear search')} title={t('Clear search')}
           className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-faint hover:bg-tint-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-focus">
           <X className="w-4 h-4" aria-hidden="true" />
@@ -262,7 +268,7 @@ export function CardHeader({ id, title, count, description, actions, className =
         </h2>
         {description && <p className="mt-0.5 text-[13px] text-muted">{description}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }
@@ -281,21 +287,16 @@ export function Toolbar({ children, summary, bordered = true, className = '' }) 
 // Two or three views of the same records (Clients to collect / All invoices): a row of tabs in a tray.
 export function SegmentedTabs({ label, value, onChange, options, className = '' }) {
   return (
-    <div role="tablist" aria-label={label} className={`inline-flex w-fit shrink-0 items-center gap-1 rounded-lg bg-tint p-1 ${className}`}>
+    <div role="tablist" aria-label={label} className={`inline-flex w-fit max-w-full shrink-0 items-center gap-1 overflow-x-auto rounded-lg bg-tint p-1 ${className}`}>
       {options.map((option) => (
         <button key={option.value} type="button" role="tab" aria-selected={value === option.value} onClick={() => onChange(option.value)}
-          className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors cursor-pointer ${
+          className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors cursor-pointer ${
             value === option.value ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink'}`}>
           {option.label}
         </button>
       ))}
     </div>
   );
-}
-
-// "Nothing here" inside a card or list.
-export function EmptyState({ children, className = '' }) {
-  return <p className={`px-5 py-12 text-center text-sm text-muted ${className}`}>{children}</p>;
 }
 
 // Rows on one page of a long list, the same on every page of the workspace.
@@ -352,6 +353,18 @@ export function Modal({ open, onClose, title, subtitle, children, maxWidth = 'ma
     };
   }, [open]);
 
+  // A pressed button that then disappears drops focus to the page, out of the window's own key handler:
+  // Escape still closes the window on top.
+  const closeOnStrayEscape = useEffectEvent((event) => {
+    if (event.key !== 'Escape' || document.activeElement !== document.body) return;
+    if ([...document.querySelectorAll('[role="dialog"]')].at(-1) === dialog.current) onClose();
+  });
+  useEffect(() => {
+    if (!open) return undefined;
+    document.addEventListener('keydown', closeOnStrayEscape);
+    return () => document.removeEventListener('keydown', closeOnStrayEscape);
+  }, [open]);
+
   if (!open) return null;
   const handleKeyDown = (event) => {
     if (event.key === 'Escape') {
@@ -372,6 +385,7 @@ export function Modal({ open, onClose, title, subtitle, children, maxWidth = 'ma
     }
   };
 
+  // text-left, whitespace-normal: a window opened from a table's buttons must not take on the cell's text layout.
   return (
     <div
       className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim/40 backdrop-blur-[2px]"
@@ -384,7 +398,7 @@ export function Modal({ open, onClose, title, subtitle, children, maxWidth = 'ma
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={handleKeyDown}
-        className={`modal-panel bg-surface w-full ${maxWidth} rounded-2xl border border-line shadow-2xl overflow-hidden max-h-[min(90vh,100%)] flex flex-col`}
+        className={`modal-panel bg-surface w-full ${maxWidth} rounded-2xl border border-line shadow-2xl overflow-hidden max-h-[min(90vh,100%)] flex flex-col text-left whitespace-normal`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 border-b border-line flex items-start justify-between gap-4">

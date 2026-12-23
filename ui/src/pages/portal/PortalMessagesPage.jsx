@@ -2,7 +2,7 @@ import SelectableList, { RowCheck } from '../../components/ui/SelectableList';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Download, MessageSquare, MessageSquarePlus, MessageSquareX, Paperclip, Reply, RotateCcw, Search, Send, Trash2, X } from 'lucide-react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { AvatarMonogram, Modal, PrimaryButton, SecondaryButton } from '../../components/ui/Primitives';
+import { AvatarMonogram, Modal, PrimaryButton, SearchInput, SecondaryButton } from '../../components/ui/Primitives';
 import { initialsOf } from '../../lib/avatars';
 import { MessageEditor } from '../../components/chat/MessageEditor';
 import { RichText } from '../../components/chat/RichText';
@@ -869,6 +869,12 @@ export default function PortalMessagesPage({ mode = 'portal', tabs }) {
   const visible = threads.filter((thread) => Boolean(thread.archivedAt) === archived);
   const threadId = params.get('thread') || clientThread?.id;
   const selected = threadId || requestedClientId ? visible.find(({ id }) => id === threadId) : visible[0];
+  // With several conversations, search them by name, topic or latest message.
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLowerCase();
+  const listed = query
+    ? visible.filter((thread) => [threadName(thread, mode, t), thread.subject, thread.lastMessage].some((text) => text?.toLowerCase().includes(query)))
+    : visible;
   const recipients = internal
     ? (inbox.data?.members ?? []).map(({ id, name, department }) => ({ id, name, hint: department ? t(department) : '' }))
     : clients.map(({ id, companyName, code }) => ({ id, name: companyName, hint: code }));
@@ -1000,11 +1006,13 @@ export default function PortalMessagesPage({ mode = 'portal', tabs }) {
           <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
             <ChatError error={inbox.error} onRetry={inbox.reload} />
             {!inbox.data && !inbox.error && !visible.length && <p className="p-2 text-sm text-muted">{t('Loading conversations…')}</p>}
+            {(query || visible.length > (staffChat(mode) ? 0 : 1)) && <SearchInput value={search} onChange={setSearch} placeholder="Search conversations" />}
+            {visible.length > 0 && !listed.length && <p className="p-2 text-sm text-muted">{t('No conversations match your search.')}</p>}
             {inbox.data && !visible.length && <p className="p-2 text-sm text-muted">{t(archived ? 'No ended conversations.' : 'No open conversations.')}</p>}
-            <SelectableList off={!staffChat(mode)} rows={visible} kind={chatPath} reload={inbox.reload}
+            <SelectableList off={!staffChat(mode)} rows={listed} kind={chatPath} reload={inbox.reload}
               describe={r => [threadName(r, mode, t), r.subject].filter(Boolean).join(' · ')}>
               <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-                {visible.map((thread) => (
+                {listed.map((thread) => (
                   <li key={thread.id} className="flex items-center gap-1">
                     <RowCheck row={thread} />
                     <button type="button" data-thread-id={thread.id} aria-pressed={selected?.id === thread.id} onClick={() => showArchives(archived, thread.id)} className={`chat-thread block min-w-0 flex-1 rounded-lg p-2.5 text-left ${selected?.id === thread.id ? 'bg-brand-soft' : 'hover:bg-brand-softer'}`}>

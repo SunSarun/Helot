@@ -42,6 +42,9 @@ services:
       HELOT_PREVIEW_PAYMENTS: "${HELOT_PREVIEW_PAYMENTS:-0}"
       HELOT_TELEGRAM_BOT_TOKEN: "${HELOT_TELEGRAM_BOT_TOKEN:-}"
       HELOT_TELEGRAM_TOKEN_FILE: /app/secrets/telegram-token
+      # Two-step sign-in (crm/two_step.py) makes this key itself. Without it nobody's codes can be checked, so
+      # back up the crm_secrets volume with the database.
+      HELOT_TWO_STEP_KEY_FILE: /app/secrets/two-step-key
       # Email campaigns are sent through the Stalwart mailbox server over SMTP.
       HELOT_STALWART_SMTP_HOST: "${HELOT_STALWART_SMTP_HOST:-stalwart}"
       HELOT_STALWART_SMTP_PORT: "${HELOT_STALWART_SMTP_PORT:-465}"

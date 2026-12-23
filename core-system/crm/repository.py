@@ -17,9 +17,10 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 from typing import Any, Mapping
 
-from . import access, cache, files, photos, profile_requests, service_requests
+from . import access, cache, files, photos, profile_requests, service_requests, telegram_alerts, two_step
 from .database import get_connection, lock_writes
 from .billing_allocations import decorate_invoice
+from .telegram import USERNAME_PATTERN
 
 # Avatar and badge colours, sent to the UI as class names. They are palette tokens from
 # ui/src/index.css, which keeps them generated with @source inline: plum by default, teal as the
@@ -183,7 +184,8 @@ def _valid_password(password: str, stored: str) -> bool:
 
 
 TZ = ZoneInfo("Asia/Phnom_Penh")
-SESSION_AGE = 60 * 60 * 12
+# How long a sign-in can last, in hours. Settings offers the same (ui/src/pages/SignInExpirySettings.jsx).
+SESSION_HOURS = (1, 4, 8, 12, 24, 3 * 24, 7 * 24, 14 * 24, 30 * 24)
 MAX_FILE_BYTES = 10 * 1024 * 1024
 STAGE_STATUSES = {"Not Started", "In Progress", "Completed"}
 DEFAULT_STAGES = (
@@ -422,7 +424,6 @@ def _record_activity(
     client_id: str = "",
 ) -> None:
     act_id = f"ACT-{uuid4().hex}"
-    first_name = (actor or "Dara").split()[0]
     conn.execute(
         """
         INSERT INTO activities (id, initials, avatar_bg, avatar_text, text, target, time, client_id, actor)
@@ -430,14 +431,14 @@ def _record_activity(
         """,
         (
             act_id,
-            _initials(actor or "Dara R."),
+            _initials(actor),
             PLUM_BG,
             PLUM_TEXT,
-            f"{first_name} {action_text}",
+            f"{actor.split()[0]} {action_text}",
             target,
             full_date(),
             client_id,
-            actor or "",
+            actor,
         ),
     )
 
@@ -598,9 +599,11 @@ def get_bootstrap() -> dict[str, Any]:
         users = [
             {**_row_to_user(r), "customerClientId": r["customer_client_id"] or "",
              "photo": photos.url("users", r["id"], portraits.get(r["id"])),
-             "companyAdmin": bool(r["company_admin"])}
+             "companyAdmin": bool(r["company_admin"]), "twoStep": r["two_step"]}
             for r in conn.execute("""
-                SELECT u.*, m.client_id AS customer_client_id, k.id IS NOT NULL AS company_admin FROM users u
+                SELECT u.*, m.client_id AS customer_client_id, k.id IS NOT NULL AS company_admin,
+                       s.user_id IS NOT NULL AS two_step FROM users u
+                LEFT JOIN user_two_step s ON s.user_id = u.id
                 LEFT JOIN portal_memberships m ON m.user_id = u.id
                 LEFT JOIN clients c ON c.id = m.client_id
                 LEFT JOIN client_contacts k ON k.id = c.primary_contact_id AND k.portal_user_id = u.id AND k.deleted_at IS NULL
@@ -621,7 +624,7 @@ def get_bootstrap() -> dict[str, Any]:
             })
         pay_rows = conn.execute("SELECT * FROM payments ORDER BY created_seq DESC").fetchall()
         pay_by_inv: dict[str, list[dict[str, Any]]] = {}
-        for p in pay_rows:
+        for position, p in enumerate(pay_rows):
             pay_by_inv.setdefault(p["invoice_id"], []).append(
                 {
                     "id": p["id"],
@@ -633,6 +636,7 @@ def get_bootstrap() -> dict[str, Any]:
                     "receiptNumber": f"RCT-{p['id'].removeprefix('PAY-')}",
                     "isPreview": bool(p["is_preview"]),
                     "batchId": p["batch_id"],
+                    "position": position,  # 0 is the payment recorded last
                 }
             )
         invoices = [
@@ -731,7 +735,7 @@ def create_client(payload: dict[str, Any], connection=None, *, start_service: bo
         code = f"CL-{count:04d}"
         company_name = (payload.get("companyName") or "").strip()
         if not company_name:
-            raise ValueError("companyName is required")
+            raise ValueError("Enter a company name.")
 
         primary_srv_input = payload.get("primaryService") or "Monthly Tax Compliance"
         original = next((s for s in SERVICE_CATALOG if primary_srv_input in (s["name"], s["shortName"])), None)
@@ -781,7 +785,7 @@ def create_client(payload: dict[str, Any], connection=None, *, start_service: bo
         ts = uuid4().hex
         eng_id = f"ENG-{ts}"
         if not start_service:
-            _record_activity(conn, payload.get("actor") or "Dara R.", "added a new client", company_name, cid)
+            _record_activity(conn, payload["actor"], "added a new client", company_name, cid)
             return _row_to_client(conn.execute("SELECT * FROM clients WHERE id = ?", (cid,)).fetchone())
         conn.execute(
             "INSERT INTO engagements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -822,7 +826,7 @@ def create_client(payload: dict[str, Any], connection=None, *, start_service: bo
                 ),
             )
 
-        _record_activity(conn, payload.get("actor") or "Dara R.", "added a new client", company_name, cid)
+        _record_activity(conn, payload["actor"], "added a new client", company_name, cid)
         row = conn.execute("SELECT * FROM clients WHERE id = ?", (cid,)).fetchone()
         return _row_to_client(row)
 
@@ -834,7 +838,7 @@ def update_client(client_id: str, updates: dict[str, Any]) -> dict[str, Any] | N
             return None
         _record_activity(
             conn,
-            updates.get("actor") or "Dara R.",
+            updates["actor"],
             "updated client profile",
             row["company_name"],
             client_id,
@@ -910,7 +914,7 @@ def create_engagement(payload: dict[str, Any], connection=None, *, stamp_complet
         start = dated(payload.get("contractStart"), today())
         end = dated(payload.get("contractEnd"), start + timedelta(days=365))
         if end < start:
-            raise ValueError("Contract end must be on or after the start date.")
+            raise ValueError("The end date must be on or after the start date.")
 
         conn.execute(
             "INSERT INTO engagements (id, client_id, client_name, service_id, service_name, service_short, "
@@ -963,11 +967,13 @@ def create_engagement(payload: dict[str, Any], connection=None, *, stamp_complet
         conn.execute("UPDATE clients SET last_activity = ? WHERE id = ?", (full_date(), client["id"]))
         _record_activity(
             conn,
-            payload.get("actor") or "Dara R.",
+            payload["actor"],
             f"assigned {srv['shortName']}",
             client["company_name"],
             client["id"],
         )
+        if connection is None:  # an import adds past work, which is not news
+            telegram_alerts.company(conn, client["id"], "service_started", f"/portal/services/{eng_id}", service=srv["name"])
         row = conn.execute("SELECT * FROM engagements WHERE id = ?", (eng_id,)).fetchone()
         return _row_to_engagement(row)
 
@@ -982,7 +988,7 @@ def update_engagement(eng_id: str, updates: dict[str, Any]) -> dict[str, Any] | 
         if "contractEnd" in updates:
             end = dated(updates["contractEnd"], today()) if updates["contractEnd"] else None
         if end and end < start:
-            raise ValueError("Contract end must be on or after the start date.")
+            raise ValueError("The end date must be on or after the start date.")
         status = updates.get("status", row["status"])
         if status != row["status"]:
             stages = _engagement_stages(conn, row)
@@ -1004,6 +1010,8 @@ def update_engagement(eng_id: str, updates: dict[str, Any]) -> dict[str, Any] | 
         )
         if status == "Completed" and row["status"] != "Completed":
             _stamp_completion(conn, eng_id)
+        if status != row["status"]:
+            _alert_service(conn, row, status, updates["actor"])
         row = conn.execute("SELECT * FROM engagements WHERE id = ?", (eng_id,)).fetchone()
         _record_activity(conn, updates["actor"], "updated a service engagement", row["service_name"], row["client_id"])
         return _row_to_engagement(row, _saved_stages(conn, eng_id))
@@ -1055,6 +1063,16 @@ def _stamp_completion(conn, engagement_id: str) -> None:
     conn.execute("UPDATE engagements SET completed_on = ? WHERE id = ?", (stamp, engagement_id))
 
 
+def _alert_service(conn, row, status, actor) -> None:
+    """Tell the client their service moved on, and billing staff when it is finished."""
+    finished = status == "Completed"
+    telegram_alerts.company(conn, row["client_id"], "service_finished" if finished else "service_updated",
+                            f"/portal/services/{row['id']}", topic=row["id"], service=row["service_name"])
+    if finished:
+        telegram_alerts.staff(conn, "billingManage", row["client_id"], "ready_to_bill", f"/billing?bill={row['client_id']}",
+                              actor=actor, service=row["service_name"], client=row["client_name"])
+
+
 def _lock_engagement(conn, engagement_id):
     return conn.execute("SELECT * FROM engagements WHERE id = ? FOR NO KEY UPDATE", (engagement_id,)).fetchone()
 
@@ -1079,7 +1097,7 @@ def _save_stage(conn, engagement_id, stage, status):
     """, (engagement_id, stage["id"], status, stage["dueDate"], stage["customerNote"], completed))
 
 
-def _optional_iso_date(value: str, label: str) -> str:
+def _optional_iso_date(value: str) -> str:
     if value == "":
         return value
     try:
@@ -1088,7 +1106,7 @@ def _optional_iso_date(value: str, label: str) -> str:
             return value
     except (ValueError, TypeError):
         pass
-    raise ValueError(f"Enter a valid {label}.")
+    raise ValueError("Enter a valid date.")
 
 
 def update_engagement_progress(eng_id: str, updates: dict[str, Any]) -> bool:
@@ -1103,10 +1121,10 @@ def update_engagement_progress(eng_id: str, updates: dict[str, Any]) -> bool:
         status = updates.get("status", stage["status"])
         if status not in STAGE_STATUSES:
             raise ValueError("Select a valid milestone status.")
-        due_date = _optional_iso_date(updates.get("dueDate", stage["dueDate"]), "milestone due date")
+        due_date = _optional_iso_date(updates.get("dueDate", stage["dueDate"]))
         note = updates.get("customerNote", stage["customerNote"]).strip()
         if len(note) > 1000:
-            raise ValueError("Keep the customer update to 1,000 characters or fewer.")
+            raise ValueError("Keep the note to the client to 1,000 characters or fewer.")
         if (status, due_date, note) == (stage["status"], stage["dueDate"], stage["customerNote"]):
             return True
         _save_stage(conn, eng_id, {**stage, "dueDate": due_date, "customerNote": note}, status)
@@ -1126,6 +1144,10 @@ def update_engagement_progress(eng_id: str, updates: dict[str, Any]) -> bool:
                 _stamp_completion(conn, eng_id)
         conn.execute("UPDATE clients SET last_activity = ? WHERE id = ?", (full_date(), row["client_id"]))
         _record_activity(conn, updates["actor"], "updated a service milestone", f"{row['service_name']} · {stage['label']}", row["client_id"])
+        if engagement_status == "Completed" and row["status"] == "Completed":
+            _alert_service(conn, row, "Active", updates["actor"])  # a date or note on finished work: not billed again
+        else:
+            _alert_service(conn, row, engagement_status, updates["actor"])
         return True
 
 
@@ -1189,11 +1211,11 @@ def create_document(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Client not found")
         doc_name = (payload.get("documentName") or "").strip()
         if not doc_name:
-            raise ValueError("documentName is required")
+            raise ValueError("Enter a document title.")
         status = payload.get("status") or "Received"
         is_received = status == "Received"
         doc_id = f"DOC-{uuid4().hex}"
-        actor = payload.get("actor") or "Dara R."
+        actor = payload["actor"]
 
         conn.execute(
             "INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1230,6 +1252,12 @@ def update_document(doc_id: str, updates: dict[str, Any]) -> dict[str, Any] | No
         existing = conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
         if not existing:
             return None
+        # Only a document the client uploaded: others may be staff records the portal does not show.
+        reviewed = not attachment and updates.get("status") in {"Received", "Missing"} and conn.execute(
+            "SELECT 1 FROM document_submissions WHERE document_id = ?", (doc_id,)).fetchone()
+        if reviewed:
+            telegram_alerts.company(conn, existing["client_id"], "document_accepted" if updates["status"] == "Received" else "document_returned",
+                                    "/portal/documents", document=existing["document_name"])
 
         next_status = updates.get("status", existing["status"])
         next_received = (
@@ -1242,7 +1270,7 @@ def update_document(doc_id: str, updates: dict[str, Any]) -> dict[str, Any] | No
         next_uploaded_by = (
             updates.get("uploadedBy")
             or (existing["uploaded_by"] if keeps_uploader else updates.get("actor"))
-            or existing["uploaded_by"] or "Dara R."
+            or existing["uploaded_by"]
             if next_status == "Received"
             else existing["uploaded_by"]
         )
@@ -1268,7 +1296,7 @@ def update_document(doc_id: str, updates: dict[str, Any]) -> dict[str, Any] | No
         if updates.get("status") == "Received":
             _record_activity(
                 conn,
-                updates.get("actor") or "Dara R.",
+                updates["actor"],
                 "verified document",
                 existing["client_name"],
                 existing["client_id"],
@@ -1319,6 +1347,8 @@ def submit_customer_document(doc_id: str, client_id: str, payload: dict[str, Any
             f"{existing['client_name']} · {existing['document_name']}",
             client_id,
         )
+        telegram_alerts.staff(conn, "confidentialDocs", client_id, "document_uploaded", f"/documents?record={doc_id}",
+                              client=existing["client_name"], document=existing["document_name"])
         return True
 
 
@@ -1336,7 +1366,7 @@ def create_task(payload: dict[str, Any], connection=None) -> dict[str, Any]:
         client = conn.execute("SELECT * FROM clients WHERE id = ? AND deleted_at IS NULL", (payload.get("clientId"),)).fetchone()
         title = (payload.get("title") or "").strip()
         if not title:
-            raise ValueError("title is required")
+            raise ValueError("Enter a task title.")
         assignee = payload.get("assignee")
         if not conn.execute("""
             SELECT 1 FROM users WHERE name = ? AND status = 'Active' AND role NOT IN ('User', 'Customer')
@@ -1366,9 +1396,17 @@ def create_task(payload: dict[str, Any], connection=None) -> dict[str, Any]:
                 (payload.get("notes") or "").strip(),
             ),
         )
-        _record_activity(conn, payload.get("actor") or "Dara R.", "assigned a new task", client_name, client_id)
+        _record_activity(conn, payload["actor"], "assigned a new task", client_name, client_id)
+        if connection is None and payload.get("status") != "Completed":
+            _alert_task(conn, "task_assigned", task_id, payload.get("actor") or "")
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         return _row_to_task(row)
+
+
+def _alert_task(conn, kind, task_id, actor) -> None:
+    task = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    telegram_alerts.colleague(conn, task["assignee"], kind, f"/tasks?record={task_id}", actor=actor,
+                              task=task["title"], client=task["client_name"], due=task["due_full_date"])
 
 
 def update_task(task_id: str, updates: dict[str, Any], *, expected_assignee: str | None = None) -> dict[str, Any] | None:
@@ -1411,10 +1449,15 @@ def update_task(task_id: str, updates: dict[str, Any], *, expected_assignee: str
                 task_id,
             ),
         )
+        if next_status != "Completed":
+            if next_assignee != existing["assignee"]:
+                _alert_task(conn, "task_assigned", task_id, updates.get("actor") or "")
+            elif updates.get("reminderSentAt"):
+                _alert_task(conn, "task_reminder", task_id, updates.get("actor") or "")
         if updates.get("status") == "Completed":
             _record_activity(
                 conn,
-                updates.get("actor") or "Dara R.",
+                updates["actor"],
                 "completed a task",
                 existing["client_name"],
                 existing["client_id"],
@@ -1430,7 +1473,7 @@ def create_communication(payload: dict[str, Any], connection=None) -> dict[str, 
             raise ValueError("Client not found")
         summary = (payload.get("summary") or "").strip()
         if not summary:
-            raise ValueError("summary is required")
+            raise ValueError("Enter a summary.")
 
         channel = payload.get("channel") or "Phone Call"
         follow_day = dated(payload["followUpDate"], today()) if payload.get("followUpDate") else None
@@ -1446,7 +1489,7 @@ def create_communication(payload: dict[str, Any], connection=None) -> dict[str, 
         badge_letter = "E" if channel == "Email" else ("M" if channel == "Client Meeting" else "C")
         badge_bg, badge_text = (TEAL_BG, TEAL_TEXT) if status_type == "awaiting" else (PLUM_BG, PLUM_TEXT)
         comm_id = f"COM-{uuid4().hex}"
-        actor = payload.get("employee") or payload.get("actor") or "Dara Sok"
+        actor = payload.get("employee") or payload["actor"]
 
         conn.execute(
             """
@@ -1544,7 +1587,7 @@ def _unbilled_services(conn, live: set[str]) -> list[dict[str, Any]]:
     ]
 
 
-def _line_amount(value: Any, label: str) -> Decimal:
+def _line_amount(value: Any) -> Decimal:
     try:
         return Decimal(cents(value)) / 100
     except ValueError:
@@ -1558,7 +1601,7 @@ def _invoice_lines(conn, client: Mapping[str, Any], payload: dict[str, Any]) -> 
     if raw is None:
         # Older clients send one amount for one service.
         name = (payload.get("serviceName") or client["primary_service"] or "Services").strip()
-        return [{"description": name, "service": name, "amount": _line_amount(payload.get("total"), name),
+        return [{"description": name, "service": name, "amount": _line_amount(payload.get("total")),
                  "engagement_id": "", "completion_key": ""}]
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_INVOICE_LINES:
         raise ValueError("Add between 1 and 50 lines to the bill.")
@@ -1582,7 +1625,7 @@ def _invoice_lines(conn, client: Mapping[str, Any], payload: dict[str, Any]) -> 
                 (engagement_id, service["completed_on"]),
             ).fetchone():
                 raise ValueError("This service was already billed. Refresh to see what is left to bill.")
-            amount = _line_amount(item.get("amount", _fee_value(service["fee"])), service["service_name"])
+            amount = _line_amount(item.get("amount", _fee_value(service["fee"])))
             completed = _completion_label(service["completed_on"])
             lines.append({
                 "description": f"{service['service_name']} — completed {completed}" if completed else service["service_name"],
@@ -1594,7 +1637,7 @@ def _invoice_lines(conn, client: Mapping[str, Any], payload: dict[str, Any]) -> 
             if not isinstance(description, str) or not 1 <= len(description.strip()) <= 200 or any(ord(c) < 32 for c in description):
                 raise ValueError("Describe each extra line in up to 200 characters.")
             description = " ".join(description.split())
-            lines.append({"description": description, "service": "", "amount": _line_amount(item.get("amount"), description),
+            lines.append({"description": description, "service": "", "amount": _line_amount(item.get("amount")),
                           "engagement_id": "", "completion_key": ""})
     return lines
 
@@ -1643,8 +1686,13 @@ def create_invoice(payload: dict[str, Any]) -> dict[str, Any]:
                 (f"LIN-{uuid4().hex}", inv_id, position, line["description"], line["amount"],
                  line["engagement_id"], line["completion_key"]),
             )
-        _record_activity(conn, payload.get("actor") or "Dara R.", f"issued invoice {inv_id}", client["company_name"], client["id"])
+        _record_activity(conn, payload["actor"], f"issued invoice {inv_id}", client["company_name"], client["id"])
+        _alert_invoice(conn, client["id"], inv_id, total, due)
         return {"id": inv_id, "total": float(total)}
+
+
+def _alert_invoice(conn, client_id, number, total, due) -> None:
+    telegram_alerts.company(conn, client_id, "invoice_issued", "/portal/invoices", invoice=number, amount=f"${total:,.2f}", due=full_date(due))
 
 
 def issue_invoice(invoice_id: str, payload: dict[str, Any]) -> str | None:
@@ -1681,7 +1729,8 @@ def issue_invoice(invoice_id: str, payload: dict[str, Any]) -> str | None:
             (number, today().strftime("%d %b"), full_date(), due.strftime("%d %b"), full_date(due),
              total, total, invoice_id),
         )
-        _record_activity(conn, payload.get("actor") or "Dara R.", f"issued invoice {number}", inv["client_name"], inv["client_id"])
+        _record_activity(conn, payload["actor"], f"issued invoice {number}", inv["client_name"], inv["client_id"])
+        _alert_invoice(conn, inv["client_id"], number, total, due)
         return number
 
 
@@ -1740,11 +1789,16 @@ def record_payment(invoice_id: str, payload: dict[str, Any], *, client_id: str |
         )
         _record_activity(
             conn,
-            payload.get("actor") or "Dara R.",
+            payload["actor"],
             f"recorded a ${applied:,.2f} {payment_type.lower()} {'preview ' if client_id is not None else ''}payment",
             inv["client_name"],
             inv["client_id"],
         )
+        if client_id is None:
+            telegram_alerts.company(conn, inv["client_id"], "payment_received", "/portal/invoices", amount=f"${applied:,.2f}", invoice=invoice_id)
+        else:
+            telegram_alerts.staff(conn, "billingManage", client_id, "preview_payment", f"/billing?record={invoice_id}",
+                                  amount=f"${applied:,.2f}", invoice=invoice_id, client=inv["client_name"])
         updated = conn.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
         pays = conn.execute("SELECT * FROM payments WHERE invoice_id = ? ORDER BY created_seq DESC", (invoice_id,)).fetchall()
         return {
@@ -1832,11 +1886,20 @@ def record_client_payment(client_id: str, payload: dict[str, Any]) -> list[str] 
             )
             paid.append(inv["id"])
         _record_activity(
-            conn, payload.get("actor") or "Dara R.",
+            conn, payload["actor"],
             f"recorded a ${amount / 100:,.2f} {payment_type.lower()} payment across {len(paid)} invoices",
             rows[0]["client_name"], client_id,
         )
+        telegram_alerts.company(conn, client_id, "payment_received", "/portal/invoices", amount=f"${amount / 100:,.2f}", invoice=", ".join(paid))
         return paid
+
+
+def record_signed_documents(actor: str, records: list[tuple]) -> None:
+    """Note in History each invoice and receipt someone signed as a PDF."""
+    with get_connection() as conn:
+        for invoice, payment, _ in records:
+            _record_activity(conn, actor, "signed a payment receipt PDF" if payment else "signed an invoice PDF",
+                             payment["receiptNumber"] if payment else invoice["id"], invoice["clientId"])
 
 
 def create_invitation(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1896,7 +1959,7 @@ def renew_invitation(user_id: str) -> str:
         return _make_invitation(conn, user_id)
 
 
-def accept_invitation(token: str, password: str, previous_session: str) -> tuple:
+def accept_invitation(token: str, password: str, previous_session: str) -> tuple | two_step.Step:
     if not 8 <= len(password) <= 256:
         raise ValueError("Use a password with 8 to 256 characters.")
     password_hash = hash_password(password)
@@ -1908,13 +1971,17 @@ def accept_invitation(token: str, password: str, previous_session: str) -> tuple
         """, (_token_hash(token), int(time.time()))).fetchone()
         if not user:
             raise ValueError("This invitation is invalid or has expired.")
-        conn.execute("UPDATE users SET password_hash = ?, status = 'Active', last_login = ? WHERE id = ?",
-                     (password_hash, full_date(), user["id"]))
+        conn.execute("UPDATE users SET password_hash = ?, status = 'Active', last_login = '' WHERE id = ?",
+                     (password_hash, user["id"]))
         conn.execute("DELETE FROM invitations WHERE user_id = ?", (user["id"],))
-        return _signed_in(conn, user["id"], previous_session)
+        return two_step.begin(conn, user, "password") or _signed_in(conn, user["id"], previous_session)
 
 
-def authenticate_user(email: str, password: str, previous_session: str) -> tuple | None:
+def authenticate_user(email: str, password: str, previous_session: str, telegram: dict | None = None) -> tuple | two_step.Step | None:
+    """`_signed_in`'s answer, None for a wrong password, or what two-step sign-in still needs.
+
+    `telegram` is the Telegram account to link once they are signed in (telegram_app.link).
+    """
     if not email or not 1 <= len(password) <= 256:
         return None
     with get_connection() as conn:
@@ -1925,23 +1992,74 @@ def authenticate_user(email: str, password: str, previous_session: str) -> tuple
         stored = row["password_hash"]
         if ":" not in stored:
             stored = hash_password(password)
-        now = datetime.now(TZ).strftime("%d %b %Y, %H:%M")
+        # Nothing may have changed while the password was checked, two-step sign-in included.
         updated = conn.execute("""
-            UPDATE users SET last_login = ?, password_hash = ?
-            WHERE id = ? AND password_hash = ? AND email = ? AND status = 'Active'
-        """, (now, stored, row["id"], row["password_hash"], row["email"]))
+            UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ? AND email = ? AND status = 'Active'
+        """, (stored, row["id"], row["password_hash"], row["email"]))
         if not updated.rowcount:
             return None
-        return _signed_in(conn, row["id"], previous_session)
+        return two_step.begin(conn, row, "link" if telegram else "password", telegram) or _signed_in(conn, row["id"], previous_session)
 
 
 def _signed_in(conn, user_id: str, previous_session: str) -> tuple:
+    """Open a session: (user, its token, how many seconds it lasts)."""
     token = secrets.token_urlsafe(32)
     timestamp = int(time.time())
+    # Writing to users first makes this wait for a change of session_settings under way (save_session_settings).
+    user = _row_to_user(conn.execute("UPDATE users SET last_login = ? WHERE id = ? RETURNING *",
+                                     (datetime.now(TZ).strftime("%d %b %Y, %H:%M"), user_id)).fetchone())
+    seconds = 3600 * _session_hours(conn)["clientHours" if user["role"] == access.USER else "staffHours"]
     conn.execute("DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?", (timestamp, _token_hash(previous_session)))
-    conn.execute("INSERT INTO sessions VALUES (?, ?, ?)", (_token_hash(token), user_id, timestamp + SESSION_AGE))
-    user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    return _row_to_user(user), token
+    conn.execute("INSERT INTO sessions VALUES (?, ?, ?)", (_token_hash(token), user_id, timestamp + seconds))
+    return user, token, seconds
+
+
+def _session_hours(conn) -> dict[str, int]:
+    row = conn.execute("SELECT staff_hours, client_hours FROM session_settings WHERE singleton").fetchone()
+    return {"staffHours": row["staff_hours"], "clientHours": row["client_hours"]}
+
+
+def session_settings() -> dict[str, int]:
+    """How many hours staff and clients stay signed in, counted from their sign-in."""
+    with get_connection(snapshot=True) as conn:
+        return _session_hours(conn)
+
+
+def save_session_settings(payload: dict[str, Any], actor: str) -> dict[str, int]:
+    """Change how long sign-ins last.
+
+    Nobody signed in now keeps more time than that, so a shorter one counts for them too. A longer one starts at
+    their next sign-in: their browser drops the session cookie at the time it was given.
+    """
+    hours = {key: payload.get(key) for key in ("staffHours", "clientHours")}
+    if any(type(value) is not int or value not in SESSION_HOURS for value in hours.values()):
+        raise ValueError("Choose how long a sign-in lasts.")
+    with get_connection() as conn:
+        lock_writes(conn, "users")
+        if hours == _session_hours(conn):
+            return hours
+        conn.execute("UPDATE session_settings SET staff_hours = ?, client_hours = ? WHERE singleton",
+                     (hours["staffHours"], hours["clientHours"]))
+        staff_end, client_end = (int(time.time()) + 3600 * hours[key] for key in ("staffHours", "clientHours"))
+        conn.execute("""
+            UPDATE sessions s SET expires_at = LEAST(s.expires_at, CASE WHEN u.role IN ('Customer', 'User') THEN ? ELSE ? END)
+            FROM users u WHERE u.id = s.user_id
+        """, (client_end, staff_end))
+        _record_activity(conn, actor, "changed sign-in expiry to",
+                         f"{_duration(hours['staffHours'])} for staff, {_duration(hours['clientHours'])} for clients")
+    return hours
+
+
+def _duration(hours: int) -> str:
+    count, unit = (hours, "hour") if hours % 24 else (hours // 24, "day")
+    return f"{count} {unit}{'' if count == 1 else 's'}"
+
+
+def end_sessions(conn, user_id: str, keep: str = "") -> None:
+    """Sign someone out everywhere, except in the session whose token is `keep`. A sign-in still waiting for its
+    code (crm/two_step.py) ends too."""
+    conn.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", (user_id, _token_hash(keep)))
+    conn.execute("DELETE FROM two_step_challenges WHERE user_id = ?", (user_id,))
 
 
 PROFILE_FIELDS = {
@@ -1955,8 +2073,25 @@ PROFILE_FIELDS = {
     "postalCode": ("postal_code", 24),
     "country": ("country", 100),
 }
-def _profile_photo(data: str) -> str:
-    return photos.process(data)
+# What an Administrator fills in for someone in User accounts, beside their name and sign-in email.
+ACCOUNT_DETAILS = ("displayName", "phone", "language", "theme", *(key for key in PROFILE_FIELDS if key != "fullName"))
+ACCOUNT_NAME_LENGTH = 120
+
+
+def _save_photo(conn, user_id: str, data: str) -> None:
+    """Set someone's profile picture, or remove it when `data` is empty."""
+    if data:
+        conn.execute("""
+            INSERT INTO user_profile_photos (user_id, image_data) VALUES (?, ?)
+            ON CONFLICT (user_id) DO UPDATE SET image_data = excluded.image_data
+        """, (user_id, photos.process(data)))
+    else:
+        conn.execute("DELETE FROM user_profile_photos WHERE user_id = ?", (user_id,))
+
+
+def _confirm_password(user, password: str) -> None:
+    if not 1 <= len(password) <= 256 or not _valid_password(password, user["password_hash"]):
+        raise ValueError("Check your current password.")
 
 
 def update_client_logo(client_id: str, data: str, actor: str) -> bool:
@@ -1987,62 +2122,68 @@ def _settings(conn, user_id, name):
     return settings
 
 
+def _check_details(settings, changed) -> None:
+    """Refuse changed profile details that are too long, hold control characters, or are not a choice we offer."""
+    name = settings["displayName"]
+    if "displayName" in changed and (not 1 <= len(name) <= 100 or any(ord(char) < 32 for char in name)):
+        raise ValueError("Enter a display name of up to 100 characters.")
+    if settings["language"] not in {"", "en", "km", "zh-CN"} or settings["theme"] not in {"system", "light", "dark"}:
+        raise ValueError("Choose a supported language and appearance.")
+    for key in changed & PROFILE_FIELDS.keys():
+        value = settings[key]
+        if len(value) > PROFILE_FIELDS[key][1] or any(ord(char) < 32 for char in value):
+            raise ValueError("Check the length and format of your profile details.")
+    if "contactEmail" in changed and settings["contactEmail"] and not _valid_account_email(settings["contactEmail"]):
+        raise ValueError("Enter a valid contact email address.")
+    if len(settings["phone"]) > 40 or any(ord(char) < 32 for char in settings["phone"]):
+        raise ValueError("Enter a phone number of up to 40 characters.")
+
+
+def _save_settings(conn, user_id, settings, *, profile: bool) -> None:
+    conn.execute("""
+        INSERT INTO user_settings (user_id, display_name, phone, language, theme) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (user_id) DO UPDATE SET display_name = excluded.display_name,
+            phone = excluded.phone, language = excluded.language, theme = excluded.theme
+    """, (user_id, settings["displayName"], settings["phone"], settings["language"], settings["theme"]))
+    if profile:
+        columns = [column for column, _ in PROFILE_FIELDS.values()]
+        conn.execute(f"""
+            INSERT INTO user_profile_details (user_id, {", ".join(columns)}) VALUES (?, {", ".join("?" for _ in columns)})
+            ON CONFLICT (user_id) DO UPDATE SET {", ".join(f"{column} = excluded.{column}" for column in columns)}
+        """, (user_id, *(settings[key] for key in PROFILE_FIELDS)))
+
+
 def user_with_settings(user):
     with get_connection() as conn:
         settings = _settings(conn, user["id"], user["name"])
         photo = conn.execute("SELECT image_data FROM user_profile_photos WHERE user_id = ?", (user["id"],)).fetchone()
+        two_step_on = two_step.enabled(conn, user["id"])
     settings["profilePhoto"] = f"data:image/webp;base64,{photo['image_data']}" if photo else ""
-    return {**user, "settings": settings, "initials": _initials(settings["displayName"])}
+    return {**user, "settings": settings, "initials": _initials(settings["displayName"]), "twoStep": two_step_on}
 
 
 def update_own_settings(token: str, changes: dict) -> dict | None:
     fields = {"displayName", "phone", "language", "theme", "email", "currentPassword", "newPassword", "profilePhoto"} | PROFILE_FIELDS.keys()
     with get_connection() as conn:
         lock_writes(conn, "users")
-        session = _token_hash(token)
-        user = conn.execute("""
-            SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
-            WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'Active'
-        """, (session, int(time.time()))).fetchone()
+        user = session_account(conn, token)
         if not user:
             return None
         if not changes or changes.keys() - fields or not all(isinstance(value, str) for value in changes.values()):
             raise ValueError("Invalid account settings.")
         if "profilePhoto" in changes:
-            if changes["profilePhoto"]:
-                photo_data = _profile_photo(changes["profilePhoto"])
-                conn.execute("""
-                    INSERT INTO user_profile_photos (user_id, image_data) VALUES (?, ?)
-                    ON CONFLICT (user_id) DO UPDATE SET image_data = excluded.image_data
-                """, (user["id"], photo_data))
-            else:
-                conn.execute("DELETE FROM user_profile_photos WHERE user_id = ?", (user["id"],))
+            _save_photo(conn, user["id"], changes["profilePhoto"])
             if len(changes) == 1:
                 return _row_to_user(user)
         settings = _settings(conn, user["id"], user["name"])
         settings.update({key: changes[key].strip() for key in settings if key in changes})
-        for key in changes.keys() & PROFILE_FIELDS.keys():
-            value = settings[key]
-            if len(value) > PROFILE_FIELDS[key][1] or any(ord(char) < 32 for char in value):
-                raise ValueError("Check the length and format of your profile details.")
+        _check_details(settings, changes.keys())
         if "fullName" in changes and not settings["fullName"]:
             raise ValueError("Enter your full name.")
-        if "contactEmail" in changes and settings["contactEmail"] and not _valid_account_email(settings["contactEmail"]):
-            raise ValueError("Enter a valid contact email address.")
-        if "displayName" in changes and (
-            not 1 <= len(settings["displayName"]) <= 100 or any(ord(c) < 32 for c in settings["displayName"])
-        ):
-            raise ValueError("Enter a display name of up to 100 characters.")
-        if len(settings["phone"]) > 40 or any(ord(c) < 32 for c in settings["phone"]):
-            raise ValueError("Enter a phone number of up to 40 characters.")
-        if settings["language"] not in {"", "en", "km", "zh-CN"} or settings["theme"] not in {"system", "light", "dark"}:
-            raise ValueError("Choose a supported language and appearance.")
         email = changes["email"].strip().lower() if "email" in changes else user["email"]
         password_change = "newPassword" in changes
         if email != user["email"] or password_change:
-            password = changes.get("currentPassword", "")
-            if not 1 <= len(password) <= 256 or not _valid_password(password, user["password_hash"]):
-                raise ValueError("Check your current password.")
+            _confirm_password(user, changes.get("currentPassword", ""))
             if email != user["email"]:
                 if not _valid_account_email(email):
                     raise ValueError("Enter a valid email address.")
@@ -2054,25 +2195,8 @@ def update_own_settings(token: str, changes: dict) -> dict | None:
                     raise ValueError("Use a password with 8 to 256 characters.")
                 stored = hash_password(changes["newPassword"])
             conn.execute("UPDATE users SET email = ?, password_hash = ? WHERE id = ?", (email, stored, user["id"]))
-            conn.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", (user["id"], session))
-        conn.execute("""
-            INSERT INTO user_settings (user_id, display_name, phone, language, theme) VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (user_id) DO UPDATE SET display_name = excluded.display_name,
-                phone = excluded.phone, language = excluded.language, theme = excluded.theme
-        """, (user["id"], settings["displayName"], settings["phone"], settings["language"], settings["theme"]))
-        if changes.keys() & PROFILE_FIELDS.keys():
-            conn.execute("""
-                INSERT INTO user_profile_details (user_id, full_name, job_title, organization, contact_email,
-                    street_address, city, province, postal_code, country)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (user_id) DO UPDATE SET full_name = excluded.full_name,
-                    job_title = excluded.job_title, organization = excluded.organization,
-                    contact_email = excluded.contact_email, street_address = excluded.street_address,
-                    city = excluded.city, province = excluded.province,
-                    postal_code = excluded.postal_code, country = excluded.country
-            """, (user["id"], settings["fullName"], settings["jobTitle"], settings["organization"],
-                  settings["contactEmail"], settings["streetAddress"], settings["city"], settings["province"],
-                  settings["postalCode"], settings["country"]))
+            end_sessions(conn, user["id"], keep=token)
+        _save_settings(conn, user["id"], settings, profile=bool(changes.keys() & PROFILE_FIELDS.keys()))
         return {**_row_to_user(user), "email": email}
 
 
@@ -2080,14 +2204,19 @@ def _valid_account_email(value: str) -> bool:
     return len(value) <= 254 and bool(re.fullmatch(r"[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+", value))
 
 
+def session_account(conn, token: str):
+    """The account signed in with this session token and when that ends (`expires_at`), or None."""
+    return conn.execute("""
+        SELECT u.*, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'Active'
+    """, (_token_hash(token), int(time.time()))).fetchone()
+
+
 def session_user(token: str) -> dict[str, Any] | None:
     if not token:
         return None
     with get_connection() as conn:
-        row = conn.execute("""
-            SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
-            WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'Active'
-        """, (_token_hash(token), int(time.time()))).fetchone()
+        row = session_account(conn, token)
         return _row_to_user(row) if row else None
 
 
@@ -2101,14 +2230,18 @@ def create_reservation(payload: dict[str, Any]) -> dict[str, Any]:
     email = (payload.get("email") or payload.get("resEmail") or "").strip()
     phone = (payload.get("phoneNumber") or "").strip()
     service_interest = (payload.get("serviceInterest") or "Monthly Tax Compliance").strip()
-    if not full_name or "@" not in email or not phone:
-        raise ValueError("Enter your name, email address, and phone number.")
+    company_name = (payload.get("companyName") or "").strip()
+    if not full_name or "@" not in email or not phone or not company_name:
+        raise ValueError("Enter your name, email address, phone number, and company name.")
 
-    company_name = (payload.get("companyName") or "").strip() or f"{full_name} Business"
     profession = (payload.get("profession") or "Not specified").strip()
     message = (payload.get("message") or "").strip()
+    # Optional, and only what the visitor typed: staff see it, but it never links a chat to the contact.
+    telegram_username = (payload.get("telegramUsername") or "").strip().removeprefix("@")
+    if telegram_username and not USERNAME_PATTERN.fullmatch(telegram_username):
+        raise ValueError("Enter a valid Telegram username.")
     if any(len(value) > 255 for value in (full_name, email, phone, company_name, profession, service_interest)) or len(message) > 4000:
-        raise ValueError("Shorten the reservation details and submit again.")
+        raise ValueError("Shorten your answers and send the form again.")
     # The form's language, so updates to this person can start in it.
     language = payload.get("language") if payload.get("language") in ("en", "km", "zh-CN") else ""
     ref_num = uuid4().hex[:10].upper()
@@ -2137,9 +2270,10 @@ def create_reservation(payload: dict[str, Any]) -> dict[str, Any]:
         )
         conn.execute(
             """INSERT INTO reservations (id, full_name, email, phone_number, company_name, profession,
-               service_interest, message, client_id, created_at, language) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               service_interest, message, client_id, created_at, language, telegram_username)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (res_id, full_name, email, phone, company_name, profession, service_interest,
-             message, created_client["id"], full_date(), language),
+             message, created_client["id"], full_date(), language, telegram_username),
         )
         create_communication(
             {
@@ -2156,6 +2290,8 @@ def create_reservation(payload: dict[str, Any]) -> dict[str, Any]:
             conn,
         )
 
+        telegram_alerts.staff(conn, "reservationsManage", created_client["id"], "consultation", f"/reservations?record={res_id}",
+                              client=company_name, name=full_name, service=service_interest)
         return _reservation_row(_reservations(conn, "r.id = ?", (res_id,))[0])
 
 
@@ -2166,6 +2302,7 @@ def _reservation_row(row):
         "fullName": row["full_name"],
         "email": row["email"],
         "phoneNumber": row["phone_number"],
+        "telegramUsername": row["telegram_username"],
         "companyName": row["company_name"],
         "profession": row["profession"],
         "serviceInterest": row["service_interest"],
@@ -2408,19 +2545,19 @@ def update_reservation(reservation_id: str, payload: dict[str, Any]) -> dict[str
         if status not in RESERVATION_STATUSES:
             raise ValueError("Select a valid reservation status.")
         if reservation["status"] == "Converted" and status != "Converted":
-            raise ValueError("Converted reservations retain their conversion status.")
-        appointment = _optional_iso_date(payload.get("appointmentDate", reservation["appointmentDate"]), "appointment date")
+            raise ValueError("A converted request stays converted.")
+        appointment = _optional_iso_date(payload.get("appointmentDate", reservation["appointmentDate"]))
         if status == "Scheduled" and not appointment:
             raise ValueError("Choose a date for the scheduled consultation.")
         notes = payload.get("notes", reservation["notes"]).strip()
         if len(notes) > 4000:
-            raise ValueError("Keep reservation notes to 4,000 characters or fewer.")
+            raise ValueError("Keep the notes to 4,000 characters or fewer.")
         if (status, appointment, notes) == (reservation["status"], reservation["appointmentDate"], reservation["notes"]):
             return reservation
         client_id = reservation["clientId"]
         if status == "Converted" and reservation["status"] != "Converted":
             if not conn.execute("SELECT 1 FROM clients WHERE id = ?", (client_id,)).fetchone():
-                raise ValueError("The reservation requires a linked client before conversion.")
+                raise ValueError("Link a client to this request before converting it.")
             conn.execute("UPDATE clients SET status = 'Active', last_activity = ? WHERE id = ?", (full_date(), client_id))
         if status in {"Scheduled", "Converted", "Closed"}:
             conn.execute("""
@@ -2436,7 +2573,95 @@ def update_reservation(reservation_id: str, payload: dict[str, Any]) -> dict[str
         return {**reservation, "status": status, "appointmentDate": appointment, "notes": notes}
 
 
-def update_user(user_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+def account_details(user_id: str, name: str) -> dict[str, str]:
+    """Someone's profile and preferences, for the Administrator editing their account."""
+    with get_connection() as conn:
+        settings = _settings(conn, user_id, name)
+        return {key: settings[key] for key in ACCOUNT_DETAILS}
+
+
+def _move_staff_work(conn, old: str, new: str) -> None:
+    """Carry what names a staff member to their new name: clients they manage, tasks, services and notes.
+
+    Those records point to staff by name, and an Agent sees only the work under theirs. History, messages,
+    reports and signatures keep the name of the time. A name two staff accounts share says nothing about
+    whose work it is, so that work stays for someone to reassign.
+    """
+    if conn.execute("SELECT 1 FROM users WHERE name = ? AND role NOT IN ('Customer', 'User')", (old,)).fetchone():
+        return
+    conn.execute("UPDATE clients SET assigned_manager = ? WHERE assigned_manager = ?", (new, old))
+    conn.execute("UPDATE tasks SET assignee = ?, assignee_initials = ? WHERE assignee = ?", (new, _initials(new), old))
+    conn.execute("UPDATE communications SET employee = ? WHERE employee = ?", (new, old))
+    for row in conn.execute("SELECT id, owner, owners FROM engagements WHERE position(? IN owner) > 0 FOR UPDATE", (old,)).fetchall():
+        owners = [new if name == old else name for name in _engagement_owners(row)]
+        conn.execute("UPDATE engagements SET owner = ?, owners = ? WHERE id = ?", (", ".join(owners), json.dumps(owners), row["id"]))
+
+
+def _update_account(conn, user, role: str, updates: dict[str, Any], own_session: str = "") -> None:
+    """The person's name, sign-in email, password, picture, profile and preferences.
+
+    Fields sent unchanged change nothing. `own_session` is the token of an Administrator editing their own
+    account: as in Settings, a new email or password then needs the current one and ends their other sessions.
+    """
+    keys = ("name", "email", "profilePhoto", "newPassword", "currentPassword", *ACCOUNT_DETAILS)
+    changes = {key: updates[key] for key in keys if key in updates}
+    if not all(isinstance(value, str) for value in changes.values()):
+        raise ValueError("Invalid account settings.")
+    user_id, name, email = user["id"], user["name"], user["email"]
+    new_name = " ".join(changes.pop("name", name).split())
+    new_email = changes.pop("email", email).strip().lower()
+    photo, password = changes.pop("profilePhoto", None), changes.pop("newPassword", "")
+    current_password = changes.pop("currentPassword", "")
+    if own_session and (password or new_email != email.lower()):
+        _confirm_password(user, current_password)
+        end_sessions(conn, user_id, keep=own_session)
+    settings = _settings(conn, user_id, name)
+    details = {key: value.strip() for key, value in changes.items() if value.strip() != settings[key]}
+    renamed = new_name != " ".join(name.split())
+    if renamed:
+        if not 1 <= len(new_name) <= ACCOUNT_NAME_LENGTH or any(ord(char) < 32 for char in new_name):
+            raise ValueError("Enter a name of up to 120 characters.")
+        if role != access.USER and conn.execute("""
+            SELECT 1 FROM users WHERE name = ? AND id <> ? AND role NOT IN ('Customer', 'User')
+        """, (new_name, user_id)).fetchone():
+            raise ValueError("A staff account already uses this name. Enter a distinct staff name.")
+        conn.execute("UPDATE users SET name = ?, initials = ? WHERE id = ?", (new_name, _initials(new_name), user_id))
+        # Their own profile shows the new name too. A display name they chose stays.
+        settings["fullName"] = new_name
+        if settings["displayName"] == name:
+            settings["displayName"] = new_name[:100]
+        if role != access.USER:
+            _move_staff_work(conn, name, new_name)
+    if new_email != email.lower():
+        if not _valid_account_email(new_email):
+            raise ValueError("Enter a valid email address.")
+        taken = conn.execute("SELECT deleted_at FROM users WHERE lower(email) = ? AND id <> ?", (new_email, user_id)).fetchone()
+        if taken:
+            raise ValueError("This email belongs to a deleted account. Use a different email address."
+                             if taken["deleted_at"] else "A workspace member already uses this email address.")
+        conn.execute("UPDATE users SET email = ? WHERE id = ?", (new_email, user_id))
+        # The invitation link went to the old address, which may be someone else's.
+        conn.execute("DELETE FROM invitations WHERE user_id = ?", (user_id,))
+    if details or renamed:
+        settings.update(details)
+        _check_details(settings, details.keys())
+        _save_settings(conn, user_id, settings, profile=True)
+    if photo is not None:
+        _save_photo(conn, user_id, photo)
+    if details or renamed or new_email != email.lower() or photo is not None:
+        _record_activity(conn, updates["actor"], "updated the account of", new_name)
+    if password:
+        if not user["password_hash"]:
+            raise ValueError("They choose their password when they accept the invitation.")
+        if not 8 <= len(password) <= 256:
+            raise ValueError("Use a password with 8 to 256 characters.")
+        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(password), user_id))
+        if not own_session:
+            end_sessions(conn, user_id)
+        _record_activity(conn, updates["actor"], "set a new password for", new_name)
+
+
+def update_user(user_id: str, updates: dict[str, Any], own_session: str = "") -> dict[str, Any] | None:
     with get_connection() as conn:
         lock_writes(conn, "users")
         existing = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -2454,12 +2679,13 @@ def update_user(user_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         if status == "Active" and existing["status"] == "Inactive" and not existing["password_hash"]:
             raise ValueError("Restore the invitation so the member can set a password.")
         if status != "Active":
-            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            end_sessions(conn, user_id)
         if status == "Inactive":
             conn.execute("DELETE FROM invitations WHERE user_id = ?", (user_id,))
         for key, col in (("role", "role"), ("department", "department"), ("status", "status"), ("assignedClients", "assigned_clients")):
             if key in updates and updates[key] is not None and (role != access.USER or key == "status"):
                 value = role if key == "role" else updates[key]
                 conn.execute(f"UPDATE users SET {col} = ? WHERE id = ?", (value, user_id))
+        _update_account(conn, existing, role, updates, own_session)
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         return _row_to_user(row)

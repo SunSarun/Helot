@@ -8,13 +8,15 @@ import { dateKey, dateLabel, timestampKey } from '../lib/dates';
 import { useConsultationUpdate } from '../lib/useConsultationUpdate';
 import { useWorkspaceData } from '../lib/useWorkspaceData';
 import { useLanguage } from '../locales/language';
+import FilterBar from '../components/ui/FilterBar';
+import { useListFilters, withoutParams } from '../lib/useListFilters';
+import { reservationFilters } from '../lib/listFilters';
 import TransferMenu from '../components/transfer/TransferMenu';
 import { ConsultationUpdate, SentUpdates } from '../components/consultations/ConsultationUpdate';
-import { Card, FilterSelect, Modal, PageHeader, PrimaryButton, SearchInput, SecondaryButton, StatusBadge, Toolbar } from '../components/ui/Primitives';
+import { Card, Modal, PageHeader, PrimaryButton, SecondaryButton, StatusBadge } from '../components/ui/Primitives';
 
 const statuses = ['New', 'Contacted', 'Scheduled', 'Converted', 'Closed'];
 const statusVariants = { New: 'Pending', Contacted: 'In Progress', Scheduled: 'Active', Converted: 'Completed', Closed: 'Inactive' };
-const filters = [{ value: '', label: 'All statuses' }, ...statuses.map((status) => ({ value: status, label: status }))];
 // The latest update sent to the person, under each request in the list.
 const LAST_UPDATE = {
   Email: { Sent: 'Email sent', Failed: 'Email not sent', Unknown: 'Email not confirmed', Sending: 'Email not confirmed' },
@@ -108,6 +110,11 @@ function ReservationForm({ reservation, onClose, onSaved }) {
             <dd className="break-words font-semibold text-ink">{reservation.fullName}</dd>
             <dd className="break-all text-body"><a className="hover:underline" href={`mailto:${reservation.email}`}>{reservation.email}</a></dd>
             <dd className="break-words text-body"><a className="hover:underline" href={`tel:${reservation.phoneNumber}`}>{reservation.phoneNumber}</a></dd>
+            {reservation.telegramUsername && (
+              <dd className="break-all text-body">
+                {t('Telegram')} · <a className="hover:underline" href={`https://t.me/${reservation.telegramUsername}`} target="_blank" rel="noopener noreferrer">@{reservation.telegramUsername}</a>
+              </dd>
+            )}
           </div>
           <div className="min-w-0">
             <dt className="text-xs text-muted">{t("Requested service")}</dt>
@@ -170,28 +177,19 @@ export default function ReservationsPage() {
   const { t, formatDate } = useLanguage();
   const [params, setParams] = useSearchParams();
   const [selectedId, setSelectedId] = useState(params.get('record'));
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
   const { data, error, loading, reload } = useWorkspaceData('/reservations');
   const { activeRole } = useCrm();
   const reservations = data?.reservations ?? [];
-  const query = search.trim().toLowerCase();
-  const filtered = reservations.filter((item) => {
-    if (status && (item.status || 'New') !== status) return false;
-    return [
-      item.referenceId, item.companyName, item.fullName, item.email, item.phoneNumber,
-      item.serviceInterest, t(item.serviceInterest),
-    ].some((field) => field?.toLowerCase().includes(query));
-  });
+  const list = useListFilters(reservationFilters(reservations, statuses));
+  const filtered = reservations.filter((item) => list.matches(item, [
+    item.referenceId, item.companyName, item.fullName, item.email, item.phoneNumber,
+    item.telegramUsername && `@${item.telegramUsername}`, item.serviceInterest, t(item.serviceInterest),
+  ]));
   const selected = reservations.find((item) => item.id === selectedId);
 
   function close() {
     setSelectedId(null);
-    if (params.has('record')) {
-      const next = new URLSearchParams(params);
-      next.delete('record');
-      setParams(next, { replace: true });
-    }
+    if (params.has('record')) setParams(withoutParams('record'), { replace: true });
   }
 
   return (
@@ -208,10 +206,7 @@ export default function ReservationsPage() {
         )}
       />
       <Card className="overflow-hidden">
-        <Toolbar summary={data ? t`${filtered.length} requests` : null}>
-          <SearchInput value={search} onChange={setSearch} placeholder={t("Search consultations")} className="sm:w-72" />
-          <FilterSelect value={status} onChange={setStatus} options={filters} label="Consultation status" className="sm:w-40" />
-        </Toolbar>
+        <FilterBar list={list} placeholder="Search consultations" summary={data ? t`${filtered.length} requests` : null} />
         {error && (
           <div className="mx-5 mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger" role="alert">
             {t(error.message)}

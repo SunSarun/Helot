@@ -1,23 +1,24 @@
 import SelectableList, { RowCheck, SelectAllCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
 import { useState, useMemo } from 'react';
-import { Building2, MailClock, Pencil, Shield, ShieldCheck, UsersRound } from 'lucide-react';
+import { useSearchParams } from 'react-router';
+import { Building2, MailClock, Pencil, Shield, ShieldAlert, ShieldCheck, UsersRound } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { ACCESS_ROLES } from '../data/accessRoles';
+import FilterBar from '../components/ui/FilterBar';
+import { useListFilters } from '../lib/useListFilters';
+import { memberFilters } from '../lib/listFilters';
 import {
   PageHeader,
   PrimaryButton,
   SecondaryButton,
   KpiCard,
   KpiRow,
-  SearchInput,
-  FilterSelect,
   StatusBadge,
   AvatarMonogram,
   Modal,
   Card,
   CardHeader,
-  Toolbar,
   SegmentedTabs,
 } from '../components/ui/Primitives';
 
@@ -52,17 +53,16 @@ export default function UsersAccessPage() {
   const { activeUser, users, clients, rolePermissions, openModal } = useCrm();
   const clientNames = useMemo(() => new Map(clients.map((client) => [client.id, client.companyName])), [clients]);
 
-  const [audience, setAudience] = useState('staff');
-  const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('ALL');
+  const [params, setParams] = useSearchParams();
+  const audience = params.get('tab') === 'portal' ? 'portal' : 'staff';
   const [selectedRole, setSelectedRole] = useState(null);
 
   const staff = useMemo(() => users.filter((user) => !isPortalLogin(user)), [users]);
   const portalLogins = useMemo(() => users.filter(isPortalLogin), [users]);
-  const roleOptions = [
-    { value: 'ALL', label: t`All roles (${staff.length})` },
-    ...STAFF_ROLES.map(({ name }) => ({ value: name, label: `${t(name)} (${staff.filter((u) => u.role === name).length})` })),
-  ];
+  const roles = {
+    any: t`All roles (${staff.length})`,
+    options: STAFF_ROLES.map(({ name }) => ({ value: name, label: `${t(name)} (${staff.filter((u) => u.role === name).length})` })),
+  };
 
   const kpis = useMemo(() => ({
     staff: staff.length,
@@ -72,22 +72,17 @@ export default function UsersAccessPage() {
     invited: users.filter((u) => u.status === 'Invited').length,
   }), [users, staff, portalLogins]);
 
-  const filteredUsers = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const company = (user) => clientNames.get(user.customerClientId) || '';
-    return (audience === 'staff' ? staff : portalLogins).filter(
-      (u) => (audience !== 'staff' || roleFilter === 'ALL' || u.role === roleFilter) && (
-        !q ||
-        u.name.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        company(u).toLowerCase().includes(q) ||
-        u.role.toLowerCase().includes(q) ||
-        u.department.toLowerCase().includes(q) ||
-        t(u.role).toLowerCase().includes(q) ||
-        t(u.department).toLowerCase().includes(q))
+  const members = audience === 'staff' ? staff : portalLogins;
+  // Whether each account has two-step sign-in. Someone who has not joined yet cannot have it.
+  const twoStep = (user) => (user.twoStep
+    ? <p className="mt-1 flex items-center gap-1 text-xs text-success"><ShieldCheck size={13} aria-hidden="true" />{t('Two-step sign-in')}</p>
+    : user.status === 'Active' && <p className="mt-1 flex items-center gap-1 text-xs text-warning"><ShieldAlert size={13} aria-hidden="true" />{t('No two-step sign-in yet')}</p>);
+  const company = (user) => clientNames.get(user.customerClientId) || '';
+  const list = useListFilters(memberFilters(members, { staff: audience === 'staff', roles, companyOf: company }));
+  const filteredUsers = members
+    .filter((u) => list.matches(u, [u.name, u.email, company(u), u.role, u.department, t(u.role), t(u.department)]))
     // Staff by name; portal logins grouped by company.
-    ).sort((left, right) => (audience === 'staff' ? 0 : company(left).localeCompare(company(right))) || left.name.localeCompare(right.name));
-  }, [audience, staff, portalLogins, search, roleFilter, clientNames, t]);
+    .sort((left, right) => (audience === 'staff' ? 0 : company(left).localeCompare(company(right))) || left.name.localeCompare(right.name));
 
   return (
     <div className="space-y-6">
@@ -116,15 +111,12 @@ export default function UsersAccessPage() {
         <CardHeader
           title={t("Members")}
           description={audience === 'staff' ? t("People with access to Shalom Solution CRM") : t("Client company users who sign in to the portal.")}
-          actions={<SegmentedTabs label={t("Members")} value={audience} onChange={(value) => { setAudience(value); setRoleFilter('ALL'); }} options={[
+          actions={<SegmentedTabs label={t("Members")} value={audience} onChange={(value) => setParams(value === 'portal' ? { tab: value } : {}, { replace: true })} options={[
             { value: 'staff', label: t`Staff (${staff.length})` },
             { value: 'portal', label: t`Portal logins (${portalLogins.length})` },
           ]} />}
         />
-        <Toolbar summary={t`${filteredUsers.length} results`} className="border-t">
-          <SearchInput value={search} onChange={setSearch} placeholder={t("Search members")} className="sm:w-72" />
-          {audience === 'staff' && <FilterSelect label="Filter by role" value={roleFilter} onChange={setRoleFilter} options={roleOptions} className="sm:w-52" />}
-        </Toolbar>
+        <FilterBar key={audience} list={list} placeholder="Search members" summary={t`${filteredUsers.length} results`} className="border-t" />
         <SelectableList rows={filteredUsers} kind="users" describe={r => r.name + ' · ' + r.email}>
           <div className="overflow-x-auto">
             <table className="data-table">
@@ -160,16 +152,16 @@ export default function UsersAccessPage() {
                               {user.name}{user.id === activeUser.id && <span className="ml-1.5 text-xs font-medium text-muted">{t('(you)')}</span>}
                             </p>
                             <p className="text-xs text-muted [overflow-wrap:anywhere]">{user.email}</p>
-                            <div className="mt-1 sm:hidden">{detail}<StatusBadge label={user.status} className="mt-1" /></div>
+                            <div className="mt-1 sm:hidden">{detail}<StatusBadge label={user.status} className="mt-1" />{twoStep(user)}</div>
                           </div>
                         </div>
                       </td>
                       <td className="hidden sm:table-cell">{detail}</td>
-                      <td className="hidden sm:table-cell"><StatusBadge label={user.status} /></td>
+                      <td className="hidden sm:table-cell"><StatusBadge label={user.status} />{twoStep(user)}</td>
                       <td className="cell-actions">
-                        <button type="button" aria-label={t`Edit access for ${user.name}`} aria-haspopup="dialog" onClick={() => openModal('editMember', user)}
+                        <button type="button" aria-label={t`Edit account of ${user.name}`} aria-haspopup="dialog" onClick={() => openModal('editMember', user)}
                           className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-semibold text-brand-text hover:bg-brand-softer cursor-pointer">
-                          <Pencil size={14} aria-hidden="true" /><span className="hidden md:inline">{t('Edit access')}</span>
+                          <Pencil size={14} aria-hidden="true" /><span className="hidden md:inline">{t('Edit')}</span>
                         </button>
                       </td>
                     </tr>
@@ -205,7 +197,7 @@ export default function UsersAccessPage() {
         open={Boolean(selectedRole)}
         onClose={() => setSelectedRole(null)}
         title={selectedRole ? t`${t(selectedRole.name)} — Permissions` : ''}
-        subtitle={selectedRole?.description}
+        subtitle={selectedRole ? t(selectedRole.description) : ''}
       >
         {selectedRole && (
           <div className="space-y-4">

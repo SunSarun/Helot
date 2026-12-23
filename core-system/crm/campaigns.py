@@ -227,7 +227,7 @@ def send_telegram_campaign(campaign_id, actor):
     Each delivery is committed on its own, so an interrupted send can be resumed
     without messaging anyone twice. Recipients who have not started the bot stay pending.
     """
-    from . import telegram, telegram_bot
+    from . import telegram, telegram_bot, telegram_chat
 
     if not telegram.current_token():
         raise ValueError("Configure the Telegram bot in Settings before sending.")
@@ -271,6 +271,7 @@ def send_telegram_campaign(campaign_id, actor):
                         (chat_id, campaign_id, recipient["contact_id"]),
                     )
                     _event(conn, campaign_id, "Sent", actor, _now(), recipient["contact_name"])
+                    telegram_chat.record(conn, chat_id, "campaign", campaign["message"], sender=campaign["name"], status="Sent")
                 sent += 1
             else:
                 if result == "blocked":

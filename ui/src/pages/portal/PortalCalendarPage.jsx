@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, ExternalLink, Landmark } from 'lucide-react';
 import { Link } from 'react-router';
+import { MainFilters } from '../../components/ui/FilterBar';
 import { PageHeader, StatusBadge } from '../../components/ui/Primitives';
 import { useCrm } from '../../context/CrmContext';
 import { dateLabel, timestampKey, todayKey } from '../../lib/dates';
+import { portalEventFilters } from '../../lib/listFilters';
 import { portalEvents } from '../../lib/portalRecords';
+import { useListFilters } from '../../lib/useListFilters';
 import { useWorkspaceData } from '../../lib/useWorkspaceData';
 import { useLanguage } from '../../locales/language';
 
@@ -60,10 +63,12 @@ export default function PortalCalendarPage() {
   }), [language]);
 
   const government = showGovernment ? (taxCalendar.data?.deadlines ?? []).map((item) => ({
-    id: `gdt-${item.id}`, day: item.dueDate, title: item.title, type: GOVERNMENT,
+    id: `gdt-${item.id}`, day: item.dueDate, title: item.title, type: GOVERNMENT, everyone: true,
     detail: 'Cambodia General Department of Taxation', href: taxCalendar.data.sourceUrl,
   })) : [];
-  const events = [...portalEvents(crm), ...government].sort((a, b) => a.day.localeCompare(b.day));
+  const all = [...portalEvents(crm), ...government].sort((a, b) => a.day.localeCompare(b.day));
+  const list = useListFilters(portalEventFilters(all, Object.keys(EVENT_STYLES)));
+  const events = all.filter((event) => list.matches(event, []));
   const lastSync = timestampKey(taxCalendar.data?.syncedAt);
   const byDay = new Map();
   for (const event of events) byDay.set(event.day, [...(byDay.get(event.day) ?? []), event]);
@@ -108,6 +113,8 @@ export default function PortalCalendarPage() {
             <button type="button" className={navButton} aria-label={t('Next month')} onClick={() => shiftMonth(1)}><ChevronRight size={18} aria-hidden="true" /></button>
           </div>
         </div>
+
+        {list.filters.length > 0 && <div className="mb-4 flex flex-wrap items-center gap-3"><MainFilters list={list} /></div>}
 
         <div className="overflow-hidden rounded-xl border border-line">
           <div className="grid grid-cols-7 border-b border-line bg-inset" aria-hidden="true">
@@ -194,7 +201,7 @@ export default function PortalCalendarPage() {
         </div>
         {!agenda.length && (
           <p className="rounded-xl bg-brand-softer px-4 py-4 text-sm text-muted">
-            {selected ? t('No events on this date.') : t('No events this month.')}
+            {list.active ? t('No events match your filters.') : selected ? t('No events on this date.') : t('No events this month.')}
           </p>
         )}
         <div className="space-y-5">

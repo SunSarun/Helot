@@ -11,8 +11,11 @@ import { useWorkspaceData } from '../lib/useWorkspaceData';
 import { contactChannels } from '../lib/contactChannels';
 import ContactMessageComposer from './ContactMessageComposer';
 import TransferMenu from '../components/transfer/TransferMenu';
+import FilterBar from '../components/ui/FilterBar';
+import { useListFilters } from '../lib/useListFilters';
+import { contactFilters } from '../lib/listFilters';
 import {
-  Card, FilterSelect, Modal, PageHeader, PrimaryButton, SearchInput, SecondaryButton, StatusBadge, Toolbar,
+  Card, Modal, PageHeader, PrimaryButton, SecondaryButton, StatusBadge,
 } from '../components/ui/Primitives';
 
 const fieldClass = 'mt-1.5 w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm font-normal text-ink focus:border-brand-border/40 focus:bg-surface';
@@ -148,9 +151,7 @@ export default function ContactsPage() {
   const { t } = useLanguage();
   const { clients, activeRole, notify, refresh } = useCrm();
   const { data, error, loading, reload } = useWorkspaceData('/contacts');
-  const [params, setParams] = useSearchParams();
-  const [search, setSearch] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
+  const [params] = useSearchParams();
   const [editor, setEditor] = useState(null);
   const [contacting, setContacting] = useState(null);
   const [changing, setChanging] = useState(false);
@@ -158,19 +159,17 @@ export default function ContactsPage() {
   const canEdit = activeRole.permissions.contactsManage;
   const canExport = activeRole.permissions.reportsExport;
   const clientId = params.get('client') ?? '';
-  const needle = search.trim().toLocaleLowerCase();
-  const visibleContacts = (data?.contacts ?? []).filter((contact) =>
-    (!clientId || contact.clientId === clientId) &&
-    contact.archived === showArchived &&
-    [contact.name, contact.clientName, contact.jobTitle, contact.email, contact.phone, contact.telegramUsername ? `@${contact.telegramUsername}` : '']
-      .some((field) => field.toLocaleLowerCase().includes(needle)),
+  const list = useListFilters(contactFilters(clients));
+  const visibleContacts = (data?.contacts ?? []).filter((contact) => list.matches(contact, [
+    contact.name, contact.clientName, contact.jobTitle, contact.email, contact.phone, contact.telegramUsername && `@${contact.telegramUsername}`,
+  ])
   // A company's people together, its primary contact first, then by name.
   ).sort((left, right) => left.clientName.localeCompare(right.clientName) || Number(right.primary) - Number(left.primary)
     || left.name.localeCompare(right.name));
 
   async function save(form, contactId) {
     await requestWorkspace(contactId ? `/contacts/${contactId}` : '/contacts', contactId ? 'PATCH' : 'POST', form);
-    setShowArchived(false);
+    list.set('status', '');
     reload();
     notify('Contact saved.');
   }
@@ -215,23 +214,7 @@ export default function ContactsPage() {
         )}
       />
       <Card className="overflow-hidden">
-        <Toolbar summary={data ? t`${visibleContacts.length} contacts` : null}>
-          <SearchInput value={search} onChange={setSearch} placeholder="Search contacts" className="sm:w-72" />
-          <FilterSelect
-            label="Client"
-            value={clientId}
-            onChange={(value) => setParams(value ? { client: value } : {}, { replace: true })}
-            options={[{ value: '', label: 'All clients' }, ...clients.map((client) => ({ value: client.id, label: client.companyName }))]}
-            className="sm:w-56"
-          />
-          <FilterSelect
-            label="Contact status"
-            value={showArchived ? 'archived' : 'active'}
-            onChange={(value) => setShowArchived(value === 'archived')}
-            options={[{ value: 'active', label: 'Active' }, { value: 'archived', label: 'Archived' }]}
-            className="sm:w-36"
-          />
-        </Toolbar>
+        <FilterBar list={list} placeholder="Search contacts" summary={data ? t`${visibleContacts.length} contacts` : null} />
         {loading && !data && <p role="status" className="px-5 py-12 text-center text-sm text-muted">{t('Loading contacts…')}</p>}
         {error && (
           <div role="alert" className="flex items-center gap-4 px-5 py-4 text-sm text-danger">

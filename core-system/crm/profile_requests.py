@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
+from . import telegram_alerts
 from .database import get_connection
 
 # field: (column, longest value)
@@ -141,6 +142,8 @@ def submit(user: dict[str, Any], client_id: str, payload: dict[str, Any], record
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             """, (f"CPR-{uuid4().hex}", client_id, json.dumps(legal), previous, user["id"], user["name"], _timestamp()))
         record_activity(conn, user["name"], "asked to change company details", company["company_name"], client_id)
+        telegram_alerts.staff(conn, "clientsEdit", client_id, "details_requested", f"/clients/{client_id}", topic=f"details:{client_id}",
+                              client=company["company_name"])
 
 
 def cancel(user: dict[str, Any], client_id: str) -> bool:
@@ -187,4 +190,5 @@ def decide(request_id: str, approve: bool, payload: dict[str, Any], actor: str, 
         )
         record_activity(conn, actor, "approved company detail changes" if approve else "declined company detail changes",
                         name, request["client_id"])
+        telegram_alerts.company(conn, request["client_id"], "details_approved" if approve else "details_declined", "/portal/settings#company")
         return True

@@ -1,15 +1,15 @@
 import { useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, Plus, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Plus, X } from 'lucide-react';
 import companyLogo from '../../assets/logo.webp';
 import { useCrm } from '../../context/CrmContext';
 import { useLanguage } from '../../locales/language';
 import { todayKey } from '../../lib/dates';
-import { downloadFile } from '../../lib/crmFiles';
 import { formatMoney, fromCents, toCents, validAmount } from '../../lib/money';
 import { Modal, PrimaryButton, SecondaryButton } from '../ui/Primitives';
 import InvoiceDue from '../ui/InvoiceDue';
 import InvoiceServices, { PaymentAllocationPreview, PaymentAllocations } from '../ui/InvoiceServices';
-import ReceiptActions from '../billing/ReceiptActions';
+import { StaffDocumentActions } from '../billing/DocumentActions';
+import { invoiceDocument, receiptDocument } from '../../lib/billingDocuments';
 import { combinedPlan, openInvoicesOf } from '../../lib/receivables';
 
 const inputClass =
@@ -287,10 +287,8 @@ export function RecordPaymentModal() {
           <dt className="text-muted">{t('Status')}</dt><dd className="text-right font-semibold text-brand-text">{t(inv.status)}{inv.isOverdue ? ` · ${t('Overdue')}` : ''}</dd>
         </BilledTo>
         {inv.status !== 'Draft' && (
-          <div className="-mt-2 flex justify-end">
-            <SecondaryButton className="px-3! py-1.5! text-xs!" onClick={() => downloadFile(`/invoices/${inv.id}/document`)}>
-              <Download size={14} aria-hidden="true" />{t('Download invoice PDF')}
-            </SecondaryButton>
+          <div className="-mt-2 flex flex-wrap justify-end gap-2">
+            <StaffDocumentActions compact document={invoiceDocument(inv)} />
           </div>
         )}
 
@@ -326,7 +324,7 @@ export function RecordPaymentModal() {
                   <CombinedPaymentNote payment={payment} />
                   <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2">
                     <span className="mr-auto min-w-0 break-all font-medium text-muted">{payment.receiptNumber}</span>
-                    <ReceiptActions compact basePath={`/invoices/${inv.id}/receipts/${payment.id}`} receiptNumber={payment.receiptNumber} />
+                    <StaffDocumentActions compact document={receiptDocument(inv, payment)} />
                   </div>
                 </li>
               ))}
@@ -346,18 +344,25 @@ export function RecordPaymentModal() {
   );
 }
 
-// Every open invoice of one company read as a single bill, paid with one payment. The issued
-// invoices are not changed: the money goes to the invoice due soonest first, and each invoice
-// keeps its own number, lines and receipt.
+// A company's open invoices read as a single bill: tick one, some or all of them and pay those with
+// one payment. The issued invoices are not changed: the money goes to the invoice due soonest first,
+// and each invoice keeps its own number, lines and receipt.
 export function CombinedPaymentModal() {
   const { t, formatDate } = useLanguage();
-  const { modalState, closeModal, openModal, invoices, clients, recordClientPayment } = useCrm();
+  const { modalState, closeModal, openModal, invoices, clients, recordPayment, recordClientPayment } = useCrm();
+  const [skipped, setSkipped] = useState(() => new Set());
   const clientId = modalState.payload?.clientId;
   const open = openInvoicesOf(invoices, clientId);
   const clientName = open[0]?.clientName || clients.find((item) => item.id === clientId)?.companyName || '';
-  const cents = (pick) => open.reduce((sum, invoice) => sum + toCents(pick(invoice)), 0);
+  const chosen = open.filter((invoice) => !skipped.has(invoice.id));
+  const toggle = (id) => setSkipped((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const cents = (pick) => chosen.reduce((sum, invoice) => sum + toCents(pick(invoice)), 0);
   const balance = fromCents(cents((invoice) => invoice.balance));
-  const lines = open.flatMap((invoice) => invoice.lines.filter((line) => line.balance > 0).map((line) => ({ ...line, invoiceId: invoice.id })));
+  const lines = chosen.flatMap((invoice) => invoice.lines.filter((line) => line.balance > 0).map((line) => ({ ...line, invoiceId: invoice.id })));
 
   if (open.length < 2) {
     return (
@@ -375,17 +380,23 @@ export function CombinedPaymentModal() {
     <Modal open onClose={closeModal} maxWidth="max-w-2xl" title={t('Combined invoice')} subtitle={clientName}>
       <div className="space-y-5">
         <BilledTo clientName={clientName}>
-          <dt className="text-muted">{t('Invoices')}</dt><dd className="text-right font-semibold text-ink">{open.length}</dd>
-          <dt className="text-muted">{t('Due')}</dt><dd className="text-right"><InvoiceDue invoice={open[0]} /></dd>
+          <dt className="text-muted">{t('Invoices')}</dt><dd className="text-right font-semibold text-ink">{t`${chosen.length} of ${open.length} selected`}</dd>
+          <dt className="text-muted">{t('Due')}</dt><dd className="text-right"><InvoiceDue invoice={chosen[0] || open[0]} /></dd>
           <dt className="text-muted">{t('Balance due')}</dt><dd className="text-right font-semibold text-danger">{formatMoney(balance)}</dd>
         </BilledTo>
 
         <section aria-label={t('Invoices in this bill')} className="space-y-2">
           <h3 className="text-sm font-semibold text-ink">{t('Invoices in this bill')}</h3>
+          <p className="text-xs text-muted">{t('Tick the invoices this payment is for. The others stay open.')}</p>
           <div className="overflow-x-auto rounded-xl border border-line">
             <table className="w-full text-left text-xs sm:min-w-[480px]">
               <thead className="bg-inset text-muted">
                 <tr>
+                  <th className="w-px py-2.5 pl-3">
+                    <input type="checkbox" className="size-4 cursor-pointer align-middle accent-brand" aria-label={t('Select all')} checked={chosen.length === open.length}
+                      ref={(node) => { if (node) node.indeterminate = chosen.length > 0 && chosen.length < open.length; }}
+                      onChange={(event) => setSkipped(new Set(event.target.checked ? [] : open.map((invoice) => invoice.id)))} />
+                  </th>
                   <th className="px-3 py-2.5">{t('Invoice')}</th>
                   <th className="hidden px-3 py-2.5 sm:table-cell">{t('Issued')}</th>
                   <th className="hidden px-3 py-2.5 sm:table-cell">{t('Due')}</th>
@@ -396,7 +407,11 @@ export function CombinedPaymentModal() {
               </thead>
               <tbody className="divide-y divide-line-soft">
                 {open.map((invoice) => (
-                  <tr key={invoice.id}>
+                  <tr key={invoice.id} className={skipped.has(invoice.id) ? 'opacity-60' : ''}>
+                    <td className="py-3 pl-3">
+                      <input type="checkbox" className="size-4 cursor-pointer align-middle accent-brand" aria-label={t`Select ${invoice.id}`}
+                        checked={!skipped.has(invoice.id)} onChange={() => toggle(invoice.id)} />
+                    </td>
                     <td className="px-3 py-3">
                       <button type="button" onClick={() => openModal('recordPayment', { invoiceId: invoice.id })}
                         className="whitespace-nowrap font-semibold text-brand-text hover:underline cursor-pointer">{invoice.id}</button>
@@ -414,6 +429,7 @@ export function CombinedPaymentModal() {
           </div>
         </section>
 
+        {chosen.length === 0 ? <p role="status" className="rounded-xl bg-canvas px-3.5 py-3 text-sm text-muted">{t('Tick at least one invoice to record a payment.')}</p> : <>
         <section aria-label={t('Remaining services')} className="space-y-2">
           <h3 className="text-sm font-semibold text-ink">{t('Remaining services')}</h3>
           <ul className="divide-y divide-line-soft rounded-xl border border-line text-xs">
@@ -432,12 +448,16 @@ export function CombinedPaymentModal() {
           <div className="flex justify-between gap-4"><dt className="text-muted">{t('Paid')}</dt><dd className="tabular-nums text-success">{formatMoney(fromCents(cents((invoice) => invoice.paidAmount)))}</dd></div>
           <div className="flex justify-between gap-4 border-t border-line pt-1.5 font-bold"><dt className="text-ink">{t('Balance due')}</dt><dd className="tabular-nums text-danger">{formatMoney(balance)}</dd></div>
         </dl>
-        <p className="text-xs text-muted">{t('One payment pays the invoice due soonest first. Each invoice keeps its own number and receipt.')}</p>
+        {chosen.length > 1 && <p className="text-xs text-muted">{t('One payment pays the invoice due soonest first. Each invoice keeps its own number and receipt.')}</p>}
 
-        <PaymentForm balance={balance} fullHint={t`Settles all ${open.length} invoices: ${formatMoney(balance)}`}
-          onSubmit={(payment) => recordClientPayment(clientId, { ...payment, invoiceIds: open.map((invoice) => invoice.id) })}
+        {/* A new choice of invoices starts the form again, so an amount typed for another balance never stays. */}
+        <PaymentForm key={chosen.map((invoice) => invoice.id).join()} balance={balance}
+          fullHint={chosen.length > 1 ? t`Settles these ${chosen.length} invoices: ${formatMoney(balance)}` : t`Settles the balance of ${formatMoney(balance)}`}
+          onSubmit={(payment) => (chosen.length > 1
+            ? recordClientPayment(clientId, { ...payment, invoiceIds: chosen.map((invoice) => invoice.id) })
+            : recordPayment(chosen[0].id, payment))}
           preview={(amount) => {
-            const plan = combinedPlan(open, toCents(amount));
+            const plan = combinedPlan(chosen, toCents(amount));
             return (
               <section aria-label={t('Payment allocation')} className="space-y-2 rounded-xl border border-line p-3.5">
                 <h4 className="text-xs font-bold text-ink">{t('This payment will be applied to')}</h4>
@@ -450,6 +470,7 @@ export function CombinedPaymentModal() {
               </section>
             );
           }} />
+        </>}
       </div>
     </Modal>
   );

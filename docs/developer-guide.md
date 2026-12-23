@@ -20,10 +20,12 @@ From `core-system/`, with the Python requirements installed:
 HELOT_DATABASE_URL="$HELOT_TEST_DATABASE_URL" python -m unittest discover -s tests
 ```
 
-With the local Compose backend already running, you can also run the tests in a one-off API container. It uses a temporary schema in the local PostgreSQL database:
+With the local Compose backend already running, you can also run them in a one-off API container. Give them their own database rather than the CRM's, so an interrupted run leaves nothing behind there:
 
 ```sh
-docker compose run --rm --no-deps \
-  -v "$PWD/database/seeds:/app/database/seeds:ro" core-system \
-  sh -ec 'HELOT_TEST_DATABASE_URL="dbname=$PGDATABASE" python -m unittest discover -s tests'
+docker compose -f compose.run.yml exec db sh -c 'createdb -U "$POSTGRES_USER" helot_test'
+docker compose -f compose.run.yml run --rm --no-deps \
+  -v "$PWD/core-system:/app/core-system:ro" -v "$PWD/database:/app/database:ro" core-system \
+  sh -ec 'HELOT_TEST_DATABASE_URL="dbname=helot_test" python -m unittest discover -s tests'
+docker compose -f compose.run.yml exec db sh -c 'dropdb -U "$POSTGRES_USER" helot_test'
 ```

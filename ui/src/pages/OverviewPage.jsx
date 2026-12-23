@@ -215,12 +215,12 @@ export default function OverviewPage() {
 
   const stats = permissions.clientsAll ? [
     {
-      key: 'clients', label: t('Active clients'), value: clients.filter((client) => client.status === 'Active').length, to: '/clients', icon: UsersRound,
+      key: 'clients', label: t('Active clients'), value: clients.filter((client) => client.status === 'Active').length, to: '/clients?status=Active', icon: UsersRound,
       note: newClients ? t`${newClients} new this month` : t('None new this month'), noteTone: newClients ? 'good' : 'muted',
     },
     permissions.tasksManage && { key: 'tasks', label: t('Open tasks'), value: openTasks.length, to: '/tasks', icon: ListChecks, ...overdueNote(countOverdue(openTasks)) },
     permissions.confidentialDocs && {
-      key: 'documents', label: t('Documents to collect'), value: outstandingDocs.length, to: '/documents', icon: FileStack,
+      key: 'documents', label: t('Documents to collect'), value: outstandingDocs.length, to: '/documents?outstanding=1', icon: FileStack,
       note: missingDocs ? t`${missingDocs} missing` : t('None missing'), noteTone: missingDocs ? 'alert' : 'good',
     },
     permissions.billingManage && {

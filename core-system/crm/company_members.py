@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from . import access, photos
 from .database import get_connection, lock_writes
-from .repository import _initials, _make_invitation, _record_activity, _valid_account_email, company_admin
+from .repository import _initials, _make_invitation, _record_activity, _valid_account_email, company_admin, end_sessions
 
 # Portal logins per company, counting invited and turned-off ones; staff can delete old ones.
 MAX_MEMBERS = 50
@@ -140,7 +140,7 @@ def set_status(client_id: str, user: dict[str, Any], member_id: str, status) -> 
         token = None
         if status == "Inactive" and member["status"] != "Inactive":
             conn.execute("UPDATE users SET status = 'Inactive' WHERE id = ?", (member_id,))
-            conn.execute("DELETE FROM sessions WHERE user_id = ?", (member_id,))
+            end_sessions(conn, member_id)
             conn.execute("DELETE FROM invitations WHERE user_id = ?", (member_id,))
             _record_activity(conn, user["name"], "turned off portal sign-in for", member["name"], client_id)
         elif status == "Active" and member["status"] == "Invited":

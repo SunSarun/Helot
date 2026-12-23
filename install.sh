@@ -443,6 +443,7 @@ Usage: helot COMMAND
   stop | start                     Stop or start them
   logs                             Follow the logs
   admin --name NAME --email EMAIL  Add an administrator (asks for a password)
+  reset-two-step --email EMAIL     Turn off two-step sign-in for someone who lost their phone
 EOF
 }
 
@@ -458,6 +459,7 @@ load_env() {
   export PGHOST="$POSTGRES_HOST" PGPORT="$POSTGRES_PORT" PGDATABASE="$POSTGRES_DB" PGUSER="$POSTGRES_USER" PGPASSWORD="$POSTGRES_PASSWORD"
   export HELOT_REDIS_URL="${HELOT_REDIS_URL-redis://127.0.0.1:$REDIS_PORT/0}" HELOT_REDIS_PASSWORD="$REDIS_PASSWORD"
   export HELOT_FILE_DIR="$HELOT_FILE_DIR_HOST" HELOT_TELEGRAM_TOKEN_FILE="$STATE_DIR/secrets/telegram-token"
+  export HELOT_TWO_STEP_KEY_FILE="$STATE_DIR/secrets/two-step-key"
   export PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 }
 
@@ -539,6 +541,7 @@ case ${1:-} in
     esac ;;
   python) shift; load_env; enter_api; exec "$RELEASE/venv/bin/python" "$@" ;;
   admin) shift; load_env; enter_api; exec "$RELEASE/venv/bin/python" -m scripts.create_admin "$@" ;;
+  reset-two-step) shift; load_env; enter_api; exec "$RELEASE/venv/bin/python" -m scripts.reset_two_step "$@" ;;
   status | start | stop | restart) manage "$1" ;;
   logs) if [ -d /run/systemd/system ]; then exec journalctl -f -n 50 -u 'helot-*'; else exec tail -n 50 -F /var/log/helot/*.log; fi ;;
   help | -h | --help) usage ;;

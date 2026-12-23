@@ -5,7 +5,10 @@ import { useLanguage } from '../../locales/language';
 import { useWorkspaceData } from '../../lib/useWorkspaceData';
 import { requestWorkspace } from '../../lib/workspaceApi';
 import { AvatarMonogram, Modal, PrimaryButton, SecondaryButton, StatusBadge } from '../../components/ui/Primitives';
+import FilterBar from '../../components/ui/FilterBar';
 import RowMenu from '../../components/ui/RowMenu';
+import { colleagueFilters, worthFiltering } from '../../lib/listFilters';
+import { useListFilters } from '../../lib/useListFilters';
 
 const path = '/portal/colleagues';
 const menuItem = 'w-full px-3.5 py-2 text-left text-xs font-medium text-ink hover:bg-canvas cursor-pointer';
@@ -94,6 +97,8 @@ export default function PortalColleagues() {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
   const manage = Boolean(data?.canManage);
+  const list = useListFilters(colleagueFilters(), { local: true });
+  const members = (data?.members ?? []).filter((member) => list.matches(member, [member.name, member.email]));
 
   async function act(run) {
     setBusy(true);
@@ -174,8 +179,12 @@ export default function PortalColleagues() {
           <p className="text-xs text-warning">{t('Your company has reached the limit of 50 portal logins. Ask our team for help.')}</p>
         )}
         {failure && <p role="alert" className="text-sm text-danger">{t(failure)}</p>}
+        {worthFiltering(data.members) && (
+          <FilterBar list={list} placeholder="Search by name" searchClassName="sm:w-60" className="px-0!" summary={t`${members.length} results`} />
+        )}
+        {data.members.length > 0 && !members.length && <p className="py-4 text-sm text-muted">{t('No matching colleagues.')}</p>}
         <ul className="divide-y divide-line-soft" aria-label={t('Colleagues')}>
-          {data.members.map((member) => (
+          {members.map((member) => (
             <li key={member.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
               <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
                 <AvatarMonogram initials={member.initials} src={member.photo} size="circle"

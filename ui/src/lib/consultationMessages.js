@@ -39,7 +39,7 @@ const DATE_WORDS = {
   },
 };
 
-export function appointmentLabel(value, language) {
+function appointmentLabel(value, language) {
   const key = dateKey(value);
   if (!key) return '';
   const words = DATE_WORDS[language] ?? DATE_WORDS.en;

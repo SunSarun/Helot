@@ -8,9 +8,9 @@ import re
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from crm import access, billing_documents, cache, chat, client_delivery, company_members, consultation_messages, contact_messages, database, deletion, drive, export_documents, files, imports, photos, primary_contacts, profile_requests, receipt_links, service_requests, stalwart_settings, tax_calendar, telegram, telegram_app, telegram_bot, telegram_chat
+from crm import access, billing_documents, billing_files, cache, chat, client_delivery, company_members, consultation_messages, contact_messages, database, deletion, drive, export_documents, files, imports, photos, primary_contacts, profile_requests, receipt_links, service_requests, signatures, stalwart_settings, tax_calendar, telegram, telegram_alerts, telegram_app, telegram_bot, telegram_chat, two_step
 from crm import repository as db
-from crm.database import INTEGRITY_ERRORS
+from crm.database import INTEGRITY_ERRORS, VALUE_ERRORS
 from crm.environment import getenv
 
 from . import campaign_routes
@@ -18,6 +18,7 @@ from . import campaign_routes
 LOGGER = logging.getLogger(__name__)
 # Company details, colleagues and the primary contact in the portal belong to the company admin.
 ONLY_COMPANY_ADMIN = "Only your company admin can do this."
+WRONG_PASSWORD = "Invalid email or password."
 COOKIE_NAME = "helot_session"
 LEGACY_COOKIE_NAME = "shalom_session"
 MODULES = {
@@ -55,19 +56,15 @@ def _session_token(raw_cookie: str) -> str:
 
 
 def _agent_assignment_name(user: dict) -> str | None:
-    if user["role"] == access.AGENT and db.has_unique_staff_name(user["name"]):
-        return user["name"]
-    return None
+    return access.agent_name(user["role"], user["name"], user["role"] == access.AGENT and db.has_unique_staff_name(user["name"]))
 
 
 def _visible_clients(user: dict, clients: list[dict], agent_name: str | None = None) -> list[dict]:
     if access.allows(user["role"], "clientsAll"):
         return clients
-    assigned = {value.strip().casefold() for value in user["assignedClients"].split(",") if value.strip()}
     return [
         client for client in clients
-        if {client["id"].casefold(), client["code"].casefold(), client["companyName"].casefold()} & assigned
-        or (agent_name is not None and client["assignedManager"] == agent_name)
+        if access.sees_client(user["assignedClients"], agent_name, client["id"], client["code"], client["companyName"], client["assignedManager"])
     ]
 
 
@@ -140,6 +137,9 @@ def _access_snapshot(user: dict) -> dict:
         item for item in snapshot.get("unbilledServices", [])
         if access.allows(role, "billingManage") and (full_access or item["clientId"] in client_ids)
     ]
+    # New messages to the Telegram bot, for the client's agents, Managers and Administrators.
+    result["telegramUnread"] = telegram_chat.unread(user["id"], None if full_access else list(client_ids)) \
+        if access.allows(role, "communicationsManage") else []
     if access.allows(role, "userAdmin"):
         result["rolePermissions"] = {name: access.permissions(name) for name in access.ROLE_PERMISSIONS}
     if access.allows(role, "historyView") and not access.allows(role, "billingManage"):
@@ -171,46 +171,88 @@ def _file(file, missing):
     return (200, file, {"Cache-Control": "private, no-store"}) if file else response(404, {"error": missing})
 
 
-# Receipts opened from a shared link: never indexed, and the link never leaks to another site.
+# Invoices, receipts and files opened from a shared link: never indexed, and the link never leaks to another site.
 PUBLIC_HEADERS = {"X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer"}
-# The invoice PDF, or a receipt PDF and its share link (/link, /link/stop), after the documents path.
-BILLING_DOCUMENT = r"/(?:document|receipts/([\w-]+)(?:/(link)(?:/(stop))?)?)"
+# The invoice PDF or a receipt PDF, and its share link (/link, /link/stop), after the invoice's path.
+BILLING_DOCUMENT = r"/(?:document|receipts/([\w-]+))(?:/(link)(?:/(stop))?)?"
 
 
 def _billing_document(method, client_id, invoice_id, payment_id, link, stop, user):
-    """An invoice or receipt PDF, or a receipt's share link, for one of the company's issued invoices.
+    """An invoice or receipt PDF, or its share link, for one of the company's issued invoices.
 
     The portal reaches this for its own company and billing staff for clients they can see.
     """
     record = client_delivery.billing_record(client_id, invoice_id, payment_id)
     if not record:
         return response(404, {"error": "Record not found."})
-    invoice, payment, client = record
+    invoice, payment, _ = record
     if not link:
         if method != "GET":
             return response(404, {"error": "Record or page not found."})
-        document = billing_documents.receipt_file(invoice, payment, client) if payment else billing_documents.invoice_file(invoice, client)
+        document = billing_documents.documents_file([record])
+        if access.allows(user["role"], "billingManage"):
+            billing_files.save([record], user)
         return _file(document, "Record not found.")
+    kind, shared_id, number = ("receipt", payment["id"], payment["receiptNumber"]) if payment else ("invoice", invoice["id"], invoice["id"])
     if method == "GET" and not stop:
-        return response(200, {"link": receipt_links.current(payment["id"], user)})
+        return response(200, {"link": receipt_links.current(kind, shared_id, user)})
     if method == "POST" and not stop:
-        return response(200, {"link": receipt_links.share(payment["id"], client_id, payment["receiptNumber"], user)})
+        shared = receipt_links.share(kind, shared_id, client_id, number, user)
+        billing_files.save([record], user)
+        return response(200, {"link": shared})
     if method == "POST":
-        receipt_links.stop(payment["id"], client_id, payment["receiptNumber"], user)
+        receipt_links.stop(kind, shared_id, client_id, number, user)
         return response(200, {"link": None})
     return response(404, {"error": "Record or page not found."})
 
 
-def _shared_receipt(method, token, pdf):
-    """A receipt opened from a share link, without signing in: its details, or the PDF."""
-    link = receipt_links.opened(token) if method == "GET" else None
+def _billing_documents(payload, user):
+    """Invoices and receipts chosen in Billing as one PDF, signed by the person exporting when they ask, and listed in Files."""
+    chosen = payload.get("documents")
+    if not isinstance(chosen, list) or not 1 <= len(chosen) <= billing_documents.MAX_DOCUMENTS or not all(
+            isinstance(item, dict) and isinstance(item.get("invoiceId"), str) and isinstance(item.get("paymentId"), (str, type(None)))
+            for item in chosen):
+        raise ValueError("Choose between 1 and 30 invoices or receipts.")
+    wanted = [(item["invoiceId"], item.get("paymentId") or None) for item in chosen]
+    visible = {client["id"] for client in _visible_clients(user, db.list_clients(), _agent_assignment_name(user))}
+    owners = {invoice_id: client_delivery.invoice_client(invoice_id) for invoice_id, _ in wanted}
+    if not set(owners.values()) <= visible:
+        return response(404, {"error": "Record not found."})
+    found = {}
+    for client_id in set(owners.values()):
+        pairs = [pair for pair in wanted if owners[pair[0]] == client_id]
+        records = client_delivery.billing_records(client_id, pairs)
+        if records is None:
+            return response(404, {"error": "Record not found."})
+        found.update(zip(pairs, records))
+    records = [found[pair] for pair in wanted]
+    signature = signatures.sign(user, payload.get("signature"))
+    document = billing_documents.documents_file(records, signature)
+    billing_files.save(records, user, signature)
+    if signature:
+        db.record_signed_documents(user["name"], records)
+    return _file(document, "Record not found.")
+
+
+def _shared_document(method, kind, token, pdf):
+    """An invoice or receipt opened from a share link, without signing in: its details, or the PDF."""
+    link = receipt_links.opened(kind, token) if method == "GET" else None
     record = link and client_delivery.billing_record(link["client_id"], link["invoice_id"], link["payment_id"])
     if not record:
-        return response(404, {"error": "This receipt link is not available. It may have expired or been turned off."}, PUBLIC_HEADERS)
-    invoice, payment, client = record
+        return response(404, {"error": f"This {kind} link is not available. It may have expired or been turned off."}, PUBLIC_HEADERS)
+    signature = billing_files.signature(record)
     if pdf:
-        return 200, billing_documents.receipt_file(invoice, payment, client), {"Cache-Control": "private, no-store", **PUBLIC_HEADERS}
-    return response(200, receipt_links.public_receipt(invoice, payment, client, link), PUBLIC_HEADERS)
+        return 200, billing_documents.documents_file([record], signature), {"Cache-Control": "private, no-store", **PUBLIC_HEADERS}
+    return response(200, receipt_links.public_view(*record, link, signature), PUBLIC_HEADERS)
+
+
+def _shared_file(method, token, download):
+    """A file in Files opened from its share link, without signing in: its name and size, or the file."""
+    found = drive.public_file(token) if method == "GET" else None
+    if not found or not found[1]:
+        return response(404, {"error": "This file link is not available. It may have expired or been turned off."}, PUBLIC_HEADERS)
+    view, file = found
+    return (200, file, {"Cache-Control": "private, no-store", **PUBLIC_HEADERS}) if download else response(200, view, PUBLIC_HEADERS)
 
 
 def upload(stream, length: int, content_type: str, encoded_name: str, cookie: str) -> tuple:
@@ -244,7 +286,8 @@ def _drive_viewer(user) -> drive.Viewer:
     clients = _visible_clients(user, db.list_clients(), _agent_assignment_name(user)) if access.allows(role, "clientsView") else []
     return drive.Viewer(user["id"], user["name"], role, client_ids=frozenset(client["id"] for client in clients),
                         sees_documents=access.allows(role, "confidentialDocs"),
-                        sees_messages=access.allows(role, "communicationsManage"))
+                        sees_messages=access.allows(role, "communicationsManage"),
+                        sees_billing=access.allows(role, "billingManage"))
 
 
 def _drive_sent(method, client_id, kind, file_id, user):
@@ -255,6 +298,18 @@ def _drive_sent(method, client_id, kind, file_id, user):
     if method != "GET":
         return response(404, {"error": "Record or page not found."})
     return _file(drive.sent_file(viewer, client_id, kind, file_id), "File not found.")
+
+
+def _drive_billing(method, file_id, action, user):
+    """An invoice or receipt in Files (crm/billing_files.py): its PDF as the record stands now, or taking it out."""
+    viewer = _drive_viewer(user)
+    if not viewer.sees_billing:
+        return response(403, {"error": "Your role does not have access to this area."})
+    if method == "GET" and action == "download":
+        return _file(billing_files.document(viewer.client_ids, file_id), "File not found.")
+    if method == "POST" and action == "delete" and billing_files.remove(viewer.client_ids, file_id, user):
+        return response(200, {"id": file_id, "deleted": True})
+    return response(404, {"error": "File or folder not found."})
 
 
 def _drive(method, kind, item_id, action, query, payload, user):
@@ -287,6 +342,15 @@ def _drive(method, kind, item_id, action, query, payload, user):
                 return response(200, drive.rename(viewer, item_id, payload))
             if action == "delete" and method == "POST":
                 return response(200, drive.delete(viewer, item_id))
+            if action in ("link", "link/stop"):
+                client_id, name = drive.linkable(viewer, item_id)
+                if method == "GET" and action == "link":
+                    return response(200, {"link": receipt_links.current("file", item_id, user)})
+                if method == "POST" and action == "link":
+                    return response(200, {"link": receipt_links.share("file", item_id, client_id, name, user)})
+                if method == "POST":
+                    receipt_links.stop("file", item_id, client_id, name, user)
+                    return response(200, {"link": None})
             if action == "shares" and method == "GET":
                 return response(200, drive.get_shares(viewer, item_id))
             if action == "shares" and method == "PUT":
@@ -515,6 +579,34 @@ def _staff_service_request(method, request_id, payload, user):
     return response(200, _access_snapshot(user))
 
 
+def _signed_in(login, secure: bool, in_telegram: bool = False, **extra) -> tuple:
+    """The workspace and its session cookie, or the code the sign-in still needs (crm/two_step.py).
+
+    That is a 401 like a wrong password: nobody is signed in yet.
+    """
+    if isinstance(login, two_step.Step):
+        return response(401, login.answer())
+    user, token, seconds = login
+    return response(200, {**_access_snapshot(user), **extra}, {
+        "Set-Cookie": _cookie(token, seconds, secure, embedded=in_telegram),
+    })
+
+
+def _own_two_step(method, action, payload, user, token):
+    """Someone's own two-step sign-in, in Settings."""
+    if method == "GET" and not action:
+        return response(200, two_step.status(user))
+    if method == "POST" and action == "setup":
+        return response(200, two_step.start_setup(user, payload))
+    if method == "POST" and action == "confirm":
+        return response(200, two_step.confirm_setup(user, payload.get("challenge"), payload.get("code"), token))
+    if method == "POST" and action == "recovery-codes":
+        return response(200, two_step.renew_recovery_codes(user, payload.get("code")))
+    if method == "POST" and action == "off":
+        return response(200, two_step.turn_off(user, payload.get("code")))
+    return response(404, {"error": "Record or page not found."})
+
+
 def _route(method: str, path: str, query: dict, payload: dict, token: str, secure: bool) -> tuple:
     if method == "GET" and path in ("/", "/api/health"):
         database_ready = database.healthy()
@@ -525,32 +617,23 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
             "cacheStatus": cache.status(),
         })
 
-    if method == "POST" and path in ("/api/auth/login", "/api/auth/accept"):
-        if path.endswith("/login"):
-            login = db.authenticate_user(payload.get("email", ""), payload.get("password", ""), token)
-            if not login:
-                return response(401, {"error": "Invalid email or password."})
-        else:
-            login = db.accept_invitation(payload.get("token", ""), payload.get("password", ""), token)
-        user, new_token = login
-        return response(200, _access_snapshot(user), {
-            "Set-Cookie": _cookie(new_token, db.SESSION_AGE, secure),
-        })
+    if method == "POST" and path == "/api/auth/login":
+        login = db.authenticate_user(payload.get("email", ""), payload.get("password", ""), token)
+        return _signed_in(login, secure) if login else response(401, {"error": WRONG_PASSWORD})
+    if method == "POST" and path == "/api/auth/accept":
+        return _signed_in(db.accept_invitation(payload.get("token", ""), payload.get("password", ""), token), secure)
+    if method == "POST" and path == "/api/auth/two-step":
+        login, in_telegram, recovery_codes = two_step.finish(payload.get("challenge"), payload.get("code"), token)
+        return _signed_in(login, secure, in_telegram, recoveryCodes=recovery_codes)
 
-    if method == "POST" and path in ("/api/telegram/app/session", "/api/telegram/app/link"):
-        if path.endswith("/session"):
-            user, result = telegram_app.sign_in(payload.get("initData"), token)
-            if user is None:
-                return response(200, {"linked": False, "firstName": result["firstName"]})
-            new_token = result
-        else:
-            login = telegram_app.link(payload.get("initData"), payload.get("email", ""), payload.get("password", ""), token)
-            if not login:
-                return response(401, {"error": "Invalid email or password."})
-            user, new_token = login
-        return response(200, {**_access_snapshot(user), "linked": True}, {
-            "Set-Cookie": _cookie(new_token, db.SESSION_AGE, secure, embedded=True),
-        })
+    if method == "POST" and path == "/api/telegram/app/session":
+        login = telegram_app.sign_in(payload.get("initData"), token)
+        if isinstance(login, tuple) and login[0] is None:
+            return response(200, {"linked": False, "firstName": login[1]["firstName"]})
+        return _signed_in(login, secure, in_telegram=True, linked=True)
+    if method == "POST" and path == "/api/telegram/app/link":
+        login = telegram_app.link(payload.get("initData"), payload.get("email", ""), payload.get("password", ""), token)
+        return _signed_in(login, secure, in_telegram=True, linked=True) if login else response(401, {"error": WRONG_PASSWORD})
 
     if method == "POST" and path == "/api/auth/logout":
         db.delete_session(token)
@@ -560,9 +643,13 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
         reservation = db.create_reservation(payload)
         return response(201, {"reservation": reservation, "telegramLink": _booking_telegram_link(reservation)})
 
-    shared_receipt = re.fullmatch(r"/api/public/receipts/([^/]+)(/pdf)?", path)
-    if shared_receipt:
-        return _shared_receipt(method, shared_receipt[1], bool(shared_receipt[2]))
+    shared = re.fullmatch(r"/api/public/(invoice|receipt)s/([^/]+)(/pdf)?", path)
+    if shared:
+        return _shared_document(method, shared[1], shared[2], bool(shared[3]))
+
+    shared_file = re.fullmatch(r"/api/public/files/([^/]+)(/download)?", path)
+    if shared_file:
+        return _shared_file(method, shared_file[1], bool(shared_file[2]))
 
     if method == "PATCH" and path == "/api/me/settings":
         if token:
@@ -583,6 +670,41 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
         telegram_app.unlink(user["id"])
         db.delete_session(token)
         return response(200, {}, {"Set-Cookie": _cookie("", 0, secure, embedded=True)})
+
+    own_two_step = re.fullmatch(r"/api/me/two-step(?:/(setup|confirm|recovery-codes|off))?", path)
+    if own_two_step:
+        return _own_two_step(method, own_two_step[1], payload, user, token)
+
+    if path == "/api/me/telegram" and method == "GET":
+        return response(200, telegram_alerts.settings(user["id"]))
+    if path == "/api/me/telegram" and method == "PUT":
+        if "messages" in payload:
+            return response(200, telegram_alerts.set_messages(user["id"], payload["messages"]))
+        return response(200, telegram_alerts.set_enabled(user["id"], payload.get("enabled")))
+    if path == "/api/me/telegram/connect" and method == "POST":
+        return response(200, telegram_alerts.connect_link(user["id"]))
+    if path == "/api/me/telegram/disconnect" and method == "POST":
+        return response(200, telegram_alerts.disconnect(user["id"]))
+
+    if path in ("/api/me/signature", "/api/me/signature/remove"):
+        # The signature someone keeps to sign exported PDFs. Client accounts do not sign.
+        if access.allows(role, "portalAccess"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        if method == "GET" and path == "/api/me/signature":
+            return response(200, {"signature": signatures.saved(user["id"])})
+        if method == "POST" and path.endswith("/remove"):
+            signatures.forget(user["id"])
+            return response(200, {"signature": None})
+        return response(404, {"error": "Record or page not found."})
+
+    if path == "/api/admin/sessions":
+        if not access.allows(role, "userAdmin"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        if method == "GET":
+            return response(200, db.session_settings())
+        if method == "PUT":
+            return response(200, db.save_session_settings(payload, user["name"]))
+        return response(404, {"error": "Record or page not found."})
 
     if path in ("/api/admin/telegram/app", "/api/admin/telegram/app/disconnect"):
         if not access.allows(role, "userAdmin"):
@@ -731,7 +853,10 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
     drive_sent = re.fullmatch(r"/api/drive/sent/([\w-]+)/(document|message)/([\w-]+)", path)
     if drive_sent:
         return _drive_sent(method, drive_sent[1], drive_sent[2], drive_sent[3], user)
-    drive_route = re.fullmatch(r"/api/drive(?:/(items|folders|files|share-targets)(?:/([\w-]+)(?:/(download|delete|shares))?)?)?", path)
+    drive_billing = re.fullmatch(r"/api/drive/billing/([\w-]+)/(download|delete)", path)
+    if drive_billing:
+        return _drive_billing(method, drive_billing[1], drive_billing[2], user)
+    drive_route = re.fullmatch(r"/api/drive(?:/(items|folders|files|share-targets)(?:/([\w-]+)(?:/(download|delete|shares|link(?:/stop)?))?)?)?", path)
     if drive_route:
         return _drive(method, drive_route[1], drive_route[2], drive_route[3], query, payload, user)
     primary = re.fullmatch(r"/api/(?:clients/([\w-]+)|portal/company)/primary-contact", path)
@@ -769,7 +894,7 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
             record = link and client_delivery.billing_record(link["client_id"], link["invoice_id"], link["payment_id"])
             if not record:
                 return response(404, {"error": "Record not found."})
-            return response(200, receipt_links.public_receipt(*record, link))
+            return response(200, receipt_links.public_view(*record, link, billing_files.signature(record)))
         if settings[1]:
             if method != "POST" or not receipt_links.stop_by_id(settings[1], staff_clients, user):
                 return response(404, {"error": "Record not found."})
@@ -807,9 +932,15 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
         if not access.allows(role, "reportsExport"):
             return response(403, {"error": "Your role does not have access to this area."})
         try:
-            return _file(export_documents.export_pdf(payload), "Record not found.")
+            return _file(export_documents.export_pdf(payload, user), "Record not found.")
         except export_documents.ExportError as error:
             return response(400, {"error": str(error)})
+    if path == "/api/invoices/documents/pdf":
+        if method != "POST":
+            return response(404, {"error": "Record or page not found."})
+        if not access.allows(role, "billingManage"):
+            return response(403, {"error": "Your role does not have access to this area."})
+        return _billing_documents(payload, user)
     staff_billing = re.fullmatch(r"/api/invoices/([\w-]+)" + BILLING_DOCUMENT, path)
     if staff_billing:
         if not access.allows(role, "billingManage"):
@@ -842,6 +973,15 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
         visible = {client["id"] for client in _visible_clients(user, db.list_clients(), _agent_assignment_name(user))}
         if client_logo[1] not in visible or not db.update_client_logo(client_logo[1], _logo_payload(payload), user["name"]):
             return response(404, {"error": "Client not found."})
+        return response(200, _access_snapshot(user))
+    two_step_reset = re.fullmatch(r"/api/users/([\w-]+)/two-step/reset", path)
+    if two_step_reset and method == "POST":
+        if not access.allows(role, "userAdmin"):
+            return response(403, {"error": "Your role does not allow that change."})
+        if two_step_reset[1] == user["id"]:
+            raise ValueError("Change your own two-step sign-in in Settings.")
+        if not two_step.reset(two_step_reset[1], user["name"]):
+            return response(404, {"error": "Record not found."})
         return response(200, _access_snapshot(user))
     profile_request = re.fullmatch(r"/api/profile-requests/([\w-]+)/(approve|decline)", path)
     if profile_request:
@@ -921,7 +1061,9 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
         if not access.allows(role, "clientsAll"):
             clients = [c["id"] for c in _visible_clients(user, db.list_clients(), _agent_assignment_name(user))]
         if method == "GET":
-            result = telegram_chat.inbox(clients, bot_chat[1])
+            result = telegram_chat.inbox(clients, bot_chat[1], user_id=user["id"], bills=access.allows(role, "billingManage"),
+                                         before=query.get("before", [""])[0] if bot_chat[1] else "",
+                                         reading=query.get("reading", [""])[0] == "1")
             if result is not None:
                 return response(200, result)
         if method == "POST" and bot_chat[1]:
@@ -960,6 +1102,8 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
     if record_id and not record:
         return response(404, {"error": "Record not found."})
     if method == "GET" and not action:
+        if module == "users" and record_id:
+            record = {**record, "details": db.account_details(record_id, record["name"])}
         return response(200, {module: visible[module]} if not record_id else {module.rstrip("s"): record})
     if method == "POST" and record_id and action == "delete":
         if module == "users":
@@ -1027,7 +1171,7 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
             if module == "clients":
                 for key in ("companyName", "registrationNumber", "contactPerson", "phone", "email"):
                     if not isinstance(payload.get(key), str) or not payload[key].strip():
-                        raise ValueError("Complete the company registration and contact fields.")
+                        raise ValueError("Enter the company name, registration number, contact person, phone and contact email.")
             create(payload)
             return response(201, _access_snapshot(user))
         if module == "invoices" and action == "payments":
@@ -1052,7 +1196,7 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
             ):
                 raise ValueError("Your own administrator access must remain active.")
             if record["status"] == "Invited" and payload.get("status") == "Active":
-                raise ValueError("The member must accept their invitation to activate their account.")
+                raise ValueError("Their account becomes active when they accept the invitation.")
         update = {
             "clients": db.update_client,
             "engagements": db.update_engagement,
@@ -1064,6 +1208,9 @@ def _route(method: str, path: str, query: dict, payload: dict, token: str, secur
         if limited_task_editor:
             if db.update_task(record_id, payload, expected_assignee=user["name"]) is None:
                 return response(404, {"error": "Record not found."})
+        elif module == "users" and record_id == user["id"]:
+            db.update_user(record_id, payload, own_session=token)
+            user = db.session_user(token)  # Their own name or email may have just changed.
         else:
             update(record_id, payload)
         return response(200, _access_snapshot(user))
@@ -1095,11 +1242,17 @@ def dispatch(method: str, path: str, content_type: str, raw: bytes, cookie: str,
         return _route(method, url.path, parse_qs(url.query, max_num_fields=20), payload, _session_token(cookie), secure)
     except receipt_links.SharingDisabled as exc:
         return response(403, {"error": str(exc)})
+    except two_step.SignInAgain as exc:
+        return response(401, {"error": str(exc)})
+    except two_step.TooManyCodes as exc:
+        return response(429, {"error": str(exc), "minutes": exc.minutes})
     except (ValueError, TypeError, AttributeError) as exc:
         message = str(exc) if isinstance(exc, ValueError) else "Invalid request fields."
         return response(400, {"error": message})
+    except VALUE_ERRORS:
+        return response(400, {"error": "Invalid request fields."})
     except INTEGRITY_ERRORS:
-        return response(409, {"error": "The change conflicts with an existing record."})
+        return response(409, {"error": "This conflicts with an existing record. Refresh and try again."})
     except Exception:
         LOGGER.exception("CRM request failed")
         return response(500, {"error": "The workspace could not process the request."})

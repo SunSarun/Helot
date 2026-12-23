@@ -7,7 +7,7 @@ import re
 import time
 from urllib.parse import parse_qsl, urlsplit
 
-from . import repository, telegram
+from . import repository, telegram, telegram_alerts, two_step
 from .database import get_connection, lock_writes
 
 MAX_INIT_DATA = 4096
@@ -51,39 +51,61 @@ def verify_init_data(init_data):
     return {"id": user["id"], "firstName": first_name[:64] if isinstance(first_name, str) else ""}
 
 
+def linked_account(conn, telegram_user_id):
+    """The CRM account this Telegram account opens, or None."""
+    return conn.execute("""
+        SELECT u.* FROM telegram_app_links l JOIN users u ON u.id = l.user_id
+        WHERE l.telegram_user_id = ? AND u.status = 'Active'
+    """, (telegram_user_id,)).fetchone()
+
+
 def sign_in(init_data, previous_session):
-    """Start a session for the CRM account linked to this Telegram account.
-    Returns (user, token), or (None, telegram_user) when the account is not linked yet."""
+    """Open the CRM account linked to this Telegram account, without its password.
+    Returns repository._signed_in's answer, the code two-step sign-in needs first (two_step.Step), or
+    (None, telegram_user) for someone who has to sign in with their password (`link`)."""
     telegram_user = verify_init_data(init_data)
     with get_connection() as conn:
-        row = conn.execute("""
-            SELECT u.id FROM telegram_app_links l JOIN users u ON u.id = l.user_id
-            WHERE l.telegram_user_id = ? AND u.status = 'Active'
-        """, (telegram_user["id"],)).fetchone()
-        if not row:
+        user = linked_account(conn, telegram_user["id"])
+        if not user:
             return None, telegram_user
-        return repository._signed_in(conn, row["id"], previous_session)
+        two_step_on = two_step.enabled(conn, user["id"])
+        if two_step_on or two_step.required(user["role"]):
+            # The app is opened many times a day: a session it already has goes on, as in a browser.
+            current = repository.session_account(conn, previous_session)
+            if current and current["id"] == user["id"]:
+                return repository._row_to_user(current), previous_session, current["expires_at"] - int(time.time())
+        if not two_step_on and two_step.required(user["role"]):
+            return None, telegram_user  # Setting up their authenticator app takes the password too.
+        return two_step.begin(conn, user, "telegram", telegram_user) or repository._signed_in(conn, user["id"], previous_session)
 
 
 def link(init_data, email, password, previous_session):
-    """Check the CRM password, then link this Telegram account to that CRM account.
-    A CRM account has at most one Telegram account and the reverse. Returns (user, token) or None."""
+    """Check the CRM password, then link this Telegram account to that CRM account and sign in.
+    Returns repository._signed_in's answer, None for a wrong password, or a two_step.Step, which links them once
+    it is done."""
     telegram_user = verify_init_data(init_data)
-    login = repository.authenticate_user(email, password, previous_session)
-    if not login:
-        return None
-    user, token = login
-    with get_connection() as conn:
-        lock_writes(conn, "telegram_app_links")
-        conn.execute("DELETE FROM telegram_app_links WHERE telegram_user_id = ? OR user_id = ?", (telegram_user["id"], user["id"]))
-        conn.execute("INSERT INTO telegram_app_links (telegram_user_id, user_id, linked_at) VALUES (?, ?, ?)",
-                     (telegram_user["id"], user["id"], repository.full_date()))
-    return user, token
+    login = repository.authenticate_user(email, password, previous_session, telegram_user)
+    if isinstance(login, tuple):
+        with get_connection() as conn:
+            attach(conn, telegram_user, login[0]["id"])
+    return login
+
+
+def attach(conn, telegram_user, user_id):
+    """Link a Telegram account to a CRM account. Each has at most one of the other."""
+    lock_writes(conn, "telegram_app_links")
+    conn.execute("DELETE FROM telegram_app_links WHERE telegram_user_id = ? OR user_id = ?", (telegram_user["id"], user_id))
+    conn.execute("INSERT INTO telegram_app_links (telegram_user_id, user_id, linked_at) VALUES (?, ?, ?)",
+                 (telegram_user["id"], user_id, repository.full_date()))
+    # A private chat has the person's own ID. Their notifications go there, unless they turned them off.
+    telegram_alerts.attach(conn, user_id, str(telegram_user["id"]), telegram_user["firstName"])
 
 
 def unlink(user_id):
     with get_connection() as conn:
-        conn.execute("DELETE FROM telegram_app_links WHERE user_id = ?", (user_id,))
+        row = conn.execute("DELETE FROM telegram_app_links WHERE user_id = ? RETURNING telegram_user_id", (user_id,)).fetchone()
+        if row:
+            telegram_alerts.detach(conn, user_id, str(row["telegram_user_id"]))
 
 
 def _saved_url():

@@ -1,7 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import FileBrowser from '../../components/files/FileBrowser';
 import { Download, FileText, MessagesSquare } from 'lucide-react';
-import { PageHeader, SearchInput, SecondaryButton, StatusBadge } from '../../components/ui/Primitives';
+import FilterBar from '../../components/ui/FilterBar';
+import { sentFileFilters } from '../../lib/listFilters';
+import { useListFilters } from '../../lib/useListFilters';
+import { PageHeader, SecondaryButton, StatusBadge } from '../../components/ui/Primitives';
 import DeleteAction from '../../components/ui/DeleteAction';
 import { useCrm } from '../../context/CrmContext';
 import { downloadFile } from '../../lib/crmFiles';
@@ -9,12 +12,6 @@ import { dateKey, dateLabel, timestampKey } from '../../lib/dates';
 import { useWorkspaceData } from '../../lib/useWorkspaceData';
 import { requestWorkspace } from '../../lib/workspaceApi';
 import { useLanguage } from '../../locales/language';
-
-const FILTERS = [
-  { id: 'all', label: 'All files' },
-  { id: 'document', label: 'Checklist uploads' },
-  { id: 'message', label: 'Sent in messages' },
-];
 
 // What the customer sees for a checklist file's review status.
 const REVIEW_LABELS = { Pending: 'Awaiting review', Received: 'Received', Missing: 'Needs a new file' };
@@ -29,16 +26,10 @@ export function PortalFilesPage() {
   const { t } = useLanguage();
   const { notify, refresh } = useCrm();
   const { data, error, loading, reload } = useWorkspaceData('/portal/files');
-  const [filter, setFilter] = useState('all');
-  const [search, setSearch] = useState('');
   const [shared, setShared] = useState({ place: 'shared', folder: '' });
-  const files = useMemo(() => data?.files ?? [], [data]);
-
-  const shown = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return files.filter((file) => (filter === 'all' || file.kind === filter) && (!query
-      || `${file.fileName} ${file.title} ${t(file.title)} ${file.serviceName} ${t(file.serviceName)}`.toLowerCase().includes(query)));
-  }, [files, filter, search, t]);
+  const files = data?.files ?? [];
+  const list = useListFilters(sentFileFilters(files, REVIEW_LABELS));
+  const shown = files.filter((file) => list.matches(file, [`${file.fileName} ${file.title} ${t(file.title)} ${file.serviceName} ${t(file.serviceName)}`]));
 
   const download = (file) => downloadFile(`/portal/files/${file.kind}/${encodeURIComponent(file.id)}`);
 
@@ -59,20 +50,9 @@ export function PortalFilesPage() {
   return (
     <div className="space-y-6">
       <PageHeader title={t('Files')} subtitle={t('Files you sent us, and files we shared with you.')} />
-      <section aria-label={t('Files')} className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div role="group" aria-label={t('Show')} className="flex flex-wrap gap-2">
-            {FILTERS.map((item) => (
-              <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}
-                className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${filter === item.id
-                  ? 'border-brand-border bg-brand text-white' : 'border-line text-body hover:bg-brand-soft'}`}>
-                {t(item.label)}
-              </button>
-            ))}
-          </div>
-          <SearchInput value={search} onChange={setSearch} placeholder={t('Search files')} className="sm:w-60" />
-        </div>
-
+      <section aria-label={t('Files')} className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+        {files.length > 0 && <FilterBar list={list} placeholder="Search files" searchClassName="sm:w-60" summary={t`${shown.length} files`} />}
+        <div className="p-5">
         {loading && !data && <p className="py-8 text-center text-sm text-muted" role="status">{t('Loading files…')}</p>}
         {error && (
           <div className="rounded-xl bg-danger-soft p-4 text-sm text-danger" role="alert">
@@ -106,7 +86,7 @@ export function PortalFilesPage() {
                     </p>
                   </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2 sm:pl-0 pl-13">
+                  <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                     {file.kind === 'document' && <StatusBadge label={REVIEW_LABELS[file.status] || file.status} variant={file.status} />}
                     <SecondaryButton onClick={() => download(file)} aria-label={t`Download ${file.fileName}`}>
                       <Download size={15} aria-hidden="true" />{t('Download')}
@@ -123,6 +103,7 @@ export function PortalFilesPage() {
             })}
           </ul>
         )}
+        </div>
       </section>
 
       {/* Files and folders our team shared with the company (crm/drive.py), to open and download. */}

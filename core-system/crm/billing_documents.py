@@ -7,9 +7,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from . import files
+from . import files, signatures
 from .database import get_connection
 from .printing import PDF, cents as _cents, day, our_logo, print_pdf, templates
+
+# Invoices and receipts one PDF can hold; each takes a moment to print.
+MAX_DOCUMENTS = 30
 
 
 def company(client_id: str) -> dict | None:
@@ -44,7 +47,7 @@ def receipt_figures(invoice: dict, payment: dict) -> dict:
     return {"paidBefore": before / 100, "balanceAfter": after / 100, "balanceToday": _cents(invoice["balance"]) / 100}
 
 
-def render_html(invoice: dict, client: dict, payment: dict | None = None) -> str:
+def render_html(invoice: dict, client: dict, payment: dict | None = None, signature: dict | None = None) -> str:
     """The document as HTML: a receipt for ``payment``, otherwise the invoice."""
     from .repository import TZ
     now = datetime.now(TZ)
@@ -56,16 +59,18 @@ def render_html(invoice: dict, client: dict, payment: dict | None = None) -> str
         our_logo=our_logo(), company=client, invoice=invoice, payment=payment,
         allocations=[item for item in payment["allocations"] if _cents(item["amount"])] if receipt else [],
         figures=receipt_figures(invoice, payment) if receipt else None,
+        signature=signatures.printed(signature),
         today=day(now.date().isoformat()),
         generated=f"{day(now.date().isoformat())} at {now:%H:%M} (Cambodia time)",
     )
 
 
-def receipt_file(invoice: dict, payment: dict, client: dict) -> files.FileBody:
-    pdf = print_pdf(render_html(invoice, client, payment))
-    return files.FileBody(f"{payment['receiptNumber']}.pdf", content=pdf, content_type=PDF)
-
-
-def invoice_file(invoice: dict, client: dict) -> files.FileBody:
-    pdf = print_pdf(render_html(invoice, client))
-    return files.FileBody(f"{invoice['id']}.pdf", content=pdf, content_type=PDF)
+def documents_file(records: list[tuple], signature: dict | None = None) -> files.FileBody:
+    """One or several (invoice, payment or None, company) records as one PDF, each signed when ``signature`` is given."""
+    pdf = print_pdf(*(render_html(invoice, client, payment, signature) for invoice, payment, client in records))
+    invoice, payment, _ = records[0]
+    name = payment["receiptNumber"] if payment else invoice["id"]
+    if len(records) > 1:
+        from .repository import TZ
+        name = f"helot-billing-{datetime.now(TZ).date().isoformat()}"
+    return files.FileBody(f"{name}{'-signed' if signature else ''}.pdf", content=pdf, content_type=PDF)

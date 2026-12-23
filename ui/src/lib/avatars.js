@@ -17,7 +17,7 @@ function load(path) {
   return loaded.get(path);
 }
 
-export const isApiPicture = (src) => typeof src === 'string' && src.startsWith('/photos/');
+const isApiPicture = (src) => typeof src === 'string' && src.startsWith('/photos/');
 
 // The URL an <img> can show: a data: URL as is, an API path once its bytes have loaded.
 export function useAvatarSource(src) {

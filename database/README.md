@@ -12,7 +12,7 @@ From the repository root, with the local PostgreSQL stack running:
 docker compose exec -T db sh -ec 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' < database/seeds/preview.sql
 ```
 
-Use the seed only in a local preview or isolated test database. These example credentials are public.
+Use the seed only in a local preview or isolated test database. These example credentials are public. The four staff logins ask you to set up an authenticator app the first time (see [Two-step sign-in](../docs/user-guide.md#two-step-sign-in)).
 
 | Role | Email | Password |
 | --- | --- | --- |

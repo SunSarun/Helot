@@ -5,6 +5,9 @@ import { useCrm } from '../context/CrmContext';
 import { useLanguage } from '../locales/language';
 import { useWorkspaceData } from '../lib/useWorkspaceData';
 import { companyPeople, loginCounts } from '../lib/companyPeople';
+import FilterBar from '../components/ui/FilterBar';
+import { personFilters } from '../lib/listFilters';
+import { useListFilters } from '../lib/useListFilters';
 import { AvatarMonogram, PrimaryButton, SecondaryButton, StatusBadge } from '../components/ui/Primitives';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -25,6 +28,8 @@ export default function ClientUsersTab({ client }) {
     : client.contactPerson ? [{ id: `primary-${client.id}`, name: client.contactPerson, email: client.email, phone: client.phone, primary: true }] : [];
   const people = companyPeople(contacts, accounts);
   const counts = loginCounts(people);
+  const list = useListFilters(personFilters());
+  const shown = people.filter((person) => list.matches(person, [person.name, person.email, person.phone, person.jobTitle, person.account?.email]));
   // The login linked to the primary contact is the company admin in the portal.
   const withoutAdmin = activeRole.permissions.clientsEdit && accounts.length > 0 && !accounts.some((account) => account.companyAdmin && account.status !== 'Inactive');
   const stats = [
@@ -89,9 +94,11 @@ export default function ClientUsersTab({ client }) {
         <p className="rounded-xl bg-canvas p-4 text-sm text-muted">
           {t(canManageUsers ? 'No contacts or portal users yet. Invite a user to give this company portal access.' : 'No contacts or portal users yet.')}
         </p>
-      ) : (
+      ) : <>
+        <FilterBar list={list} placeholder="Search by name" searchClassName="sm:w-60" className="-mx-6 border-t px-6!" summary={t`${shown.length} results`} />
+        {!shown.length && <p className="py-8 text-center text-sm text-muted">{t('No matching records.')}</p>}
         <ul className="divide-y divide-line-soft" aria-label={t('Company users')}>
-          {people.map((person) => {
+          {shown.map((person) => {
             const { account } = person;
             const member = account && canManageUsers && users.find((item) => item.id === account.id);
             const signsInAs = account && person.isContact && account.email.toLocaleLowerCase() !== (person.email || '').toLocaleLowerCase();
@@ -123,7 +130,7 @@ export default function ClientUsersTab({ client }) {
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   {account && (member
-                    ? <StatusBadge label={account.status} actionLabel={t`Edit access for ${account.name}`} onClick={() => openModal('editMember', member)} />
+                    ? <StatusBadge label={account.status} actionLabel={t`Edit account of ${account.name}`} onClick={() => openModal('editMember', member)} />
                     : <StatusBadge label={account.status} />)}
                   {!account && !canInvite && <StatusBadge label="No login" />}
                   {canInvite && (
@@ -138,7 +145,7 @@ export default function ClientUsersTab({ client }) {
             );
           })}
         </ul>
-      )}
+      </>}
     </div>
   );
 }

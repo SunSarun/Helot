@@ -5,18 +5,11 @@ import { Modal, PrimaryButton, SecondaryButton, StatusBadge } from '../../compon
 import DeleteAction from '../../components/ui/DeleteAction';
 import { useCrm } from '../../context/CrmContext';
 import { dateLabel, timestampKey } from '../../lib/dates';
+import { REQUEST_LABELS } from '../../lib/portalRecords';
 import { useLanguage } from '../../locales/language';
 
 const fieldClass = 'w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm text-ink outline-none transition-all focus:border-brand-border/40 focus:bg-surface';
 const labelClass = 'mb-1.5 block text-xs font-semibold text-body';
-
-// What the customer sees for each request status.
-const STATUS_LABELS = {
-  Pending: 'Waiting for reply',
-  Approved: 'Approved',
-  Declined: 'Declined',
-  Cancelled: 'Cancelled',
-};
 
 function RequestDate({ value }) {
   const { formatDate } = useLanguage();
@@ -77,22 +70,24 @@ export function RequestServiceModal({ onClose }) {
   );
 }
 
-export function ServiceRequestList() {
+export function ServiceRequestList({ requests }) {
   const { t } = useLanguage();
-  const { serviceRequests = [], cancelServiceRequest, deleteServiceRequest, saving } = useCrm();
+  const { cancelServiceRequest, deleteServiceRequest, saving } = useCrm();
   return (
-    <SelectableList rows={serviceRequests} kind="requests" describe={r => t(r.serviceName) + ' · ' + t(r.status)}>
+    <SelectableList rows={requests} kind="requests" describe={r => t(r.serviceName) + ' · ' + t(r.status)}>
       <ul className="divide-y divide-line-soft">
-        {serviceRequests.map((item) => (
+        {requests.map((item) => (
           <li key={item.id} className="flex flex-col gap-2 py-3.5 first:pt-0 last:pb-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <RowCheck row={item} />
-              <div className="min-w-0">
-                <p className="font-semibold text-ink">{t(item.serviceName)}</p>
-                <p className="text-xs text-muted">{t('Requested')} <RequestDate value={item.requestedAt} /></p>
+              <div className="flex min-w-0 items-center gap-3">
+                <RowCheck row={item} />
+                <div className="min-w-0">
+                  <p className="font-semibold text-ink">{t(item.serviceName)}</p>
+                  <p className="text-xs text-muted">{t('Requested')} <RequestDate value={item.requestedAt} /></p>
+                </div>
               </div>
               <div className="flex items-center gap-2">
-                <StatusBadge label={STATUS_LABELS[item.status] || item.status} variant={item.status} />
+                <StatusBadge label={REQUEST_LABELS[item.status] || item.status} variant={item.status} />
                 {item.status === 'Pending' && (
                   <SecondaryButton onClick={() => cancelServiceRequest(item.id)} disabled={saving}
                     aria-label={t`Cancel request for ${t(item.serviceName)}`}>{t('Cancel request')}</SecondaryButton>

@@ -5,6 +5,9 @@ server {
     root /usr/share/nginx/html;
     index index.html;
 
+    # A share link's address carries its access token, so addresses are not logged.
+    access_log off;
+
     # Large files stream here (up to 1 GiB). nginx stores the whole body first, so the API
     # receives it quickly and a slow connection never holds an API worker.
     location = /api/uploads {
@@ -27,9 +30,9 @@ server {
         proxy_read_timeout 300s;
     }
 
-    # A shared receipt's address carries its access token: keep it out of search engines and
-    # out of Referer headers. The page is the app itself (pages/SharedReceiptPage.jsx).
-    location ^~ /receipt/ {
+    # A shared invoice's, receipt's or file's address carries its access token: keep it out of search engines
+    # and out of Referer headers. The page is the app itself (pages/SharedDocumentPage.jsx).
+    location ~ ^/(invoice|receipt|file)/ {
         add_header Content-Security-Policy "frame-ancestors 'self' https://web.telegram.org" always;
         add_header X-Robots-Tag "noindex, nofollow" always;
         add_header Referrer-Policy "no-referrer" always;

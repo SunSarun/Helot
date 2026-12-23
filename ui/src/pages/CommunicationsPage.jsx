@@ -12,11 +12,13 @@ import {
   SecondaryButton,
   KpiCard,
   KpiRow,
-  SearchInput,
   StatusBadge,
   AvatarMonogram,
   Modal,
 } from '../components/ui/Primitives';
+import FilterBar from '../components/ui/FilterBar';
+import { useListFilters, withoutParams } from '../lib/useListFilters';
+import { noteFilters } from '../lib/listFilters';
 // The messengers load with the page, so switching tabs never waits for a download or flashes "Loading messages…".
 import TelegramChat from './TelegramChat';
 import PortalMessagesPage from './portal/PortalMessagesPage';
@@ -70,13 +72,16 @@ function InteractionLog() {
   const { t, formatDate } = useLanguage();
   const { communications, completeFollowUp, setFollowUpReminder, deleteRecord, activeRole, clients } = useCrm();
   const logos = new Map(clients.map((client) => [client.id, client.logo]));
-  const [search, setSearch] = useState('');
   const [params, setParams] = useSearchParams();
   const [selectedId, setSelectedId] = useState(params.get('record'));
   const selectedComm = communications.find(({ id }) => id === selectedId);
   const closeInteraction = () => {
     setSelectedId(null);
-    if (params.has('record')) setParams({ view: 'log' }, { replace: true });
+    if (params.has('record')) {
+      const next = withoutParams('record');
+      next.set('view', 'log');
+      setParams(next, { replace: true });
+    }
   };
 
   const kpis = useMemo(() => {
@@ -89,17 +94,11 @@ function InteractionLog() {
     return { total, followUpsDue, awaiting, overdueFollowUps };
   }, [communications]);
 
-  const filteredComms = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return communications.filter(
-      (c) =>
-        !q ||
-        c.clientName.toLowerCase().includes(q) ||
-        c.summary.toLowerCase().includes(q) ||
-        c.employee.toLowerCase().includes(q)
+  const list = useListFilters(noteFilters(communications));
+  const filteredComms = communications
+    .filter((c) => list.matches(c, [c.clientName, c.summary, c.employee]))
     // Newest first.
-    ).sort((left, right) => (dateKey(right.date) || '').localeCompare(dateKey(left.date) || ''));
-  }, [communications, search]);
+    .sort((left, right) => (dateKey(right.date) || '').localeCompare(dateKey(left.date) || ''));
 
   const followUpSchedule = useMemo(() => {
     return communications
@@ -159,20 +158,13 @@ function InteractionLog() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Recent Interactions */}
         <div className="lg:col-span-7 overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-line px-5 py-4">
-            <div>
-              <h2 className="text-base font-semibold text-ink">{t("Recent interactions")}</h2>
-              <p className="text-[13px] text-muted mt-0.5">
-                {t("Communication history across client accounts")}
-              </p>
-            </div>
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder={t("Search interactions")}
-              className="sm:w-56"
-            />
+          <div className="border-b border-line px-5 py-4">
+            <h2 className="text-base font-semibold text-ink">{t("Recent interactions")}</h2>
+            <p className="text-[13px] text-muted mt-0.5">
+              {t("Communication history across client accounts")}
+            </p>
           </div>
+          <FilterBar list={list} placeholder="Search interactions" searchClassName="sm:w-56" summary={t`${filteredComms.length} notes`} />
 
           <SelectableList rows={filteredComms} kind="communications" describe={r => r.clientName + ' · ' + r.summary}>
             <div className="divide-y divide-line-soft">

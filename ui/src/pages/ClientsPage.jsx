@@ -1,64 +1,47 @@
 import SelectableList, { RowCheck, SelectAllCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
-import { useState, useMemo } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useCrm } from '../context/CrmContext';
 import {
   PageHeader,
   PrimaryButton,
-  SearchInput,
-  FilterSelect,
   StatusBadge,
   AvatarMonogram,
   Card,
-  Toolbar,
   Pagination,
   PAGE_SIZE,
 } from '../components/ui/Primitives';
 import RowMenu from '../components/ui/RowMenu';
 import TransferMenu from '../components/transfer/TransferMenu';
+import FilterBar from '../components/ui/FilterBar';
+import { useListFilters } from '../lib/useListFilters';
+import { clientFilters } from '../lib/listFilters';
 
 const menuItem = 'w-full px-3.5 py-2 text-left text-xs font-medium text-ink hover:bg-canvas cursor-pointer';
 
 export default function ClientsPage() {
   const { t, formatDate } = useLanguage();
   const navigate = useNavigate();
-  const { clients, engagements, services, activeRole, openModal, updateClient, profileRequests } = useCrm();
+  const crm = useCrm();
+  const { clients, activeRole, openModal, updateClient, profileRequests } = crm;
   // Companies waiting for someone to review a change they asked for in the portal.
   const changeRequested = new Set(profileRequests.map((item) => item.clientId));
 
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [serviceFilter, setServiceFilter] = useState('ALL');
-  const [page, setPage] = useState(1);
+  const [params] = useSearchParams();
+  const list = useListFilters(clientFilters(crm));
+  // Lets the client's page lead back to this same list.
+  const backState = { clientList: params.size ? `?${params}` : '' };
+  const openClient = (client) => navigate(`/clients/${client.id}`, { state: backState });
   const permissions = activeRole.permissions;
   // Without edit or service rights the menu would only repeat the row link.
   const hasRowActions = permissions.clientsEdit || permissions.contractsManage;
-  const serviceNames = [...new Set([...services.map((s) => s.shortName), ...clients.map((client) => client.primaryService)].filter(Boolean))];
 
-  const filteredClients = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return clients.filter((c) => {
-      const matchesSearch =
-        !q ||
-        c.companyName.toLowerCase().includes(q) ||
-        c.id.toLowerCase().includes(q) ||
-        c.code.toLowerCase().includes(q) ||
-        c.contactPerson.toLowerCase().includes(q) ||
-        c.phone.toLowerCase().includes(q);
-
-      const matchesStatus = statusFilter === 'ALL' || c.status === statusFilter;
-      const matchesService =
-        serviceFilter === 'ALL' ||
-        c.primaryService.toLowerCase() === serviceFilter.toLowerCase() ||
-        engagements.some((engagement) => engagement.clientId === c.id && engagement.serviceShort === serviceFilter);
-
-      return matchesSearch && matchesStatus && matchesService;
-    }).sort((left, right) => left.companyName.localeCompare(right.companyName));
-  }, [clients, engagements, search, statusFilter, serviceFilter]);
+  const filteredClients = clients
+    .filter((c) => list.matches(c, [c.companyName, c.id, c.code, c.contactPerson, c.phone]))
+    .sort((left, right) => left.companyName.localeCompare(right.companyName));
 
   const totalPages = Math.max(1, Math.ceil(filteredClients.length / PAGE_SIZE));
-  const currentPage = Math.min(page, totalPages);
+  const currentPage = Math.min(list.page, totalPages);
   const paginatedClients = filteredClients.slice(
     (currentPage - 1) * PAGE_SIZE,
     currentPage * PAGE_SIZE
@@ -79,43 +62,7 @@ export default function ClientsPage() {
       />
 
       <Card className="overflow-hidden">
-        <Toolbar summary={t`${filteredClients.length} clients`}>
-          <SearchInput
-            value={search}
-            onChange={(val) => {
-              setSearch(val);
-              setPage(1);
-            }}
-            placeholder={t("Search by company, ID, or contact...")}
-            className="sm:w-80"
-          />
-          <FilterSelect
-            value={statusFilter}
-            onChange={(val) => {
-              setStatusFilter(val);
-              setPage(1);
-            }}
-            options={[
-              { value: 'ALL', label: 'All statuses' },
-              { value: 'Active', label: 'Active' },
-              { value: 'Pending', label: 'Pending' },
-              { value: 'Inactive', label: 'Inactive' },
-            ]}
-            className="sm:w-40"
-          />
-          <FilterSelect
-            value={serviceFilter}
-            onChange={(val) => {
-              setServiceFilter(val);
-              setPage(1);
-            }}
-            options={[
-              { value: 'ALL', label: 'All services' },
-              ...serviceNames.map((name) => ({ value: name, label: name })),
-            ]}
-            className="sm:w-48"
-          />
-        </Toolbar>
+        <FilterBar list={list} placeholder="Search by company, ID, or contact..." searchClassName="sm:w-80" summary={t`${filteredClients.length} clients`} />
 
         <SelectableList rows={filteredClients} kind="clients" describe={r => r.companyName + ' · ' + r.code}>
           <div className="overflow-x-auto">
@@ -143,7 +90,7 @@ export default function ClientsPage() {
                   paginatedClients.map((client) => (
                     <tr
                       key={client.id}
-                      onClick={() => navigate(`/clients/${client.id}`)}
+                      onClick={() => openClient(client)}
                       className="group cursor-pointer"
                     >
                       <td className="cell-check"><RowCheck row={client} /></td>
@@ -158,7 +105,7 @@ export default function ClientsPage() {
                           />
                           <div className="min-w-0">
                             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-ink group-hover:text-brand-text transition-colors">
-                              <Link to={`/clients/${client.id}`} onClick={(event) => event.stopPropagation()} className="hover:underline">{client.companyName}</Link>
+                              <Link to={`/clients/${client.id}`} state={backState} onClick={(event) => event.stopPropagation()} className="hover:underline">{client.companyName}</Link>
                               {changeRequested.has(client.id) && <StatusBadge label="Update requested" variant="Pending" />}
                             </p>
                             <p className="text-xs text-muted tabular-nums">{client.code}</p>
@@ -175,7 +122,7 @@ export default function ClientsPage() {
                       <td className="hidden xl:table-cell whitespace-nowrap">{formatDate(client.lastActivity)}</td>
                       {hasRowActions && <td className="cell-actions" onClick={(e) => e.stopPropagation()}>
                         <RowMenu label={t`Actions for ${client.companyName}`}>
-                          <button type="button" onClick={() => navigate(`/clients/${client.id}`)} className={menuItem}>
+                          <button type="button" onClick={() => openClient(client)} className={menuItem}>
                             {t("Open")}
                           </button>
                           {permissions.clientsEdit && (
@@ -204,7 +151,7 @@ export default function ClientsPage() {
             </table>
           </div>
         </SelectableList>
-        <Pagination page={currentPage} pageSize={PAGE_SIZE} total={filteredClients.length} onChange={setPage} />
+        <Pagination page={currentPage} pageSize={PAGE_SIZE} total={filteredClients.length} onChange={list.setPage} />
       </Card>
     </div>
   );

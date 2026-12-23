@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import re
 from uuid import uuid4
 
-from . import files, photos
+from . import files, photos, telegram_alerts
 from .database import get_connection, lock_writes
 from .access import ROLE_PERMISSIONS, USER, allows
 from .repository import _attachment, _record_activity, _token_hash
@@ -235,10 +235,14 @@ def read_thread(thread_id, client_ids, before, user_id):
         row = _visible_thread(conn, thread_id, client_ids)
         if row is None:
             return None
-        return {
+        waiting = telegram_alerts.waiting(conn, user_id, thread_id)
+        result = {
             "thread": _thread(row), **_read_messages(conn, thread_id, before, user_id=user_id),
             "draft": _read_draft(conn, thread_id, user_id, False),
         }
+    if waiting:
+        telegram_alerts.seen(user_id, thread_id)
+    return result
 
 
 def save_draft(thread_id, client_ids, payload, user):
@@ -285,10 +289,18 @@ def send_message(thread_id, client_ids, payload, user):
         row = _visible_thread(conn, thread_id, client_ids, lock=True)
         if row is None:
             return None
-        return _store_message(conn, thread_id, payload, user, blocked=ENDED if row["archived_at"] else "")
+        def alert():
+            if user["role"] == USER:
+                telegram_alerts.staff(conn, "communicationsManage", row["client_id"], "client_message", f"/communications?thread={thread_id}",
+                                      topic=thread_id, name=user["name"], client=row["company_name"])
+            else:
+                telegram_alerts.company(conn, row["client_id"], "message", f"/portal/messages?thread={thread_id}",
+                                        topic=thread_id, name=user["name"])
+        return _store_message(conn, thread_id, payload, user, blocked=ENDED if row["archived_at"] else "", alert=alert)
 
 
-def _store_message(conn, thread_id, payload, user, *, internal=False, blocked=""):
+def _store_message(conn, thread_id, payload, user, *, alert, internal=False, blocked=""):
+    """Save a message once per request ID. ``alert`` tells the other side when it is new."""
     body = payload.get("body", "").strip()
     if len(body) > 5000 or "\x00" in body:
         raise ValueError("Use up to 5,000 characters per message.")
@@ -322,6 +334,7 @@ def _store_message(conn, thread_id, payload, user, *, internal=False, blocked=""
     """, (message_id, thread_id, user["name"], sender, body, _timestamp(), name, key, size, *(() if internal else (user["id"],))))
     if reply_to:
         conn.execute(f"INSERT INTO {replies} (message_id, reply_to_id) VALUES (?, ?)", (message_id, reply_to))
+    alert()
     # Sending replaces the sender's saved draft for this conversation.
     conn.execute(f"DELETE FROM {drafts} WHERE user_id = ? AND thread_id = ?", (user["id"], thread_id))
     return _message(conn.execute(select, (message_id,)).fetchone(), viewer, user["id"])
@@ -486,11 +499,16 @@ def _staff_thread_row(conn, thread_id, user_id, *, lock=False):
 def read_staff_thread(thread_id, user_id, before, company=None):
     with get_connection(snapshot=True) as conn:
         row = _staff_thread_row(conn, thread_id, user_id)
-        if row:
-            return {
-                "thread": _staff_thread(row, company), **_read_messages(conn, thread_id, before, viewer=user_id),
-                "draft": _read_draft(conn, thread_id, user_id, True),
-            }
+        if not row:
+            return None
+        waiting = telegram_alerts.waiting(conn, user_id, thread_id)
+        result = {
+            "thread": _staff_thread(row, company), **_read_messages(conn, thread_id, before, viewer=user_id),
+            "draft": _read_draft(conn, thread_id, user_id, True),
+        }
+    if waiting:
+        telegram_alerts.seen(user_id, thread_id)
+    return result
 
 
 def save_staff_draft(thread_id, payload, user):
@@ -505,7 +523,9 @@ def send_staff_message(thread_id, payload, user, company=None):
         if row:
             unavailable = "This team member is no longer available." if company is None else "This colleague is no longer available."
             blocked = ENDED if row["archived_at"] else "" if _staff_thread(row, company)["canSend"] else unavailable
-            return _store_message(conn, thread_id, payload, user, internal=True, blocked=blocked)
+            path = "/communications?view=internal" if company is None else "/portal/messages?view=colleagues"
+            return _store_message(conn, thread_id, payload, user, internal=True, blocked=blocked, alert=lambda: telegram_alerts.person(
+                conn, row["peer_id"], "message", f"{path}&thread={thread_id}", topic=thread_id, name=user["name"]))
 
 
 def get_staff_attachment(thread_id, message_id, user_id):

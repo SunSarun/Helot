@@ -16,6 +16,7 @@ Under Compose these come from the project-root `.env` (all settings are listed i
 | `HELOT_SECURE_COOKIE` | Set to `1` when serving behind HTTPS. Telegram Mini App sessions then also work inside Telegram Web |
 | `HELOT_TELEGRAM_BOT_TOKEN` | Optional bot token fallback. Administrators normally paste the token in Settings |
 | `HELOT_TELEGRAM_TOKEN_FILE` | Where a token saved in Settings is stored (owner-only file) |
+| `HELOT_TWO_STEP_KEY_FILE` | Where the key for two-step sign-in codes is stored (owner-only file, created on first use). Back it up with the database |
 | `HELOT_STALWART_SMTP_HOST`, `HELOT_STALWART_SMTP_PORT`, `HELOT_STALWART_SMTP_SECURITY` | Stalwart SMTP endpoint for Email campaigns. Defaults: `stalwart`, `465`, `tls` |
 | `HELOT_STALWART_SMTP_PASSWORD` | Password of the CRM's Stalwart mailbox |
 | `HELOT_STALWART_SMTP_CA_PEM` | Optional CA certificate (PEM) for a privately signed Stalwart certificate |

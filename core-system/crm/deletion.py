@@ -9,7 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from .database import get_connection, lock_writes
-from .repository import _record_activity
+from .repository import _record_activity, end_sessions
 
 # module -> (table, column that names the record, noun used in the activity log)
 STAFF_RECORDS = {
@@ -54,7 +54,7 @@ def delete_user(user_id: str, actor: str) -> bool:
             "UPDATE users SET deleted_at = ?, deleted_by = ?, status = 'Inactive' WHERE id = ?",
             (_now(), actor, user_id),
         )
-        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        end_sessions(conn, user_id)
         conn.execute("DELETE FROM invitations WHERE user_id = ?", (user_id,))
         _record_activity(conn, actor, "deleted a user account", row["name"])
         return True

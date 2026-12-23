@@ -15,7 +15,7 @@ from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
-from . import files
+from . import files, signatures
 from .printing import PDF, our_logo, print_pdf, templates
 
 # Export kinds (ui/src/lib/dataTransfer.js) and the file name each one gets.
@@ -292,20 +292,22 @@ def layout(sections: list[dict]) -> dict:
     return {"landscape": landscape, "size": size, "padding": _padding(size) / 2}
 
 
-def render_html(document: dict) -> str:
+def render_html(document: dict, signature: dict | None = None) -> str:
     sections = document["sections"]
     shape = layout(sections)
     printed = [{**section, "columns": [{**column, "header": _breakable(column["header"])} for column in section["columns"]],
                 "rows": [[_breakable(cell) for cell in row] for row in section["rows"]]} for section in sections]
     return templates().get_template("export.html").render(
         our_logo=our_logo(), language=document["language"], title=document["title"],
-        subtitle=document["subtitle"], sections=printed, **shape,
+        subtitle=document["subtitle"], sections=printed,
+        signature=signatures.printed(signature, document["language"]), **shape,
     )
 
 
-def export_pdf(payload) -> files.FileBody:
-    """The PDF of the requested table, named like the Excel and CSV exports."""
+def export_pdf(payload, user: dict) -> files.FileBody:
+    """The PDF of the requested table, named like the Excel and CSV exports, signed by ``user`` when asked."""
     from .repository import TZ
     document = checked(payload)
-    name = f"helot-{KINDS[document['kind']]}-{datetime.now(TZ).date().isoformat()}.pdf"
-    return files.FileBody(name, content=print_pdf(render_html(document)), content_type=PDF)
+    signature = signatures.sign(user, payload.get("signature"))
+    name = f"helot-{KINDS[document['kind']]}-{datetime.now(TZ).date().isoformat()}{'-signed' if signature else ''}.pdf"
+    return files.FileBody(name, content=print_pdf(render_html(document, signature)), content_type=PDF)

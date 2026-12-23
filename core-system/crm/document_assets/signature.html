@@ -1,0 +1,12 @@
+{#- A signature at the end of a PDF (crm/signatures.py). The page that includes it gives it a place and a width. -#}
+<div style="font-size: 8.5pt; line-height: 1.4;">
+  <div style="height: 20mm; text-align: center;"><img src="{{ signature.image }}" alt="{{ signature.by }} {{ signature.name }}" style="max-width: 66mm; max-height: 18mm;"></div>
+  <div style="border-top: 0.8pt solid #401457; padding-top: 1.5mm;">
+    <div style="color: #655D6B;">{{ signature.by }}</div>
+    <div style="font-size: 10.5pt; font-weight: bold; overflow-wrap: anywhere;">{{ signature.name }}</div>
+    {% if signature.title %}<div style="overflow-wrap: anywhere;">{{ signature.title }}</div>{% endif %}
+    <div>Shalom Solution Co., Ltd</div>
+    <div style="color: #655D6B;">{{ signature.on }}</div>
+    {% if signature.changed %}<div style="color: #734212;">{{ signature.changed }}</div>{% endif %}
+  </div>
+</div>

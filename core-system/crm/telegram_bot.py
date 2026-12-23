@@ -25,7 +25,7 @@ import zlib
 
 from psycopg import connect
 
-from . import database, telegram
+from . import access, database, telegram, telegram_alerts  # telegram_chat imports this module, so it loads where it is used
 from .database import get_connection, lock_writes
 
 LOGGER = logging.getLogger(__name__)
@@ -113,10 +113,17 @@ def _link(conn, chat_id, contact_id):
     )
 
 
-def mark_stopped(chat_id, conn=None):
-    """Stop delivery to a chat after /stop, a block, or a send that Telegram refused."""
+def mark_stopped(chat_id, conn=None, *, kind="blocked", at=None, request_id=""):
+    """Stop delivery to a chat after /stop (kind "stopped"), a block, or a send that Telegram refused.
+    The first of these also marks the end of the conversation."""
+    from . import telegram_chat
+
     def stop(connection):
         timestamp = _now()
+        if connection.execute(
+            "SELECT 1 FROM telegram_subscribers WHERE chat_id = ? AND status = 'Active' FOR UPDATE", (chat_id,),
+        ).fetchone():
+            telegram_chat.record(connection, chat_id, kind, at=at, request_id=request_id)
         connection.execute(
             "UPDATE telegram_subscribers SET status = 'Stopped', updated_at = ? WHERE chat_id = ?",
             (timestamp, chat_id),
@@ -127,6 +134,7 @@ def mark_stopped(chat_id, conn=None):
             "UPDATE campaign_recipients SET telegram_chat_id = '' WHERE telegram_chat_id = ? AND status = 'Pending'",
             (chat_id,),
         )
+        telegram_alerts.switch_chat(connection, chat_id, False)
     if conn is not None:
         stop(conn)
     else:
@@ -192,16 +200,36 @@ def _contact_name(conn, contact_id):
 
 
 def _handle_message(conn, message, replies, update_id):
+    from . import telegram_chat
     chat = message.get("chat") if isinstance(message.get("chat"), dict) else {}
     sender = message.get("from") if isinstance(message.get("from"), dict) else {}
     if chat.get("type") != "private" or type(chat.get("id")) is not int or sender.get("is_bot"):
         return
     chat_id = str(chat["id"])
     text = message.get("text") if isinstance(message.get("text"), str) else ""
+    account = telegram_alerts.chat_account(conn, chat_id)
+    subscribed = conn.execute("SELECT status FROM telegram_subscribers WHERE chat_id = ?", (chat_id,)).fetchone()
+    active = bool(subscribed) and subscribed["status"] == "Active"
+    # Where this message goes in the conversation. Repeating /start or /stop changes nothing, so it is only text.
+    entry = {"at": message.get("date"), "request_id": str(update_id)}
+    # Staff use the bot for notifications only: they are not client contacts to match or list as subscribers.
+    staff_only = account and access.allows(account["role"], "internalChat") and not subscribed
 
-    if start := START.fullmatch(text):
+    start = START.fullmatch(text)
+    token = start[1] if start else None
+    connected = telegram_alerts.accept_link(conn, token, chat_id, _sender_fields(sender)["display_name"]) if token else None
+    invited = _contact_by_invite(conn, token) if token and not connected else None
+    if connected:
+        telegram_chat.record(conn, chat_id, "text", "/start", **entry)
+        replies.append({"chat_id": chat_id, "text": connected})
+    elif start and staff_only and not invited:
+        # Also when they open their own connect link again: it is used up, but they are still connected.
+        telegram_alerts.switch_chat(conn, chat_id, True)
+        replies.append({"chat_id": chat_id, "text": telegram_alerts.text("turned_on", account["language"])})
+    elif start:
+        telegram_alerts.switch_chat(conn, chat_id, True)
         subscriber = _upsert_subscriber(conn, chat_id, sender, activate=True)
-        contact_id = _contact_by_invite(conn, start[1]) if start[1] else None
+        contact_id = invited
         if not contact_id and not subscriber["contact_id"]:
             contact_id = _contact_by_username(conn, subscriber["username"])
         if not _claimable(conn, contact_id, chat_id):
@@ -209,18 +237,23 @@ def _handle_message(conn, message, replies, update_id):
         if contact_id:
             _link(conn, chat_id, contact_id)
         linked = contact_id or subscriber["contact_id"]
+        telegram_chat.record(conn, chat_id, "text" if active else "start", "/start" if active else "", **entry)
         if linked:
             name = _contact_name(conn, linked) or subscriber["display_name"] or "there"
             replies.append({"chat_id": chat_id, "text": WELCOME_LINKED.format(name=name), "reply_markup": {"remove_keyboard": True}})
         else:
             replies.append({"chat_id": chat_id, "text": WELCOME_UNLINKED, "reply_markup": SHARE_PHONE_KEYBOARD})
     elif STOP.fullmatch(text):
-        _upsert_subscriber(conn, chat_id, sender, activate=False)
-        mark_stopped(chat_id, conn)
+        if not staff_only:
+            _upsert_subscriber(conn, chat_id, sender, activate=False)
+        if subscribed and not active:
+            telegram_chat.record(conn, chat_id, "text", "/stop", **entry)
+        mark_stopped(chat_id, conn, kind="stopped", **entry)
         replies.append({"chat_id": chat_id, "text": STOPPED, "reply_markup": {"remove_keyboard": True}})
     elif isinstance(message.get("contact"), dict):
         shared = message["contact"]
         if shared.get("user_id") != sender.get("id") or not isinstance(shared.get("phone_number"), str):
+            telegram_chat.record(conn, chat_id, "contact", **entry)
             replies.append({"chat_id": chat_id, "text": PHONE_NOT_OWN})
             return
         subscriber = _upsert_subscriber(conn, chat_id, sender, activate=True)
@@ -232,20 +265,22 @@ def _handle_message(conn, message, replies, update_id):
             contact_id = None
         if contact_id and not subscriber["contact_id"]:
             _link(conn, chat_id, contact_id)
+        if not active:
+            telegram_chat.record(conn, chat_id, "start", at=entry["at"], request_id=f"{update_id}-start")
+        telegram_chat.record(conn, chat_id, "phone", phone, **entry)
         replies.append({
             "chat_id": chat_id, "text": PHONE_LINKED if contact_id else PHONE_UNMATCHED,
             "reply_markup": {"remove_keyboard": True},
         })
-    elif message.get("text") or message.get("caption"):
-        from . import telegram_chat
+    else:
         telegram_chat.receive(conn, chat_id, message, update_id)
 
 
-def _handle_membership(conn, change):
+def _handle_membership(conn, change, update_id):
     chat = change.get("chat") if isinstance(change.get("chat"), dict) else {}
     new = change.get("new_chat_member") if isinstance(change.get("new_chat_member"), dict) else {}
     if chat.get("type") == "private" and type(chat.get("id")) is int and new.get("status") == "kicked":
-        mark_stopped(str(chat["id"]), conn)
+        mark_stopped(str(chat["id"]), conn, at=change.get("date"), request_id=str(update_id))
 
 
 def process_updates(conn, updates):
@@ -255,7 +290,7 @@ def process_updates(conn, updates):
         if isinstance(update.get("message"), dict):
             _handle_message(conn, update["message"], replies, update.get("update_id"))
         elif isinstance(update.get("my_chat_member"), dict):
-            _handle_membership(conn, update["my_chat_member"])
+            _handle_membership(conn, update["my_chat_member"], update.get("update_id"))
     return replies
 
 
@@ -304,6 +339,7 @@ def _bot_id(token):
 
 def sync_once(token, timeout=0):
     """Read and apply one batch of updates. Returns the number of updates applied."""
+    from . import telegram_chat
     with get_connection() as conn:
         state = _state(conn)
     if state["bot_id"] != _bot_id(token):
@@ -334,11 +370,15 @@ def sync_once(token, timeout=0):
         )
     # Replies go out after the commit, so a failed reply never replays an update.
     for reply in replies:
+        outcome = "Sent"
         try:
             telegram.call(token, "sendMessage", reply)
         except telegram.TelegramError as error:
+            outcome = "Unknown" if error.kind == "unavailable" else "Failed"
             if error.kind == "blocked":
                 mark_stopped(reply["chat_id"])
+        with get_connection() as conn:
+            telegram_chat.record(conn, reply["chat_id"], "bot", reply["text"], status=outcome)
     return len(fresh)
 
 
@@ -502,10 +542,8 @@ def link_subscriber(chat_id, payload, clients):
     return list_subscribers(clients)
 
 
-def invite_link(payload, clients):
-    contact_id = payload.get("contactId")
-    if not isinstance(contact_id, str):
-        raise ValueError("Choose a contact to invite.")
+def bot_username():
+    """The bot's username for t.me links, asked from Telegram when it is not known yet."""
     token = telegram.current_token()
     if not token:
         raise ValueError("Save and verify the Telegram bot token in Settings first.")
@@ -516,14 +554,22 @@ def invite_link(payload, clients):
             _identify(token)
         except telegram.TelegramError as error:
             raise ValueError(ERROR_MESSAGES.get(error.kind, ERROR_MESSAGES["unavailable"])) from None
+        with get_connection() as conn:
+            state = _state(conn)
+    if state["bot_id"] != _bot_id(token) or not state["bot_username"]:
+        raise ValueError("Give the Telegram bot a username in BotFather, then try again.")
+    return state["bot_username"]
+
+
+def invite_link(payload, clients):
+    contact_id = payload.get("contactId")
+    if not isinstance(contact_id, str):
+        raise ValueError("Choose a contact to invite.")
+    username = bot_username()
     with get_connection() as conn:
         contact = _visible_contacts(conn, clients).get(contact_id)
         if not contact or contact["archived"]:
             return None
-        state = _state(conn)
-        username = state["bot_username"] if state["bot_id"] == _bot_id(token) else ""
-        if not username:
-            raise ValueError("Give the Telegram bot a username in BotFather, then try again.")
         invite = _invite_token(conn, contact_id)
     return {"link": f"https://t.me/{username}?start={invite}", "botUsername": username, "contactName": contact["name"]}
 

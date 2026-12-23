@@ -5,6 +5,8 @@ import { useLanguage } from '../../locales/language';
 import { EXPORTS, MAX_PDF_ROWS, exportFile, exportSheets, pdfRequest } from '../../lib/dataTransfer';
 import { dateLabel, todayKey } from '../../lib/dates';
 import { requestFile } from '../../lib/workspaceApi';
+import { signatureReady, signatureRequest } from '../../lib/signature';
+import SignatureField from '../billing/SignatureField';
 import { Modal, PrimaryButton, SecondaryButton, SearchInput } from '../ui/Primitives';
 
 // Rows listed at once; a search finds the rest. Select all and Clear act on every match.
@@ -46,6 +48,7 @@ export default function ExportDialog({ kind, data, note, format: initialFormat =
   const [sheet, setSheet] = useState(initialSheet || spec.sheets[0].name);
   const [chosen, setChosen] = useState(() => new Set(records.map(identify)));
   const [columns, setColumns] = useState(() => Object.fromEntries(spec.sheets.map((item) => [item.name, new Set(item.columns.map((column) => column.header))])));
+  const [signature, setSignature] = useState(null);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
@@ -83,6 +86,7 @@ export default function ExportDialog({ kind, data, note, format: initialFormat =
   else if (!shownSheets.some((item) => columns[item.name].size)) blocked = 'Choose at least one column.';
   else if (!total) blocked = 'There is nothing to export with these choices.';
   else if (format === 'pdf' && total > MAX_PDF_ROWS) blocked = 'A PDF can hold up to 1,000 rows. Choose fewer rows, or export to Excel.';
+  else if (format === 'pdf' && !signatureReady(signature)) blocked = 'Sign in the box first.';
 
   const change = (update) => {
     setProblem('');
@@ -116,11 +120,13 @@ export default function ExportDialog({ kind, data, note, format: initialFormat =
     try {
       const { downloadBlob } = await import('../../lib/spreadsheet');
       if (format === 'pdf') {
-        const request = pdfRequest(kind, picked, { columns }, { t, language, formatDate, author: activeUser?.name || '' });
+        const request = {
+          ...pdfRequest(kind, picked, { columns }, { t, language, formatDate, author: activeUser?.name || '' }), ...signatureRequest(signature),
+        };
         if (new Blob([JSON.stringify(request)]).size > MAX_REQUEST_BYTES) {
           throw Object.assign(new Error('This export is too large for a PDF. Choose fewer rows or columns, or export to Excel.'), { status: 413 });
         }
-        const name = `helot-${spec.file}-${todayKey()}.pdf`;
+        const name = `helot-${spec.file}-${todayKey()}${signature ? '-signed' : ''}.pdf`;
         downloadBlob(await requestFile('/exports/pdf', request), name);
         notify(t`Exported ${total} rows to ${name}.`);
       } else {
@@ -247,6 +253,8 @@ export default function ExportDialog({ kind, data, note, format: initialFormat =
             </p>
           )}
         </section>
+
+        {format === 'pdf' && <SignatureField signature={signature} onChange={setSignature} disabled={busy} />}
 
         {problem && (
           <p role="alert" className="flex items-start gap-2 rounded-xl border border-danger-line bg-danger-soft px-3.5 py-2.5 text-sm text-danger">

@@ -8,18 +8,18 @@ import RowMenu from '../components/ui/RowMenu';
 import { FileName, UploadField } from '../components/ui/UploadProgress';
 import { useCrm } from '../context/CrmContext';
 import { dueWithin } from '../lib/dates';
+import FilterBar from '../components/ui/FilterBar';
+import { useListFilters, withoutParams } from '../lib/useListFilters';
+import { documentFilters } from '../lib/listFilters';
 import {
   PageHeader,
   PrimaryButton,
   SecondaryButton,
   KpiCard,
   KpiRow,
-  SearchInput,
-  FilterSelect,
   StatusBadge,
   Modal,
   Card,
-  Toolbar,
   Pagination,
   PAGE_SIZE,
 } from '../components/ui/Primitives';
@@ -30,20 +30,14 @@ const STATUS_ORDER = { Missing: 0, Pending: 1, Received: 2 };
 export default function DocumentsPage() {
   const { t, formatDate } = useLanguage();
   const navigate = useNavigate();
-  const { documents, services, openModal, updateDocument, downloadDocument, deleteRecord, activeRole, saving } = useCrm();
+  const { documents, openModal, updateDocument, downloadDocument, deleteRecord, activeRole, saving } = useCrm();
 
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [serviceFilter, setServiceFilter] = useState('ALL');
-  const [outstandingOnly, setOutstandingOnly] = useState(false);
-  const [page, setPage] = useState(1);
   const [params, setParams] = useSearchParams();
   const [inspectId, setInspectId] = useState(params.get('record'));
   const inspectDoc = documents.find(({ id }) => id === inspectId);
-  const serviceNames = [...new Set([...services.map((service) => service.shortName), ...documents.map((doc) => doc.serviceName)].filter(Boolean))];
   const closeDocument = () => {
     setInspectId(null);
-    if (params.has('record')) setParams({}, { replace: true });
+    if (params.has('record')) setParams(withoutParams('record'), { replace: true });
   };
 
   const kpis = useMemo(() => {
@@ -61,28 +55,15 @@ export default function DocumentsPage() {
     };
   }, [documents]);
 
-  const filteredDocs = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return documents.filter((d) => {
-      const matchesSearch =
-        !q ||
-        d.documentName.toLowerCase().includes(q) ||
-        d.clientName.toLowerCase().includes(q) ||
-        d.serviceName.toLowerCase().includes(q);
-      const matchesStatus = statusFilter === 'ALL' || d.status === statusFilter;
-      const matchesService =
-        serviceFilter === 'ALL' ||
-        d.serviceName.toLowerCase().includes(serviceFilter.toLowerCase());
-      const matchesOutstanding = !outstandingOnly || d.status !== 'Received';
-      return matchesSearch && matchesStatus && matchesService && matchesOutstanding;
-    }).sort((left, right) => left.clientName.localeCompare(right.clientName)
+  const list = useListFilters(documentFilters(documents));
+  const filteredDocs = documents
+    .filter((d) => list.matches(d, [d.documentName, d.clientName, d.serviceName, t(d.serviceName)]))
+    .sort((left, right) => left.clientName.localeCompare(right.clientName)
       || (STATUS_ORDER[left.status] ?? 3) - (STATUS_ORDER[right.status] ?? 3)
       || left.documentName.localeCompare(right.documentName));
-  }, [documents, search, statusFilter, serviceFilter, outstandingOnly]);
   const pages = Math.max(1, Math.ceil(filteredDocs.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pages);
+  const currentPage = Math.min(list.page, pages);
   const shownDocs = filteredDocs.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
-  const filter = (set) => (value) => { set(value); setPage(1); };
 
   return (
     <div className="space-y-6">
@@ -135,47 +116,7 @@ export default function DocumentsPage() {
       </KpiRow>
 
       <Card className="overflow-hidden">
-        <Toolbar summary={t`${filteredDocs.length} documents`}>
-          <SearchInput
-            value={search}
-            onChange={filter(setSearch)}
-            placeholder={t("Search document or client...")}
-            className="sm:w-72"
-          />
-          <FilterSelect
-            value={statusFilter}
-            onChange={filter(setStatusFilter)}
-            options={[
-              { value: 'ALL', label: 'All statuses' },
-              { value: 'Received', label: 'Received' },
-              { value: 'Pending', label: 'Pending' },
-              { value: 'Missing', label: 'Missing' },
-            ]}
-            className="sm:w-40"
-          />
-          <FilterSelect
-            value={serviceFilter}
-            onChange={filter(setServiceFilter)}
-            options={[
-              { value: 'ALL', label: 'All services' },
-              ...serviceNames.map((name) => ({ value: name, label: name })),
-            ]}
-            className="sm:w-48"
-          />
-          {/* Missing and pending documents: everything not received yet. */}
-          <button
-            type="button"
-            aria-pressed={outstandingOnly}
-            onClick={() => { setOutstandingOnly((prev) => !prev); setPage(1); }}
-            className={`h-10 rounded-lg border px-3.5 text-sm font-medium transition-colors cursor-pointer ${
-              outstandingOnly
-                ? 'border-brand-line bg-brand-soft text-brand-text'
-                : 'border-line bg-field text-body hover:border-line-strong'
-            }`}
-          >
-            {t("Outstanding only")}
-          </button>
-        </Toolbar>
+        <FilterBar list={list} placeholder="Search document or client..." summary={t`${filteredDocs.length} documents`} />
 
         <SelectableList rows={filteredDocs} kind="documents" describe={r => r.clientName + ' · ' + t(r.documentName)}>
           <div className="overflow-x-auto">
@@ -236,7 +177,7 @@ export default function DocumentsPage() {
                             {t("View")}
                           </button>
                           <RowMenu label={t`Actions for ${doc.documentName}`} className="p-1">
-                            {[['Received', 'Mark as Received', 'text-success'], ['Pending', 'Mark as Pending', 'text-warning'], ['Missing', 'Mark as Missing', 'text-danger']]
+                            {[['Received', 'Mark as received', 'text-success'], ['Pending', 'Mark as pending', 'text-warning'], ['Missing', 'Mark as missing', 'text-danger']]
                               .map(([status, label, tone]) => (
                                 <button key={status} type="button" onClick={() => updateDocument(doc.id, { status })}
                                   className={`w-full px-3.5 py-2 text-left text-xs font-medium hover:bg-canvas cursor-pointer ${tone}`}>
@@ -253,7 +194,7 @@ export default function DocumentsPage() {
             </table>
           </div>
         </SelectableList>
-        <Pagination page={currentPage} pageSize={PAGE_SIZE} total={filteredDocs.length} onChange={setPage} />
+        <Pagination page={currentPage} pageSize={PAGE_SIZE} total={filteredDocs.length} onChange={list.setPage} />
       </Card>
 
       {/* Document Inspector Modal */}

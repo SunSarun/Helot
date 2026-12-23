@@ -3,7 +3,7 @@
 import threading
 from contextlib import contextmanager
 
-from psycopg import Error, IntegrityError, connect
+from psycopg import DataError, Error, IntegrityError, connect
 from psycopg.rows import dict_row
 
 from .access import migrate_roles
@@ -11,6 +11,8 @@ from .config import CORE_DIR, DATABASE
 
 SQL_DIR = CORE_DIR.parent / "database"
 INTEGRITY_ERRORS = (IntegrityError,)
+# A value no column can hold, such as a NUL character or a number that is too large.
+VALUE_ERRORS = (DataError,)
 CONNECTION_ERRORS = (Error,)
 
 
@@ -84,13 +86,19 @@ def _apply_data_migrations(connection) -> None:
 
     A step that fails rolls back with its record, so the next start tries it again.
     """
-    from . import primary_contacts, repository  # the repository imports this module
+    from . import billing_files, primary_contacts, repository, telegram_alerts, telegram_chat  # the repository imports this module
 
     steps = {
         # Company admins: keep each existing company's primary contact login as its admin.
         "company-admins": primary_contacts.backfill_admins,
         # Palette tokens: stored avatar and badge colours move from hex classes to token names.
         "palette-tokens": repository.use_palette_tokens,
+        # Accounts already linked to the Telegram Mini App start with notifications on.
+        "telegram-alerts": telegram_alerts.start_for_linked_accounts,
+        # Invoices and receipts with a working share link are listed in Files.
+        "billing-files": billing_files.add_shared,
+        # Telegram conversations from before starts were recorded show when they began.
+        "telegram-starts": telegram_chat.mark_starts,
     }
     for name, step in steps.items():
         if connection.execute(

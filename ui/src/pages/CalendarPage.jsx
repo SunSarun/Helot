@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, ExternalLink, Landmark } from 'lucide-react';
 import { Link } from 'react-router';
-import { FilterSelect, PageHeader, StatusBadge } from '../components/ui/Primitives';
+import { MainFilters } from '../components/ui/FilterBar';
+import { PageHeader, StatusBadge } from '../components/ui/Primitives';
 import { useCrm } from '../context/CrmContext';
 import { dateKey, dateLabel, timestampKey, todayKey } from '../lib/dates';
+import { eventFilters } from '../lib/listFilters';
+import { useListFilters } from '../lib/useListFilters';
 import { useWorkspaceData } from '../lib/useWorkspaceData';
 import { useLanguage } from '../locales/language';
 
@@ -45,7 +48,7 @@ function monthGrid(month) {
 
 export default function CalendarPage() {
   const { language, t, formatDate } = useLanguage();
-  const { activeRole, engagements, documents, tasks, communications, invoices } = useCrm();
+  const { activeRole, clients, engagements, documents, tasks, communications, invoices } = useCrm();
   const permissions = activeRole.permissions;
   const { data, error, reload } = useWorkspaceData(permissions.reservationsManage ? '/reservations' : null);
   const taxCalendar = useWorkspaceData('/calendar/tax-deadlines');
@@ -53,15 +56,12 @@ export default function CalendarPage() {
   const [month, setMonth] = useState(() => today.slice(0, 7));
   const [selected, setSelected] = useState('');
   const [showAll, setShowAll] = useState(false);
-  const [kind, setKind] = useState('');
   const [showCompleted, setShowCompleted] = useState(true);
   const [showGovernment, setShowGovernment] = useState(true);
   const [year, monthNumber] = month.split('-').map(Number);
   const first = utcDate(year, monthNumber - 1);
 
-  const eventFilters = [{ value: '', label: 'All events' }, ...Object.keys(EVENT_STYLES)
-    .filter((type) => !TYPE_ACCESS[type] || permissions[TYPE_ACCESS[type]])
-    .map((type) => ({ value: type, label: type }))];
+  const visibleTypes = Object.keys(EVENT_STYLES).filter((type) => !TYPE_ACCESS[type] || permissions[TYPE_ACCESS[type]]);
 
   const formats = useMemo(() => ({
     month: new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric', timeZone: 'UTC' }),
@@ -76,55 +76,57 @@ export default function CalendarPage() {
   const gridStart = cells[0].key;
   const gridEnd = cells.at(-1).key;
   const reservations = data?.reservations ?? [];
+  // A booking keeps the company name typed then; its client may have been renamed since.
+  const companyNames = new Map(clients.map((item) => [item.id, item.companyName]));
   const government = showGovernment ? (taxCalendar.data?.deadlines ?? []).filter((item) => item.dueDate >= gridStart && item.dueDate <= gridEnd).map((item) => ({
-    id: `gdt-${item.id}`, type: GOVERNMENT, date: item.dueDate, title: item.title,
+    id: `gdt-${item.id}`, type: GOVERNMENT, everyone: true, date: item.dueDate, title: item.title,
     sourceUrl: taxCalendar.data.sourceUrl, detail: t('Cambodia General Department of Taxation'),
   })) : [];
   const events = [
     ...government,
     ...tasks.map((item) => ({
-      id: `task-${item.id}`, type: 'Task', date: item.dueFullDate, title: item.title,
+      id: `task-${item.id}`, type: 'Task', clientId: item.clientId, clientName: item.clientName, people: [item.assignee], date: item.dueFullDate, title: item.title,
       detail: item.clientName || item.assignee, to: recordLink('/tasks', item.id), status: item.status,
       completed: item.status === 'Completed',
     })),
     ...engagements.flatMap((item) => [
       {
-        id: `contract-${item.id}`, type: 'Contract end', date: item.contractEnd, title: item.serviceName,
+        id: `contract-${item.id}`, type: 'Contract end', clientId: item.clientId, clientName: item.clientName, people: item.owners, date: item.contractEnd, title: item.serviceName,
         detail: item.clientName, to: recordLink('/services', item.id), status: item.status,
         completed: item.status === 'Completed',
       },
       ...(item.progress?.stages ?? []).map((stage) => ({
-        id: `stage-${item.id}-${stage.id}`, type: 'Service stage', date: stage.dueDate, title: stage.label,
+        id: `stage-${item.id}-${stage.id}`, type: 'Service stage', clientId: item.clientId, clientName: item.clientName, people: item.owners, date: stage.dueDate, title: stage.label,
         detail: `${item.clientName} · ${item.serviceName}`, to: `/services?progress=${encodeURIComponent(item.id)}`,
         status: stage.status, completed: stage.status === 'Completed',
       })),
     ]),
     ...documents.map((item) => ({
-      id: `document-${item.id}`, type: 'Document', date: item.dueDate, title: item.documentName,
+      id: `document-${item.id}`, type: 'Document', clientId: item.clientId, clientName: item.clientName, date: item.dueDate, title: item.documentName,
       detail: item.clientName, to: recordLink('/documents', item.id), status: item.status,
       completed: item.status === 'Received',
     })),
     ...communications.map((item) => ({
-      id: `follow-up-${item.id}`, type: 'Follow-up', date: item.followUpFullDate,
+      id: `follow-up-${item.id}`, type: 'Follow-up', clientId: item.clientId, clientName: item.clientName, people: [item.employee], date: item.followUpFullDate,
       title: item.calendarTask || item.summary, detail: item.clientName,
       to: recordLink('/communications', item.id), status: item.status,
       completed: item.statusType === 'completed',
     })),
     ...invoices.map((item) => ({
-      id: `invoice-${item.id}`, type: 'Invoice', date: item.dueFullDate, title: item.id,
+      id: `invoice-${item.id}`, type: 'Invoice', clientId: item.clientId, clientName: item.clientName, date: item.dueFullDate, title: item.id,
       detail: item.clientName, to: recordLink('/billing', item.id), status: item.status,
       completed: item.balance <= 0,
     })),
     ...reservations.filter((item) => ['Scheduled', 'Converted'].includes(item.status)).map((item) => ({
-      id: `reservation-${item.id}`, type: 'Consultation', date: item.appointmentDate,
+      id: `reservation-${item.id}`, type: 'Consultation', clientId: item.clientId, clientName: companyNames.get(item.clientId) || item.companyName, date: item.appointmentDate,
       title: item.companyName, detail: item.fullName, to: recordLink('/reservations', item.id),
       status: item.status, completed: item.status === 'Converted',
     })),
   ].map((event) => ({ ...event, day: dateKey(event.date) })).filter((event) => event.day);
 
+  const list = useListFilters(eventFilters(events, visibleTypes));
   // Date order keeps each day in one agenda group.
-  const visibleEvents = events.filter((event) =>
-    (!kind || event.type === kind) && (showCompleted || !event.completed))
+  const visibleEvents = events.filter((event) => list.matches(event, []) && (showCompleted || !event.completed))
     .sort((a, b) => a.day.localeCompare(b.day));
   const byDay = new Map();
   for (const event of visibleEvents) {
@@ -203,7 +205,7 @@ export default function CalendarPage() {
         </div>
 
         <div className="mb-4 flex flex-wrap items-center gap-3">
-          <FilterSelect value={kind} onChange={setKind} options={eventFilters} label="Event type" className="sm:w-48" />
+          <MainFilters list={list} />
           <label className="flex cursor-pointer items-center gap-2 text-sm text-body">
             <input type="checkbox" checked={showCompleted} onChange={(event) => setShowCompleted(event.target.checked)} className="accent-brand" />
             {t('Show completed')}

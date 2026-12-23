@@ -18,18 +18,9 @@ MAX_BYTES = 5 * 1024 * 1024
 SIZE = (256, 256)
 
 
-def process(data: str, *, logo: bool = False) -> str:
-    """Validate an uploaded JPG, PNG or WebP (base64) and return the stored WebP (base64).
-
-    Portraits are cropped to fill the square. Logos keep their whole shape on a white
-    square, so a wide logo is not cut off.
-    """
-    try:
-        from PIL import Image, ImageOps
-    except ModuleNotFoundError as exc:
-        raise ValueError("Profile picture uploads are unavailable.") from exc
-
-    size_error = "Choose a logo up to 5 MB." if logo else "Choose a profile picture up to 5 MB."
+def open_image(data: str, size_error: str):
+    """An uploaded JPG, PNG or WebP (base64) as an upright RGBA picture, or ValueError with a message to show."""
+    from PIL import Image, ImageOps
     image_error = "Choose a valid JPG, PNG, or WebP image."
     if not isinstance(data, str):
         raise ValueError(image_error)
@@ -46,19 +37,30 @@ def process(data: str, *, logo: bool = False) -> str:
             if source.width * source.height > 20_000_000:
                 raise ValueError("Choose a picture with up to 20 megapixels.")
             ImageOps.exif_transpose(source, in_place=True)
-            if logo:
-                artwork = ImageOps.contain(source.convert("RGBA"), (224, 224), Image.Resampling.LANCZOS)
-                square = Image.new("RGBA", SIZE, (255, 255, 255, 255))
-                square.alpha_composite(artwork, ((SIZE[0] - artwork.width) // 2, (SIZE[1] - artwork.height) // 2))
-                result = square.convert("RGB")
-            else:
-                result = ImageOps.fit(source.convert("RGBA"), SIZE, Image.Resampling.LANCZOS)
-            output = BytesIO()
-            result.save(output, format="WEBP", quality=84)
+            return source.convert("RGBA")
     except Image.DecompressionBombError as exc:
         raise ValueError("Choose a picture with up to 20 megapixels.") from exc
     except (OSError, SyntaxError) as exc:
         raise ValueError(image_error) from exc
+
+
+def process(data: str, *, logo: bool = False) -> str:
+    """Validate an uploaded JPG, PNG or WebP (base64) and return the stored WebP (base64).
+
+    Portraits are cropped to fill the square. Logos keep their whole shape on a white
+    square, so a wide logo is not cut off.
+    """
+    from PIL import Image, ImageOps
+    source = open_image(data, "Choose a logo up to 5 MB." if logo else "Choose a profile picture up to 5 MB.")
+    if logo:
+        artwork = ImageOps.contain(source, (224, 224), Image.Resampling.LANCZOS)
+        square = Image.new("RGBA", SIZE, (255, 255, 255, 255))
+        square.alpha_composite(artwork, ((SIZE[0] - artwork.width) // 2, (SIZE[1] - artwork.height) // 2))
+        result = square.convert("RGB")
+    else:
+        result = ImageOps.fit(source, SIZE, Image.Resampling.LANCZOS)
+    output = BytesIO()
+    result.save(output, format="WEBP", quality=84)
     return base64.b64encode(output.getvalue()).decode("ascii")
 
 

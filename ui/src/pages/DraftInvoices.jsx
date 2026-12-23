@@ -6,6 +6,9 @@ import { useLanguage } from '../locales/language';
 import { useCrm } from '../context/CrmContext';
 import { todayKey } from '../lib/dates';
 import DeleteAction from '../components/ui/DeleteAction';
+import FilterBar from '../components/ui/FilterBar';
+import { draftFilters, worthFiltering } from '../lib/listFilters';
+import { useListFilters } from '../lib/useListFilters';
 import { Modal, PrimaryButton, SecondaryButton } from '../components/ui/Primitives';
 
 const inputClass = 'w-full px-3.5 py-2.5 text-sm bg-canvas border border-line rounded-xl text-ink placeholder-placeholder focus:bg-surface focus:border-brand-border/40 outline-none transition-all';
@@ -70,6 +73,8 @@ export default function DraftInvoices({ openId = '', onOpened }) {
   const { draftInvoices } = useCrm();
   const [reviewing, setReviewing] = useState(openId);
   const draft = draftInvoices.find(({ id }) => id === reviewing);
+  const list = useListFilters(draftFilters(draftInvoices), { local: true });
+  const shown = draftInvoices.filter((item) => list.matches(item, [item.clientName, item.serviceName, t(item.serviceName), item.taskTitle]));
   if (!draftInvoices.length) return null;
 
   return (
@@ -81,9 +86,11 @@ export default function DraftInvoices({ openId = '', onOpened }) {
           <p className="mt-0.5 text-xs text-muted">{t('Drafted when a client task was completed. Check the amount, then issue the invoice. Drafts are not counted in the totals.')}</p>
         </div>
       </div>
-      <SelectableList rows={draftInvoices} kind="drafts" describe={r => r.clientName + ' · ' + t(r.serviceName)}>
+      {worthFiltering(draftInvoices) && <FilterBar list={list} placeholder="Search invoice or client" searchClassName="sm:w-64" summary={t`${shown.length} invoices`} />}
+      {!shown.length && <p className="px-5 py-8 text-center text-sm text-muted">{t('No matching records.')}</p>}
+      <SelectableList rows={shown} kind="drafts" describe={r => r.clientName + ' · ' + t(r.serviceName)}>
         <ul className="divide-y divide-line-soft">
-          {draftInvoices.map((item) => (
+          {shown.map((item) => (
             <li key={item.id} className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 items-center gap-3">
                 <RowCheck row={item} />

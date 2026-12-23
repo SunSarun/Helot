@@ -2,6 +2,381 @@
 
 Entries are newest first. Earlier work was reconstructed on December 18, 2026 from the conversation and working tree. Exact completion times for those entries were unavailable.
 
+## 2026-12-23 22:52 ICT — Clean-up, small fixes and ready to push (release 0.1.27: API and UI)
+
+**Prompt** “clean the project up and scan and fix minor bug. prepare for push. thank”
+
+**Fixed**
+- Communications → Telegram: choosing a “Last message” date emptied the list.
+- The bot: staff who opened their own connect link a second time were signed up as a client subscriber and asked for their phone number. They now stay connected.
+- Files → Invoices and receipts: after signing or sharing several at once, the rows showed it only after leaving the page.
+- History and Calendar: the Client filter offered a renamed client under the name typed in its consultation. History said that nothing matched while consultations were still loading.
+- Khmer and Chinese: role descriptions in User accounts, “(Email)” on a client's notes, the “e.g.” examples in forms and 19 server messages were in English.
+- The “Document status” choice in the document window had no label for screen readers. “Mark as received” and its neighbours follow sentence case.
+- The client's Invoices page used one React key twice.
+- A NUL character in any text (the sign-in and consultation forms included) got a server error (500). `VALUE_ERRORS` in `crm/database.py` answers 400.
+- nginx in the UI image wrote every address to the container log, so also the access tokens of share links. `access_log off`, as `install.sh` already did. Errors are still logged.
+
+**Cleaned up**
+- 233 unused translations, unused exports, `EmptyState`, one CSS rule and leftover test variables removed. The Chinese font was rebuilt for the new messages.
+- The made-up name “Dara R.” as a fallback in `repository.py` is gone: `actor` is required.
+- Server messages are fixed sentences in plain words, with both translations.
+- Known security problems in packages: Flask 3.1.3, Werkzeug 3.1.9, Jinja2 3.1.6, Vite 8.3.8. Pillow 13.0.0 has one in `ImageMath`, which the CRM does not use and which has no fixed version yet.
+- Docs: links to files that no longer exist, the public routes in the API guide, one machine's folder in the deployment guide. The developer guide ran the tests inside the CRM's own database; they get their own now.
+- Docker: the 0.1.26 images, scratch copies and about 4 GB of old build cache removed.
+
+**Left alone**
+- `crm_test_6b6ba22f72ed4bacae5cebbceedeca92` in the live database: an area an interrupted test run left on 2026-12-21 (sample records only, 2 MB, unused). Not deleted without the user's yes.
+- A Telegram outage uses one of the five tries of every notification in the batch, as the comment in `telegram_alerts.py` intends.
+- Activity and history sentences (“Mina verified document”) are stored in English and show that way in Khmer and Chinese.
+- A signed-in person sending an object or number where text belongs still gets a 500 on some routes. Nothing is saved.
+
+**Files** `routes.py`, `database.py`, `files.py`, `repository.py`, `telegram_bot.py`, `requirements.txt`, `nginx.conf.template`, `listFilters.js`, `ArchivePage.jsx`, `CalendarPage.jsx`, `DocumentTools.jsx`, `FileBrowser.jsx`, `CrmModals.jsx`, `UsersAccessPage.jsx`, `ClientDetailPage.jsx`, `DocumentsPage.jsx`, `PortalInvoicesPage.jsx`, translations, font, tests, docs.
+
+**Checks** 78 backend tests pass on the release image. Every page of the admin, manager, agent, finance and client accounts was opened in four looks (English, Khmer, Chinese, phone and desktop, light and dark), with 1,339 button presses, on scratch databases. Malformed data sent to all endpoints. 215 older browser checks and 28 new ones pass. Lint, translations and font complete; `npm audit` finds nothing. On the live site: versions, counts and the sign-in page only.
+
+**Deployed** API and UI 0.1.27; PostgreSQL stays 0.1.1 (only a comment moved in the schema). Open sessions were kept.
+
+**Status** Deployed and committed on `slop` with everything since 0.1.8. Not pushed.
+
+## 2026-12-23 22:08 ICT — An alert to set up two-step sign-in (release 0.1.26: API and UI)
+
+**Prompt** “all account add a small status alert to set up MFA for security. thank”
+
+**Changed**
+- Every account without two-step sign-in, staff and clients, sees a slim bar under the top bar: “Protect your account: two-step sign-in (MFA) is not set up.” **Set up** opens it in Settings. The bar goes as soon as it is on, and comes back if it is turned off or reset.
+- The × (“Remind me tomorrow”) closes it for the rest of the day, for that account in that browser. The first draft closed it until the next sign-in, but the Telegram app signs people in every time it opens, so it would have come straight back.
+- Not shown on Messages, which fills the screen, nor on the set-up itself.
+- **User accounts** marks every joined account without it, in amber with an icon. Before, only staff were marked, in grey.
+- The snapshot's own `user` now has `twoStep`.
+- `docs/system_design.md` said new passwords need 12 characters; the code asks for 8, and now the document does too.
+
+**Files** new: `ui/src/components/layout/TwoStepAlert.jsx`. Changed: `repository.py` (`user_with_settings`), both layouts, `lib/twoStep.js`, `index.css`, `TwoStepSettings.jsx`, `SecondStep.jsx`, `UsersAccessPage.jsx`, translations, tests, docs.
+
+**Checks** 78 backend tests pass on the release image, with new checks in two of them. 85 browser checks for this on scratch databases (all six sample accounts, closing it, another account in the same browser, the next day, setting it up, invitations, the Telegram app, three languages, phones from 320 px, dark mode, lost connection) and 130 older ones for two-step sign-in and sign-in expiry. Lint clean, translations and font complete. On the live site: versions, counts and the sign-in page only.
+
+**Deployed** API and UI 0.1.26; PostgreSQL stays 0.1.1, no schema change. Open sessions were kept. The 0.1.25 images, scratch databases and test containers removed.
+
+**Status** Deployed, not committed.
+
+## 2026-12-23 21:17 ICT — How long a sign-in lasts is a setting (release 0.1.25: API and UI)
+
+**Prompt** “can you add setting how many it expired”
+
+Read as: how long until a sign-in expires (it was fixed at 12 hours, which the 0.1.24 report mentioned). It could also have meant a limit on wrong password tries, which that report asked about; the user was told both.
+
+**Changed**
+- **Settings → Sign-in expiry**, for Administrators: how long staff and clients stay signed in, chosen separately. 1, 4, 8 or 12 hours, or 1, 3, 7, 14 or 30 days. Both start at 12 hours, as before.
+- The time counts from the sign-in, not from the last click. A shorter time also cuts sessions that are open now; a longer one starts at the next sign-in, because browsers drop the cookie at the time it was given.
+- The cookie and the session always end together. A Mini App session that goes on keeps the time it has left; before, its cookie started a new 12 hours each time.
+- The change is listed in History.
+
+**Files** new: `ui/src/pages/SignInExpirySettings.jsx`. Changed: `repository.py` (`SESSION_HOURS`, `_signed_in`, `save_session_settings`), `telegram_app.py`, `routes.py` (`/api/admin/sessions`), the schema (`session_settings`), `SettingsPage.jsx`, translations, the Chinese font (845 characters), tests, docs.
+
+**Checks** 78 backend tests pass on the release image, one new; eight deliberate mistakes in this code were each caught. 57 browser checks for this on a scratch database (saving, each role, real sign-ins, the end of a sign-in on the web and in the Mini App, three languages, phone, dark mode, failed loading and saving) and 71 older ones for two-step sign-in. A 0.1.24 database upgrades with its sessions kept. Lint clean, translations and font complete. On the live site: versions, counts and the sign-in page only; the setting was not changed there.
+
+**Deployed** API and UI 0.1.25; PostgreSQL stays 0.1.1, the API added the table at startup. The 0.1.24 images, scratch databases and test container removed.
+
+**Status** Deployed, not committed. Passwords still have no limit on tries.
+
+## 2026-12-23 20:54 ICT — Two-step sign-in with Google Authenticator (release 0.1.24: API and UI)
+
+**Prompt** “can you implement Goolge TOTP for all role but for client make it option and add it in the setting for them to set it later.”
+
+**Changed**
+- **Staff** (Administrator, Manager, Agent, Finance Employee) need a 6-digit code from Google Authenticator, or another authenticator app, after their password. They set it up at their next sign-in: scan the QR code, or paste the key when the app is on the same phone. Open sessions are not cut off; they end within 12 hours.
+- **Clients** choose: asked once after they accept an invitation (**Not now** is fine), and **Settings → Two-step sign-in** turns it on or off.
+- No session exists before the code, in every way in: password, invitation, and opening or linking the Telegram Mini App.
+- Ten recovery codes, each used once, shown once. Settings also has **Use another phone** and **New recovery codes**; both need a code.
+- After five wrong codes a wait of a minute, doubling up to an hour. A code works once.
+- **User accounts**: who has it, a filter, and **Reset** under **Edit** for someone who lost their phone. On the server: `python -m scripts.reset_two_step --email …`, or `helot reset-two-step` without Docker.
+- The codes are checked with a key in the `crm_secrets` volume, outside the database: **back it up with the database**.
+- Also: a bell notification opened while already on Messages no longer redraws the page (left over from 0.1.22).
+
+**Files** new: `core-system/crm/two_step.py`, `core-system/scripts/reset_two_step.py`, `ui/src/components/auth/`, `ui/src/components/modals/MemberTwoStep.jsx`, `ui/src/pages/TwoStepSettings.jsx`, `ui/src/lib/twoStep.js`, `ui/src/lib/clipboard.js`. Changed: `repository.py`, `telegram_app.py`, `routes.py`, `deletion.py`, `company_members.py`, `cache.py`, the schema (three tables), `requirements.txt` (`segno`, draws the QR code), `compose.run.yml`, `install.sh`, `CrmContext.jsx`, `AccessPage.jsx`, `TelegramMiniApp.jsx`, `SettingsPage.jsx`, `UsersAccessPage.jsx`, `CrmModals.jsx`, `listFilters.js`, `index.css`, translations, the Chinese font, docs.
+
+**Checks** 77 backend tests pass on the release image, six new. 113 browser checks for this on a scratch database (every staff role, clients, invitations, Settings, User accounts, the Mini App, three languages, phone, dark mode), and 66 older ones for Messages and accounts. Four QR codes captured from the page decode to the right key and account. Lint clean, font complete. On the live site: versions, tables, counts and the sign-in page only; nobody was signed in or set up there.
+
+**Deployed** API and UI 0.1.24; PostgreSQL stays 0.1.1, the API added the three tables at startup. The 0.1.23 images, scratch database and test containers removed.
+
+**Status** Deployed, not committed. Passwords themselves still have no limit on tries.
+
+## 2026-12-23 20:03 ICT — Who is who, and filters, in Telegram conversations (release 0.1.23: API and UI)
+
+**Prompt** “in Telegram form can you add more detail about who is who, and add filter. it kinda confusing. thank”
+
+**Changed**
+- Each person in **Messages → Telegram** has a badge and colour: **Client** (company, job title), **Staff** (role) or **Not linked**. Staff who connected their own Telegram used to look like unknown customers; they now show their account name and role. The bell says the same.
+- The list shows who wrote last and when. **Details** in a conversation shows company, role, agent, phone, email and Telegram name.
+- Filters: Clients / Staff / Not linked, **Waiting for reply**, company, agent, active or ended, date of the last message. Search also covers phone, email, agent and Telegram name. Filters stay in the page address.
+- A conversation that is not linked says so and has **Link to a contact** for Managers and Administrators (the existing subscriber window, for that person only).
+
+**Checks** 71 backend tests pass, one new. 63 browser checks on a scratch database (26 for this, 17 bell, 20 conversation page; three languages, phone, dark mode). Lint clean, font complete. On the live site only counts were read; its signed-in pages were not opened.
+
+**Deployed** API and UI 0.1.23; PostgreSQL stays 0.1.1, no schema change. The 0.1.22 images, scratch database and test container removed.
+
+**Status** Deployed, not committed.
+
+## 2026-12-23 19:50 ICT — New Telegram messages in the bell, and a switch for message notifications (release 0.1.22: API and UI)
+
+**Prompt** “can you also notify there assigned agent and also admin also add a setting to disable about in comming messages. thank”
+
+**Changed**
+- A new message to the Telegram bot shows in the bell, beside **Messages** in the menu, as an unread number in the Telegram list, and as a pop-up, for the client's agents, Managers and Administrators. Before, only people who had connected their own Telegram heard of it. Chats not linked to a client reach Managers and Administrators.
+- It clears for a person who opens the conversation, and for everyone when someone replies. Opening it also cancels a Telegram notification still waiting.
+- **Settings → Notifications** (was Telegram notifications) has **New messages**, per person: off stops the bell, the pop-up and Telegram notifications about messages, and keeps the rest.
+- Notifications open the conversation itself (`/communications?view=telegram&chat=…`).
+
+**Database** `telegram_chat_reads`, `user_settings.message_alerts` (default on).
+
+**Checks** 70 backend tests pass, one new. 17 browser checks for this and 20 for the conversation page on a scratch database (three languages, phone, dark mode). Lint clean, font complete. On the live site only counts were read; its signed-in pages were not opened and no message was sent.
+
+**Deployed** API and UI 0.1.22 healthy, no errors in the logs; PostgreSQL stays 0.1.1. The 0.1.21 images, scratch database and test container removed.
+
+**Status** Deployed, not committed.
+
+## 2026-12-23 19:37 ICT — Full Telegram conversations with start and end (release 0.1.21: API and UI)
+
+**Prompt** “can update the Telegram message section to read all the chat previous conversation with the bot from telegram also marked when it start and end. thank”
+
+**Changed**
+- **Messages → Telegram** shows the whole recorded chat by day: attachments (as labels), phone shares, automatic replies, campaigns, messages from Contacts and Consultations, and portal notifications. Before, only typed text and staff replies.
+- **Conversation started** and **Conversation ended** marks (/stop, or bot blocked or deleted), and both dates under the name. **Load earlier messages** replaces the 200-message limit.
+- Conversations sort by the newest message a person wrote, so a campaign does not move everyone up.
+- Privacy: invoice and payment notifications only for people who see invoices, no names from private portal messages, and never a colleague's own notifications.
+
+**Database** `telegram_chat_messages.kind`, two indexes, and the one-time step `telegram-starts`, which marks the start of existing chats from their saved start date.
+
+**Limit** Telegram's Bot API has no chat history, so messages from before the CRM recorded them cannot be fetched.
+
+**Checks** 69 backend tests pass, one new. 20 browser checks on a scratch database (long conversation, agent view, three languages, phone, dark mode). Chinese font rebuilt (836 characters). Lint clean. On the live site only counts were read; its signed-in pages were not opened.
+
+**Deployed** API and UI 0.1.21 healthy, no errors in the logs; PostgreSQL stays 0.1.1. The 0.1.20 images, scratch database and test container removed.
+
+**Status** Deployed, not committed.
+
+## 2026-12-23 19:08 ICT — Every account field in Edit account (release 0.1.20: API and UI)
+
+**Prompt** “just add all the field to update. thank”
+
+**Changed**
+- **User accounts → Edit** now also has the profile picture, display name, language, appearance and a new password, and the mailing address is always open. The picture saves at once; the rest with **Save changes**.
+- A new password signs the person out and is recorded in History as “set a new password for”, without the password. Someone still invited chooses theirs when they accept.
+- Administrators can change their own sign-in email and password here too (0.1.19 sent them to Settings); it asks for the current password and ends their other sessions.
+- Renaming someone always updates the full name in their own profile; a display name they chose stays.
+- Settings and this form share `components/ui/PhotoPicker.jsx`; the server shares its checks (`_check_details`, `_save_photo`, `_confirm_password`).
+
+**Checks** 68 backend tests pass. 23 browser checks for this form on a scratch database (three languages, phone to desktop, dark mode). They caught an empty, required display name for people who never set one; fixed and tested. Lint clean. No account was changed on the live site, and its signed-in pages were not opened.
+
+**Deployed** API and UI 0.1.20 healthy, no errors in the logs; PostgreSQL stays 0.1.1. The 0.1.19 images, scratch database and test container removed.
+
+**Status** Deployed, not committed.
+
+## 2026-12-23 18:59 ICT — Edit account details (release 0.1.19: API and UI)
+
+**Prompt** “In Account management. can you add edit form to update account info .thank”
+
+**Changed**
+- **User accounts → Edit** (was **Edit access**) also changes the full name, sign-in email, job title, organization, contact email, phone number and mailing address, above the access settings. The same window opens from a client's **Users** tab. Administrators only.
+- Renaming a staff member renames them on the clients they manage, their tasks, services and notes, because those records name staff and an Agent sees only work under their own name. History, messages, reports and signatures keep the old name.
+- A new sign-in email works at once with the same password. For a pending invitation the old link stops and the window gives a new one. Administrators still change their own sign-in email in Settings, with their password.
+- History records “updated the account of”.
+- The profile field list moved to `ui/src/data/profileFields.js`, used by Settings too; the server checks and saves both through the same functions.
+
+**Checks** 68 backend tests pass, one new. Browser checks on a scratch database: 16 for this form (three languages, phone to desktop, dark mode). Lint clean, font complete. No account was changed on the live site, and its signed-in pages were not opened.
+
+**Deployed** API and UI 0.1.19 healthy, no errors in the logs; PostgreSQL stays 0.1.1. The 0.1.18 images, scratch database and test container removed.
+
+**Status** Deployed, not committed.
+
+## 2026-12-23 18:48 ICT — Share a file by link (release 0.1.18: API and UI)
+
+**Prompt** “can also add share file with share link.thank”
+
+**Changed**
+- **Files**: **Share link** on a file makes a link that opens it for anyone, without signing in, until it expires or is stopped; then **Copy link** is on the row. For files in My files, files the person added to a team or client folder, and every file there for Administrators. Not for folders, files a client sent, or files others shared.
+- New page `/file/<token>`: name, size, date, a picture when it is one, and **Download**. It shows the file's current name, never who added it or where it is.
+- New place **Files → Shared by link**: working links the person may stop, newest first, with invoices and receipts for billing staff. Selecting several there offers **Stop sharing**, not Delete.
+- The invoice link settings cover file links too: same lifetime (7, 30 or 90 days), and turning sharing off pauses them. Deleting the file or its folder ends the link; so does an inactive account for its My files.
+- New table `drive_links`; `crm/receipt_links.py` serves all three kinds; nginx keeps `/file/` out of search engines and Referer headers. On phones the buttons of a file fit on one line.
+
+**Checks** 67 backend tests pass, one new. Browser checks on a scratch database: 24 for file links (three languages, phone to desktop, dark mode), 36 for invoices and receipts in Files, 9 for order. Lint clean, font complete. On the live site only the public page's headers and the answers to an unknown link were checked; no link was made there.
+
+**Deployed** API and UI 0.1.18 healthy, no errors in the logs; PostgreSQL stays 0.1.1. The 0.1.17 images, scratch database and test container removed.
+
+**Status** Deployed, not committed. The stray text in `.env` is gone (removed by someone else at 18:45), so Compose reads the file directly again.
+
+## 2026-12-23 18:35 ICT — Newest first (release 0.1.17: API and UI)
+
+**Prompt** “can you make sure to sort by new please.”
+
+**Changed**
+- Files: every place lists folders, then files, each newest first (was A–Z). In **Invoices and receipts** the last document exported or shared is on top, also when it was already listed, and the row shows that date.
+- Shared links are newest first (were oldest first).
+- Receipts: the client portal lists them by date instead of by invoice, and on the same day the payment recorded last is on top, in Billing too. Payments carry `position` for this (0 = recorded last among those returned).
+- Left as they were: Clients, Services, Documents, Contacts and User accounts by name; Tasks and follow-ups by due date; Clients to collect by most overdue. Invoices, notes, History, reports and messages were newest first already.
+
+**Checks** 66 backend tests pass. Browser checks on a scratch database: 9 for the order, 36 for invoices and receipts in Files, 25 for filters. Lint clean, font complete. The signed-in pages were not opened on the live site.
+
+**Deployed** API and UI 0.1.17 healthy, no errors in the logs; PostgreSQL stays 0.1.1. The 0.1.16 images, scratch database and test container removed.
+
+**Status** Deployed, not committed. `.env` still has the stray text on lines 1 and 3; deployed with a temporary cleaned copy again.
+
+## 2026-12-23 18:26 ICT — Exported and shared invoices and receipts in Files (release 0.1.16: API and UI)
+
+**Prompt** “can you save the signed pdf in file tab on the system so it easier to share link. all link to data make sure it always up to date. but only for the one that is exported/shared. thank”
+
+**Changed**
+- **Files → Invoices and receipts** (Administrators, Finance), and the same documents in each client's folder: only invoices and receipts that staff downloaded or signed, or that anyone shared by link. Copy or share the link, sign again, download, remove; type choice, search and bulk actions.
+- No PDF is stored. `crm/billing_files.py` and the new `billing_files` table keep which record it is and its signature; Files and the share link print the live record, so payments, balances and client details are always current. An open Files list or shared page refreshes when someone returns to its tab.
+- Share links (page and PDF) now show the signature; before, they were always unsigned. A signed document that changed afterwards says “Updated after signing”, because the signer did not approve the new figures; signing again clears it.
+- Removing one from Files drops its signature and stops its link; the invoice or payment stays in Billing.
+- After a download, the PDF window offers **Open in Files** and **Share link**.
+- Invoice lists for clients and PDFs load their lines and payments in one query each instead of one per invoice.
+- Documents with a working link were added at the first start (2 on the live site). PDFs signed before this release were never kept and need signing again. Exported tables are not kept. **Download PDF** in Billing and the portal stays unsigned.
+
+**Checks** 66 backend tests pass, one new. Browser checks on a scratch database: 36 new ones for this feature, 29 for billing, 35 for navigation, 25 for filters and 38 across six logins pass, in three languages, phone to desktop, and dark mode; the PDF from Files and from the link were identical. The upgrade was rehearsed on a database with links and no new table. Lint clean, font complete. The signed-in pages were not opened on the live site.
+
+**Deployed** API and UI 0.1.16 healthy, no errors in the logs; PostgreSQL stays 0.1.1; db, redis and stalwart not restarted. The UI 0.1.15 and API 0.1.12 images, scratch database and test container removed.
+
+**Status** Deployed, not committed. `.env` still has the stray text on lines 1 and 3; deployed with a temporary cleaned copy again.
+
+## 2026-12-23 18:30 ICT — Application walkthrough and function reference
+
+Completed the request “Read our entire app and tell me what each function and page does...” Added Helot-pages.md, Helot-functions.md and the offline Helot-guide.html in Agent. Reviewed the current working tree, mapped all 33 page routes and indexed 1,918 named definitions across 164 files, including scripts and tests. Verified source line links and checked the guide in headless Chromium at 390px and 1280px. Updated the three Agent records. Documentation only. Refresh the reference after route or function changes.
+
+## 2026-12-23 18:01 ICT — Filters for every role (release 0.1.15: UI only)
+
+**Prompt** “errr, can you recheck and add filter to all role view. thank”
+
+**Changed**
+- Client portal (company admin and user): the shared filter bar on Services, its document checklist, Documents, Invoices, Receipts, Reports, Files and History; event type and service in Calendar; status for service requests; a conversation search in Messages from two conversations. The user guide lists them all.
+- A client's page: each tab's list has the filters of its records, so Agents and Finance have them there too. The tab and its filters are in the address and are still there after opening a record and coming back.
+- Drafts to review, shared links, colleagues and Telegram subscribers get a search and filters above five rows.
+- `useListFilters` gained `prefix` (several lists on a page) and `local` (windows, Settings), and keeps the #section and router state.
+- Fixed on the way: the delete button in the portal's Files was cut off on phones; service names in **Your service requests** floated in the middle of the row.
+
+**Checks** Every page of six logins (Administrator, Manager, Agent, Finance, company admin, company user) opened and its filters listed. Every choice on 16 portal lists and 13 client-page lists compared with counts worked out separately from the API's data. This caught a crash when filtering the portal's Receipts, fixed before release. Staff lists rechecked. Phone, tablet and desktop widths in three languages. Dark mode on 25 pages, including text contrast. All on a scratch database. The Telegram subscribers window was not opened in a browser. 65 backend tests pass (backend unchanged).
+
+**Deployed** UI 0.1.15 healthy; API stays 0.1.12, PostgreSQL 0.1.1; no other container restarted. The 0.1.14 UI image, scratch database and test containers removed.
+
+**Status** Deployed, not committed. `.env` still has the stray text on lines 1 and 3; deployed with a temporary cleaned copy again.
+
+## 2026-12-23 15:50 ICT — Filters on every list (release 0.1.14: UI only)
+
+**Prompt** “now that i look at it. it kinda missing on the other tab too. can you add filter to other tab that fit the context.thank”
+
+**Changed**
+- The Clients filter bar is now shared and used on Tasks, Services, Documents, Consultations, Contacts, Billing (all three views), Call & meeting notes, History and User accounts, each with filters for its own records. Calendar gained client and team member, Files a type filter, and staff Messages a conversation search. The full list is in the user guide.
+- `lib/listFilters.js` (definitions), `lib/useListFilters.js` (address), `components/ui/FilterBar.jsx`; replaces `clientFilters.js` from 0.1.13.
+- Filters, search, page and the Billing and User accounts view are in the address: kept after opening a record, going back or reloading. Closing a record opened from a link no longer resets the page.
+- Files: search and type moved to their own row under the folder name. The dashboard's **Documents to collect** opens the outstanding ones.
+- Left alone: Reports and Campaigns (already had theirs), the client portal, and the tabs inside a client's page.
+- English, Khmer and Chinese (“Portal Reservation” was untranslated); no new font characters.
+
+**Checks** Every choice of every filter on 12 lists compared with counts worked out separately from the API's data (257 comparisons, more after adding variety to the sample data). Navigation, History, Calendar, Files and Messages checked, plus 14 pages in five language and width combinations, on a scratch database. (Correction: those runs were all in light mode; dark mode was checked in 0.1.15.) 65 backend tests pass (backend unchanged). Lint clean, font complete.
+
+**Deployed** UI 0.1.14 healthy; API stays 0.1.12, PostgreSQL 0.1.1; no other container restarted. The 0.1.13 UI image, scratch database and test containers removed.
+
+**Status** Deployed, not committed. `.env` still has the stray text on lines 1 and 3; deployed with a temporary cleaned copy again.
+
+## 2026-12-23 15:32 ICT — More filters in Clients (release 0.1.13: UI only)
+
+**Prompt** “can you add more filter in Clients tab.thank”
+
+**Changed**
+- **More filters** beside status and service: Agent, Business type, Contract, Billing, Needs attention, Client portal, Client since, Last activity. They combine, the button counts them, and **Clear filters** resets everything. Each role gets only the filters whose records it receives; a filter without a real choice is hidden. Definitions in `ui/src/lib/clientFilters.js`.
+- Search, filters and page are in the address: they survive opening a client, **All clients**, browser back and reload. The dashboard's **Active clients** number opens the list filtered to Active.
+- Fixed in the shared `SearchInput`: on pages that keep the search in the address (Campaigns, now Clients), fast typing lost letters.
+- Industry is not a filter: no page shows or edits it.
+- English, Khmer and Chinese; no new font characters.
+
+**Checks** Status, Contract, Billing, Needs attention, Client portal, Client since and Last activity compared with lists worked out separately from the workspace data, for four roles (84 comparisons); Agent and Business type tried once each; 27 browser checks pass on a scratch database, in three languages, dark mode and phone width. 65 backend tests pass (backend unchanged). Lint clean, font complete.
+
+**Deployed** UI 0.1.13 healthy; API stays 0.1.12, PostgreSQL 0.1.1; no other container restarted. The 0.1.12 UI image, scratch database and test containers removed.
+
+**Status** Deployed, not committed. `.env` still has the stray text on lines 1 and 3; deployed with a temporary cleaned copy again.
+
+## 2026-12-22 20:16 ICT — Receipts list, paying chosen invoices, sharing from every billing list, signed PDFs (release 0.1.12: API and UI)
+
+**Prompt** “in billing make it able select receipt and paid individually too and also a make it possible to share unpaid invoice and receipt. and can you add a way to sign pdf when exported. thank”
+
+**Changed**
+- **Billing → Receipts**: one row per payment, with download, sign and share. Selecting receipts or invoices offers one PDF of up to 30 and all their share links as one text.
+- **Clients to collect** shows each open invoice with its own **Record payment** and **Share link**. The combined invoice has a checkbox per invoice; the others stay open. Read “paid individually” as per invoice: within one invoice, payments still settle the smallest service first.
+- **Sign PDF** for invoices, receipts and exported tables: draw, upload or reuse a kept signature. It prints above the account's own name with the server's time; visible only, not cryptographic. New `crm/signatures.py`, table `user_signatures` (added at startup), `POST /api/invoices/documents/pdf`, `/api/me/signature`. Clients cannot sign. Share links stay unsigned.
+- Shared UI fixes: Escape closes a window whose focused button disappeared; tabs scroll sideways when they do not fit a phone.
+- English, Khmer and Chinese; no new font characters.
+
+**Checks** 65 backend tests pass (four parallel parts), one new. 29 browser checks pass on a scratch database, in three languages, dark mode and phone width. Printed PDFs viewed. Lint clean, font complete.
+
+**Deployed** API and UI 0.1.12 healthy. No signature, link or payment was made on the live CRM. db, redis and stalwart not recreated; 0.1.11 images and scratch databases removed.
+
+**Status** Deployed, not committed. `.env` still has the stray text on lines 1 and 3; deployed with a temporary cleaned copy again.
+
+**Next** Ask before removing that text from `.env`. If wanted: a signature kept on the record so share links show it, or a certificate-based signature.
+
+## 2026-12-22 19:21 ICT — Telegram notifications with an on/off switch (release 0.1.11: API and UI)
+
+**Prompt** “can you add push notification via telegram when new update, and add setting turn it off too.thank”
+
+**Changed**
+- The bot tells staff and clients about updates that concern them: tasks, messages, consultation, service and detail requests, uploaded and reviewed documents, invoices, payments, service progress, reports and shared files. Role and client scope decide who hears what (`crm/telegram_alerts.py`).
+- **Settings → Telegram notifications** for every account: connect with a one-time link, switch on or off, disconnect. /stop and /start in the bot work the same switch. Accounts linked to the Mini App are connected already (one-time step `telegram-alerts`).
+- The bot worker sends from a queue in its own thread. An **Open** button opens the record in the Mini App (`/tg?to=`) when its address is set.
+- Schema (applied at startup): `telegram_alerts`, `telegram_alert_links`, `telegram_alert_queue`. The client scope rule moved to `access.sees_client`, shared with the API.
+- English, Khmer and Chinese; Chinese font rebuilt for 4 characters.
+
+**Checks** 64 backend tests pass (four parallel parts), two new. 22 browser checks pass with the API, the real worker and a stand-in for Telegram on a scratch database: connect, send, switch, /stop, disconnect, Open button. Lint clean, font complete.
+
+**Deployed** API and UI 0.1.11 healthy, bot listening. The one account linked to the Mini App is now on. No test message was sent through the real bot. db, redis and stalwart not recreated; 0.1.10 images and scratch databases removed.
+
+**Status** Deployed, not committed. `.env` still has the stray text on lines 1 and 3; deployed with a temporary cleaned copy again.
+
+## 2026-12-22 18:59 ICT — Share links for invoices (release 0.1.10: API and UI)
+
+**Prompt** “where is the share link button for share Invoice. can you add one. thank”
+
+**Changed**
+- Only receipts had share links. Invoices now have them too, under the same expiry, stop and permission rules and the same sharing setting. An invoice link shows the invoice with its latest payments and balance, and its PDF, without signing in.
+- **Share link** is in the invoice window (staff and portal), on each row of Billing → All invoices and the client's Billing tab (icon), and on each portal invoice. Settings and client pages list both kinds as **Invoice and receipt links** / **Manage shared links**.
+- API: `…/invoices/{id}/document/link[/stop]` for staff and portal, public `/api/public/invoices/{token}[/pdf]`; `kind` on listed links. Schema (applied at startup): `receipt_links.invoice_id`, `payment_id` nullable, exactly one of the two. nginx gives `/invoice/` the `/receipt/` headers.
+- UI files renamed: `DocumentActions`, `ShareLinkDialog`, `SharedDocumentPage`, `SharedLinkSettings`. Windows opened from a table cell no longer take on its alignment and no-wrap (`Modal`).
+- English, Khmer and Chinese.
+
+**Checks** 62 backend tests pass (three parallel parts), one new for invoice links: roles, other companies, one link for simultaneous requests, public fields, balance after a payment, receipt and invoice tokens kept apart, stop, policy off, deleted client. 16 browser checks pass on a scratch database: staff, portal, public page in three languages, dark and phone, PDF, preview, stop. Lint clean, font complete.
+
+**Deployed** API and UI 0.1.10 healthy; the 2 existing receipt links kept; no link was made on the live system; db, redis and stalwart not recreated; 0.1.9 images and scratch databases removed.
+
+**Status** Deployed, not committed. `.env` still has the stray text on lines 1 and 3; deployed with a temporary cleaned copy again.
+
+## 2026-12-22 18:43 ICT — Consultation form requires the company name (release 0.1.9: API and UI)
+
+**Prompt** “i think company name shouldn't optional”
+
+**Changed** The field is now **Company name** and required on the form. `POST /reservations` answers 400 without one, instead of making up “<name> Business”; the message is translated. Files: `AccessPage.jsx`, `crm/repository.py`, both dictionaries, `test_workspace_flows.py`, `docs/system_design.md`.
+
+**Checks** 61 backend tests pass, with empty and blank names refused. On the live form an empty company name stops the submit (requests were blocked in the browser, so nothing was saved). Lint clean.
+
+**Status** Deployed (0.1.8 images removed), not committed. `.env` still has the stray text on lines 1 and 3; deployed with a temporary cleaned copy again.
+
+## 2026-12-22 18:23 ICT — Consultation form: Telegram username, hints, company types (release 0.1.8: API and UI)
+
+**Prompt** “can update Request a consultation to ask to Telegram Username but make it optional, also add hint to text field, also add preconfig of most company type as a dropdown.thank”
+
+**Changed**
+- Form (`AccessPage.jsx`): optional **Telegram username**; a hint in every text field; optional fields marked “(optional)”; **Company type** list (`data/companyTypes.js`, 10 types plus **Other**, which opens a text field) replaces the free-text “Type of business”. English, Khmer and Chinese; Chinese font rebuilt for 7 new characters.
+- API: `telegramUsername` on `POST /reservations`, checked and saved without `@` in the new column `reservations.telegram_username` (added at startup). It is unverified, so it is not saved on the contact.
+- Staff: the consultation window shows the username as a `t.me` link; search and export include it; the export's “Profession” column is now “Company type”; client pages translate the listed types. Preview seed: a company type instead of a job title.
+
+**Checks** 61 backend tests pass (in three parallel parts). Browser run on a scratch database, 18 checks: three languages, light and dark, 390 to 1440 px, wrong username, Other, optional fields empty, staff search, link and client record. Live form opened signed out; nothing submitted. Lint clean.
+
+**Deployed** `helot-crm-api:0.1.8` and `helot-crm-ui:0.1.8` (= latest); API and UI healthy, no errors in the logs; db, redis and stalwart not recreated; 0.1.7 images and scratch databases removed.
+
+**Open** `.env` gained two stray lines of sign-in page text at the top (18:18, not made by this work): line 1, and the start of line 3 in front of the first comment. Docker Compose refuses the file until they are removed. This release was deployed with a temporary copy without them, whose settings matched every running service. The file itself was not edited.
+
+**Status** Deployed, not committed. Earlier work, including `install.sh`, is committed and pushed to `slop` (a14502d), so the `curl` install address now works.
+
 ## 2026-12-22 16:53 ICT — Install script for Ubuntu, Arch Linux and Alpine Linux (no image change)
 
 **Prompt** “can you create bash set script for Ubuntu, Archlinux and Alpine linux. that use curl to fetch set, then it prompt to .env config set. run on machine directly. thank”

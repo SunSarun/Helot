@@ -17,9 +17,15 @@ Access is worked out on every request from the item and its parent folders:
   only, so it is never shared with another company. Beside it, **Sent by the client** lists the
   company's checklist uploads (for roles that see documents) and message attachments (for roles
   that see its conversations), read only.
+- **Invoices and receipts**: for billing staff, the invoices and receipts of their clients that
+  someone exported or shared, all together and in each client's folder. They come from
+  crm/billing_files.py, which prints them from the live records.
 - Shares: ``view`` opens and downloads; ``edit`` also uploads and creates folders inside, and
   people rename or delete what they added. Only the owner shares further. Sharing a folder
   shares everything inside it.
+- **Links**: whoever may share a file can make a link that opens it for anyone, without signing in,
+  until it expires or is stopped (crm/receipt_links.py). **Shared by link** lists the working ones.
+  Folders have no links. A link opens nothing once its file, or a folder above it, is deleted.
 
 Nothing is removed. Deleting marks the item, and everything inside a deleted folder
 disappears with it; a removed share is marked too, so who had access stays on record.
@@ -30,7 +36,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from . import files
+from . import billing_files, files, receipt_links, telegram_alerts
 from .access import ADMIN, AGENT, FINANCE, MANAGER
 from .database import get_connection
 from .repository import _record_activity, customer_files, get_customer_file
@@ -38,9 +44,12 @@ from .repository import _record_activity, customer_files, get_customer_file
 STAFF_ROLES = (ADMIN, MANAGER, AGENT, FINANCE)
 ROLE_LABELS = {ADMIN: "Administrators", MANAGER: "Managers", AGENT: "Agents", FINANCE: "Finance"}
 TEAM = "team"
+LINKS = "links"       # what the viewer shared, or may stop sharing, by link
 CLIENTS = "clients"   # the place listing the folders of the clients a staff member works with
 CLIENT = "client:"    # a client company's folder: space and place 'client:<client id>'
 SENT = "sent:"        # what a client sent us, read only: place 'sent:<client id>'
+BILLING = "billing"   # exported and shared invoices and receipts; one client's: place 'billing:<client id>'
+BILLING_LABEL = "Invoices and receipts"
 MAX_DEPTH = 20
 MAX_SHARES = 100
 LEVELS = {"": 0, "view": 1, "edit": 2}
@@ -66,6 +75,7 @@ class Viewer:
     client_ids: frozenset = frozenset()
     sees_documents: bool = False
     sees_messages: bool = False
+    sees_billing: bool = False
 
     @property
     def staff(self) -> bool:
@@ -220,7 +230,7 @@ def _share_json(share, inherited=False) -> dict:
     return {"type": kind, "id": target, "label": label, "access": share["access"], **({"inherited": True} if inherited else {})}
 
 
-def _item_json(row, rights: Rights, people: dict, shares: dict, viewer: Viewer) -> dict:
+def _item_json(row, rights: Rights, people: dict, shares: dict, viewer: Viewer, links: dict | None = None) -> dict:
     data = {
         "id": row["id"],
         "kind": row["kind"],
@@ -236,6 +246,8 @@ def _item_json(row, rights: Rights, people: dict, shares: dict, viewer: Viewer) 
     }
     if row["kind"] == "folder":
         data["itemCount"] = int(row["item_count"] or 0)
+    elif rights.share:
+        data["link"] = (links or {}).get(row["id"])  # only for people who may stop it
     # Who else has an item is shown to staff only; client companies never see it.
     if viewer.staff:
         data["sharedWith"] = [_share_json(share) for share in shares.get(row["id"], ())]
@@ -244,6 +256,7 @@ def _item_json(row, rights: Rights, people: dict, shares: dict, viewer: Viewer) 
     return data
 
 
+NEWEST = "d.kind = 'file', d.updated_at DESC, d.created_seq DESC"  # folders first, then files, each newest first
 CHILD_COUNT = "(SELECT COUNT(*) FROM drive_items c WHERE c.parent_id = d.id AND c.deleted_at IS NULL) AS item_count"
 
 
@@ -265,7 +278,9 @@ def places(conn, viewer: Viewer) -> list:
     result = [
         {"id": "mine", "label": "My files"},
         {"id": "shared", "label": "Shared with me"},
+        {"id": LINKS, "label": "Shared by link"},
         {"id": CLIENTS, "label": "Clients"},
+        *([{"id": BILLING, "label": BILLING_LABEL}] if viewer.sees_billing else []),
         {"id": TEAM, "label": "All staff", "team": True},
     ]
     result += [{"id": f"role:{role}", "label": ROLE_LABELS[role], "team": True}
@@ -319,7 +334,7 @@ def _client_reach(conn, space: str) -> list:
 def _top_rows(conn, space: str) -> list:
     return conn.execute(f"""
         SELECT d.*, {CHILD_COUNT} FROM drive_items d WHERE d.space = ? AND d.parent_id IS NULL AND d.deleted_at IS NULL
-        ORDER BY d.kind = 'file', lower(d.name), d.created_seq
+        ORDER BY {NEWEST}
     """, (space,)).fetchall()
 
 
@@ -348,10 +363,11 @@ def _client_folders(conn, viewer: Viewer) -> list:
         GROUP BY c.id, c.code, c.company_name
         ORDER BY lower(c.company_name), c.id
     """, tuple(ids)).fetchall()
-    # The count matches what opening the folder shows, Sent by the client included.
+    # The count matches what opening the folder shows: Sent by the client, and Invoices and receipts, included.
+    billed = billing_files.counts(conn, ids) if viewer.sees_billing else {}
     extra = 1 if _sees_sent(viewer) else 0
     return [_virtual(f"{CLIENT}{row['id']}", row["company_name"], f"{CLIENT}{row['id']}", client=True,
-                     code=row["code"], itemCount=int(row["item_count"]) + extra) for row in rows]
+                     code=row["code"], itemCount=int(row["item_count"]) + extra + (row["id"] in billed)) for row in rows]
 
 
 def _sent(conn, viewer: Viewer, client_id: str) -> list | None:
@@ -379,12 +395,33 @@ def sent_file(viewer: Viewer, client_id: str, kind: str, file_id: str):
 def _listing(conn, viewer: Viewer, rows, inherited: int, space_level: str) -> list:
     shares = _shares(conn, [row["id"] for row in rows])
     people = _people(conn, [row["created_by"] for row in rows])
+    links = receipt_links.working_files(conn, [row["id"] for row in rows]) if viewer.staff else {}
     items = []
     for row in rows:
         rights = _decide(viewer, row, space_level, max(inherited, _share_level(viewer, [row], shares)))
         if rights:
-            items.append(_item_json(row, rights, people, shares, viewer))
+            items.append(_item_json(row, rights, people, shares, viewer, links))
     return items
+
+
+def _linked(conn, viewer: Viewer) -> list:
+    """Files with a working link that the viewer may stop, newest link first. Billing staff also get the
+    invoices and receipts of their clients that have one."""
+    links = receipt_links.working_files(conn)
+    rows = conn.execute("""
+        SELECT d.* FROM drive_items d WHERE d.id = ANY(?) AND (? OR d.space = ? OR d.created_by = ?)
+    """, (list(links), viewer.admin, f"user:{viewer.id}", viewer.id)).fetchall()
+    people = _people(conn, [row["created_by"] for row in rows])
+    items = []
+    for row in rows:
+        chain = _chain(conn, row["id"])
+        shares = _shares(conn, [step["id"] for step in chain])
+        rights = _rights(conn, viewer, chain, shares)
+        if rights and rights.share:
+            items.append(_item_json(row, rights, people, shares, viewer, links))
+    if viewer.sees_billing:
+        items += [item for item in billing_files.listing(viewer.client_ids) if item["billing"]["link"]]
+    return sorted(items, key=lambda item: (item.get("link") or item["billing"]["link"])["createdAt"], reverse=True)
 
 
 def _shared_with(conn, viewer: Viewer) -> list:
@@ -419,8 +456,8 @@ def _shared_with(conn, viewer: Viewer) -> list:
 
 
 def browse(viewer: Viewer, place: str = "", folder_id: str = "") -> dict | None:
-    """One place (My files, Shared with me, a team folder, Clients, a client's folder or what a client
-    sent) or one folder, with what the viewer may do there."""
+    """One place (My files, Shared with me, Shared by link, a team folder, Clients, a client's folder, what a client sent,
+    or invoices and receipts) or one folder, with what the viewer may do there."""
     with get_connection(snapshot=True) as conn:
         result = {"places": places(conn, viewer), "sharedWith": [], "canEdit": False}
         if folder_id:
@@ -443,7 +480,7 @@ def browse(viewer: Viewer, place: str = "", folder_id: str = "") -> dict | None:
                 place = "shared"
             rows = conn.execute(f"""
                 SELECT d.*, {CHILD_COUNT} FROM drive_items d WHERE d.parent_id = ? AND d.deleted_at IS NULL
-                ORDER BY d.kind = 'file', lower(d.name), d.created_seq
+                ORDER BY {NEWEST}
             """, (folder_id,)).fetchall()
             items = _listing(conn, viewer, rows, _share_level(viewer, chain, shares), rights.space)
             if viewer.staff:
@@ -455,12 +492,17 @@ def browse(viewer: Viewer, place: str = "", folder_id: str = "") -> dict | None:
             label = "Shared with me" if viewer.staff else "Shared with you"
             items = _shared_with(conn, viewer)
             if not viewer.staff:
-                # The company's own folder comes first, then what was shared with it from other folders.
+                # The company's own folder and what was shared with it from other folders, in one list.
                 items = _listing(conn, viewer, _top_rows(conn, f"{CLIENT}{viewer.client_id}"), 0, "view") + items
+                items.sort(key=lambda item: item.get("sharedAt") or item["updatedAt"], reverse=True)
+                items.sort(key=lambda item: item["kind"] == "file")
             return {**result, "place": "shared", "folderId": "", "path": [{"place": "shared", "label": label}],
                     "items": items}
         if not viewer.staff:
             return None
+        if place == LINKS:
+            return {**result, "place": LINKS, "folderId": "", "path": [{"place": LINKS, "label": "Shared by link"}],
+                    "items": _linked(conn, viewer)}
         if place == CLIENTS:
             return {**result, "place": CLIENTS, "folderId": "", "path": [{"place": CLIENTS, "label": "Clients"}],
                     "items": _client_folders(conn, viewer)}
@@ -471,6 +513,13 @@ def browse(viewer: Viewer, place: str = "", folder_id: str = "") -> dict | None:
                 return None
             return {**result, "place": place, "folderId": "", "items": sent,
                     "path": _top_path(conn, viewer, f"{CLIENT}{client_id}") + [{"place": place, "label": "Sent by the client"}]}
+        if place.partition(":")[0] == BILLING:
+            client_id = place.partition(":")[2]
+            if not viewer.sees_billing or (client_id and client_id not in viewer.client_ids):
+                return None
+            path = [*(_top_path(conn, viewer, f"{CLIENT}{client_id}") if client_id else ()), {"place": place, "label": BILLING_LABEL}]
+            return {**result, "place": place, "folderId": "", "path": path,
+                    "items": billing_files.listing([client_id] if client_id else viewer.client_ids)}
         space = _place_space(viewer, place)
         level = _space_level(conn, viewer, space)
         if not level:
@@ -478,6 +527,9 @@ def browse(viewer: Viewer, place: str = "", folder_id: str = "") -> dict | None:
         items = _listing(conn, viewer, _top_rows(conn, space), 0, level)
         if space.startswith(CLIENT):
             client_id = space[len(CLIENT):]
+            billed = billing_files.counts(conn, [client_id]).get(client_id) if viewer.sees_billing else 0
+            if billed:
+                items = [_virtual(f"{BILLING}:{client_id}", BILLING_LABEL, f"{BILLING}:{client_id}", translate=True, itemCount=billed)] + items
             sent = _sent(conn, viewer, client_id)
             if sent is not None:
                 items = [_virtual(f"{SENT}{client_id}", "Sent by the client", f"{SENT}{client_id}",
@@ -587,6 +639,30 @@ def download(viewer: Viewer, item_id: str):
         if not chain or chain[0]["kind"] != "file" or _rights(conn, viewer, chain) is None:
             return None
         return files.body(chain[0]["name"], chain[0]["storage_key"], None)
+
+
+def linkable(viewer: Viewer, item_id: str) -> tuple:
+    """A file the viewer may share by link: the client whose folder it is in, or '', and its name for History."""
+    with get_connection(snapshot=True) as conn:
+        item = _shared_item(conn, viewer, item_id)[0][0]
+        if item["kind"] != "file":
+            raise ValueError("Only files can be shared by link.")
+        client_id = item["space"][len(CLIENT):] if item["space"].startswith(CLIENT) else ""
+        return client_id, f"{_client_name(conn, client_id)} · {item['name']}" if client_id else item["name"]
+
+
+def public_file(token: str) -> tuple | None:
+    """The file a working link opens, as it is named now: what its page shows, and the file itself."""
+    with get_connection(snapshot=True) as conn:
+        link = receipt_links.opened_file(conn, token)
+        chain = _chain(conn, link["item_id"]) if link else []
+        if _gone(conn, chain):
+            return None
+        item = chain[0]
+    # Named fields only: who added it and where it is kept stay inside.
+    view = {"file": {"name": item["name"], "size": files.size_label(item["byte_size"]), "bytes": int(item["byte_size"]),
+                     "createdAt": item["created_at"]}, "expiresAt": link["expires_at"]}
+    return view, files.body(item["name"], item["storage_key"], None)
 
 
 def share_targets(viewer: Viewer, clients: list) -> dict:
@@ -702,6 +778,10 @@ def set_shares(viewer: Viewer, item_id: str, payload: dict, visible_client_ids: 
         before = {target for kind, target in current if kind == "client"}
         for client_id in sorted(companies - before):
             _record_activity(conn, viewer.name, f"shared a {noun} with", f"{names[client_id]} · {item['name']}", client_id)
+            telegram_alerts.company(conn, client_id, "file_shared", "/portal/files", file=item["name"])
+        for (kind, target), _ in wanted.items():
+            if kind == "user" and (kind, target) not in current:
+                telegram_alerts.person(conn, target, "file_shared", "/files?place=shared", file=item["name"])
         if before - companies:
             gone = {row["id"]: row["company_name"] for row in conn.execute(
                 f"SELECT id, company_name FROM clients WHERE id IN ({', '.join('?' for _ in before - companies)})",

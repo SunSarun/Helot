@@ -9,7 +9,7 @@ Helot is the software project's name. Shalom Solution remains the consulting com
 | Docker images | `helot-crm-api:latest`, `helot-crm-ui:latest`, `helot-crm-postgres:latest` (also release tags such as `:0.1.0`) |
 | Default PostgreSQL database and role | `helot_crm`, `helot` |
 | Session cookie | `helot_session` |
-| Redis workspace namespace | `helot:workspace:v3:*` |
+| Redis workspace namespace | `helot:workspace:v5:*` |
 | Browser language preference | `helot-language` |
 | Telegram tab storage | `helot.telegramLaunch` |
 | Direct-run secret directory | `~/.local/state/helot-crm` (or under `XDG_STATE_HOME`) |

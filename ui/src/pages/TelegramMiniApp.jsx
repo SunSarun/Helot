@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Send } from 'lucide-react';
 import { PrimaryButton, SecondaryButton } from '../components/ui/Primitives';
+import { SecondStep } from '../components/auth/SecondStep';
 import { useCrm } from '../context/CrmContext';
 import { announceReady, captureLaunch, setBackButton } from '../lib/telegramWebApp';
 import { useLanguage } from '../locales/language';
 
 // Entry point of the Telegram Mini App. Telegram opens /tg with signed launch data.
-// A linked Telegram account goes straight to the client portal or the staff workspace.
-// Otherwise the person signs in once with their CRM account to link it.
+// A linked Telegram account goes straight to the client portal or the staff workspace, after a code when the
+// account uses two-step sign-in. Otherwise the person signs in once with their CRM account to link it.
 export default function TelegramMiniApp() {
   const { t } = useLanguage();
   const { telegramSignIn, telegramLink } = useCrm();
@@ -23,16 +24,18 @@ export default function TelegramMiniApp() {
     signInRef.current = telegramSignIn;
   });
 
+  // A notification's Open button adds the page to show (?to=/tasks?record=…). Only a path inside the CRM counts.
   const openWorkspace = useCallback((user) => {
-    navigate(user?.permissions?.portalAccess ? '/portal' : '/overview', { replace: true });
+    const to = new URLSearchParams(window.location.search).get('to') || '';
+    navigate(/^\/(?![/\\])/.test(to) ? to : user?.permissions?.portalAccess ? '/portal' : '/overview', { replace: true });
   }, [navigate]);
 
   const start = useCallback(async () => {
     setState({ status: 'checking' });
     try {
-      const result = await signInRef.current(launch.initData);
-      if (result.linked) openWorkspace(result.user);
-      else setState({ status: 'link', firstName: result.firstName });
+      const { user, twoStep, firstName } = await signInRef.current(launch.initData);
+      if (user) openWorkspace(user);
+      else setState(twoStep ? { status: 'step', step: twoStep } : { status: 'link', firstName });
     } catch (error) {
       setState({ status: 'error', message: error instanceof TypeError ? 'The workspace is unavailable. Try again shortly.' : error.message });
     }
@@ -58,7 +61,9 @@ export default function TelegramMiniApp() {
     setPending(true);
     setState((previous) => ({ ...previous, error: '' }));
     try {
-      openWorkspace(await telegramLink(launch.initData, String(form.get('email') || ''), String(form.get('password') || '')));
+      const { user, twoStep } = await telegramLink(launch.initData, String(form.get('email') || ''), String(form.get('password') || ''));
+      if (user) openWorkspace(user);
+      else setState({ status: 'step', step: twoStep });
     } catch (error) {
       setState((previous) => ({ ...previous, error: error instanceof TypeError ? 'The workspace is unavailable. Try again shortly.' : error.message }));
     } finally {
@@ -81,7 +86,10 @@ export default function TelegramMiniApp() {
               <p className="mt-0.5 text-xs text-muted">{t('CRM Workspace')}</p>
             </div>
           </div>
-          <h1 id="tg-title">{heading}</h1>
+          {state.status === 'step' ? (
+            <SecondStep step={state.step} titleId="tg-title" onDone={openWorkspace}
+              onRestart={(message) => setState(message ? { status: 'error', message } : { status: 'link' })} />
+          ) : <h1 id="tg-title">{heading}</h1>}
 
           {state.status === 'checking' && <p className="mt-4 text-sm text-muted" role="status">{t('Opening your workspace…')}</p>}
 
@@ -101,7 +109,7 @@ export default function TelegramMiniApp() {
 
           {state.status === 'link' && (
             <form className="mt-4 grid gap-5" onSubmit={link}>
-              <p className="text-sm text-body">{t('Sign in once with your Shalom CRM account. Next time, the app opens straight away.')}</p>
+              <p className="text-sm text-body">{t('Sign in once with your Shalom CRM account. Next time, the app opens without your password.')}</p>
               <label className="auth-field">
                 {t('Email')}
                 <input name="email" type="email" autoComplete="username" required maxLength={254} disabled={pending} />

@@ -197,7 +197,7 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO reservations (id, full_name, email, phone_number, company_name, profession,
                           service_interest, message, client_id, created_at)
 SELECT 'SAMPLE-RES-' || c.number, c.contact, client.email, '', client.company_name,
-       'Operations Manager', s.name, 'We would like a timetable and a list of documents for registration.',
+       'Private limited company', s.name, 'We would like a timetable and a list of documents for registration.',
        client.id, to_char(today + c.started, 'DD Mon YYYY')
 FROM preview_companies c JOIN preview_services s ON s.id = c.service_id
 JOIN clients client ON client.id = 'SAMPLE-CL-' || c.number CROSS JOIN preview_clock

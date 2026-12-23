@@ -1,19 +1,25 @@
-import { useLanguage } from '../../locales/language';
+import { languages, useLanguage } from '../../locales/language';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { dateKey, todayKey } from '../../lib/dates';
-import { X } from 'lucide-react';
+import { Eye, EyeOff, X } from 'lucide-react';
 import { useCrm } from '../../context/CrmContext';
 import { ACCESS_ROLES } from '../../data/accessRoles';
+import { ADDRESS_FIELDS, CONTACT_FIELDS, WORK_FIELDS } from '../../data/profileFields';
+import { useWorkspaceData } from '../../lib/useWorkspaceData';
 import { Modal, PrimaryButton, SecondaryButton, StatusSelect } from '../ui/Primitives';
 import DeleteAction from '../ui/DeleteAction';
 import LogoPicker from '../ui/LogoPicker';
+import PhotoPicker from '../ui/PhotoPicker';
 import { UploadField } from '../ui/UploadProgress';
 import { CombinedPaymentModal, CreateBillModal, RecordPaymentModal } from './BillingModals';
+import MemberTwoStep from './MemberTwoStep';
 
 const inputClass =
   'w-full px-3.5 py-2.5 text-sm bg-canvas border border-line rounded-xl text-ink placeholder-placeholder focus:bg-surface focus:border-brand-border/40 outline-none transition-all';
 const labelClass = 'block text-xs font-semibold text-body mb-1.5';
+const sectionClass = 'border-t border-line pt-4 text-sm font-semibold text-ink';
+const hintClass = 'mt-1.5 text-xs text-muted empty:hidden';
 
 function ClientFormModal({ isEdit }) {
   const { t } = useLanguage();
@@ -72,7 +78,7 @@ function ClientFormModal({ isEdit }) {
             <input id="company-name-1"
               required
               className={inputClass}
-              placeholder="e.g., Khmer Sunrise Co., Ltd."
+              placeholder={t('e.g. Khmer Sunrise Co., Ltd.')}
               value={form.companyName}
               onChange={(e) => setForm({ ...form, companyName: e.target.value })}
             />
@@ -82,7 +88,7 @@ function ClientFormModal({ isEdit }) {
             <input id="registration-number-2"
               required
               className={inputClass}
-              placeholder="e.g., 123456789"
+              placeholder={t('e.g. 123456789')}
               value={form.registrationNumber}
               onChange={(e) => setForm({ ...form, registrationNumber: e.target.value })}
             />
@@ -91,7 +97,7 @@ function ClientFormModal({ isEdit }) {
             <label className={labelClass} htmlFor="business-type-3">{t("Business type")}</label>
             <input id="business-type-3"
               className={inputClass}
-              placeholder="e.g., Trading company"
+              placeholder={t('e.g. Trading company')}
               value={form.businessType}
               onChange={(e) => setForm({ ...form, businessType: e.target.value })}
             />
@@ -100,7 +106,7 @@ function ClientFormModal({ isEdit }) {
             <label className={labelClass} htmlFor="tax-vat-tin-4">{t("Tax / VAT TIN")}</label>
             <input id="tax-vat-tin-4"
               className={inputClass}
-              placeholder="e.g., K001-123456789"
+              placeholder={t('e.g. K001-123456789')}
               value={form.taxVatTin}
               onChange={(e) => setForm({ ...form, taxVatTin: e.target.value })}
             />
@@ -110,7 +116,7 @@ function ClientFormModal({ isEdit }) {
             <input id="primary-contact-person-5"
               required
               className={inputClass}
-              placeholder="e.g., Dara Sok"
+              placeholder={t('e.g. Dara Sok')}
               value={form.contactPerson}
               onChange={(e) => setForm({ ...form, contactPerson: e.target.value })}
             />
@@ -120,7 +126,7 @@ function ClientFormModal({ isEdit }) {
             <input id="phone-number-6"
               required
               className={inputClass}
-              placeholder="e.g., 012 345 678"
+              placeholder={t('e.g. 012 345 678')}
               value={form.phone}
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
             />
@@ -537,7 +543,7 @@ function UploadDocumentModal() {
           <input id="required-document-title-22"
             required
             className={inputClass}
-            placeholder="e.g., November VAT Sales Ledger"
+            placeholder={t('e.g. November VAT sales ledger')}
             value={form.documentName}
             onChange={(e) => setForm({ ...form, documentName: e.target.value })}
           />
@@ -551,8 +557,8 @@ function UploadDocumentModal() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className={labelClass}>{t("Document status")}</label>
-            <select id="attach-file-optional-23"
+            <label className={labelClass} htmlFor="document-status-23">{t("Document status")}</label>
+            <select id="document-status-23"
               className={inputClass}
               value={form.status}
               onChange={(e) => setForm({ ...form, status: e.target.value })}
@@ -635,7 +641,7 @@ function CreateTaskModal() {
           <input id="task-title-26"
             required
             className={inputClass}
-            placeholder="e.g., Prepare monthly VAT declaration"
+            placeholder={t('e.g. Prepare monthly VAT declaration')}
             value={form.title}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
           />
@@ -807,7 +813,7 @@ function LogInteractionModal() {
           <input id="interaction-summary-36"
             required
             className={inputClass}
-            placeholder="e.g., Discussed annual MOC filing requirements"
+            placeholder={t('e.g. Discussed annual MOC filing requirements')}
             value={form.summary}
             onChange={(e) => setForm({ ...form, summary: e.target.value })}
           />
@@ -828,7 +834,7 @@ function LogInteractionModal() {
           <label className={labelClass} htmlFor="pending-client-request-optional-38">{t("Pending Client Request (Optional)")}</label>
           <input id="pending-client-request-optional-38"
             className={inputClass}
-            placeholder="e.g., Client to send signed resolution"
+            placeholder={t('e.g. Client to send signed resolution')}
             value={form.pendingRequest}
             onChange={(e) => setForm({ ...form, pendingRequest: e.target.value })}
           />
@@ -892,12 +898,18 @@ function LogInteractionModal() {
   );
 }
 
+// Invites someone, or edits everything about their account: picture, profile, preferences and password, then their access.
 function MemberModal() {
   const { t } = useLanguage();
-  const { modalState, closeModal, inviteUser, updateUser, renewInvitation, deleteRecord, clients, saving, notify, activeUser } = useCrm();
+  const { modalState, closeModal, inviteUser, updateUser, updateUserPhoto, renewInvitation, deleteRecord, clients, users, saving, notify, activeUser } = useCrm();
   const member = modalState.payload;
   const existing = member?.id;
   const [link, setLink] = useState('');
+  // The profile and preferences are not in the member list, so they load when the window opens.
+  const account = useWorkspaceData(existing ? `/users/${encodeURIComponent(member.id)}` : null);
+  const saved = account.data?.user.details;
+  const [details, setDetails] = useState({});
+  const [password, setPassword] = useState({ next: '', current: '', shown: false });
   const [form, setForm] = useState({
     name: member?.name || '',
     email: member?.email || '',
@@ -910,23 +922,48 @@ function MemberModal() {
     )).map((client) => client.id),
   });
   const ownAccount = member?.id === activeUser.id;
+  // The picture and two-step sign-in save on their own, so they come from the live record.
+  const live = users.find((user) => user.id === member?.id);
   const customer = form.role === 'User';
   const roleOptions = ACCESS_ROLES.filter((role) => (role.name === 'User') === (member?.role === 'User'));
   const setInvitation = (result) => {
     if (result?.token) setLink(`${window.location.origin}/registration?invite=${encodeURIComponent(result.token)}`);
   };
+  const renamed = existing && form.name.trim() !== member.name;
+  const emailChanged = existing && form.email.trim().toLowerCase() !== member.email.toLowerCase();
+  // As in Settings, a new email or password for your own account needs your current one.
+  const confirming = ownAccount && (emailChanged || password.next);
   const submit = async (event) => {
     event.preventDefault();
     const payload = { ...form, assignedClients: form.assignedClients.join(', ') };
     if (existing) {
-      if (await updateUser(member.id, payload)) closeModal();
+      const changed = Object.fromEntries(Object.entries(details).filter(([key, value]) => value.trim() !== saved[key]));
+      if (password.next) changed.newPassword = password.next;
+      if (confirming) changed.currentPassword = password.current;
+      if (!await updateUser(member.id, { ...payload, ...changed })) return;
+      // The old invitation went to the old address and has stopped working, so hand over the new one.
+      if (emailChanged && form.status === 'Invited') setInvitation(await renewInvitation(member.id));
+      else closeModal();
     } else {
       setInvitation(await inviteUser(payload));
     }
   };
 
+  const detailProps = (name) => ({
+    className: inputClass, value: details[name] ?? saved?.[name] ?? '', disabled: !saved || saving,
+    onChange: (event) => setDetails({ ...details, [name]: event.target.value }),
+  });
+  const detailField = ({ name, label, ...attributes }) => (
+    <label key={name} className={name === 'streetAddress' ? 'block sm:col-span-2' : 'block'}><span className={labelClass}>{t(label)}</span>
+      <input {...detailProps(name)} {...attributes} autoComplete="off" />
+    </label>
+  );
+  // A display name that is just their name follows it, here and on the server.
+  const displayName = details.displayName ?? (renamed && saved?.displayName === member.name ? form.name : saved?.displayName) ?? '';
+
   return (
-    <Modal open onClose={closeModal} title={link ? t("Invitation ready") : existing ? t("Edit member access") : t("Invite workspace member")}>
+    <Modal open onClose={closeModal} maxWidth={existing && !link ? 'max-w-2xl' : undefined} subtitle={existing && !link ? member.name : undefined}
+      title={link ? t("Invitation ready") : existing ? t("Edit account") : t("Invite workspace member")}>
       {link ? (
         <div className="space-y-4">
           <p className="text-sm text-muted">{t`Share this one-time link with ${form.email}. It expires after seven days.`}</p>
@@ -945,13 +982,89 @@ function MemberModal() {
         </div>
       ) : (
         <form onSubmit={submit} className="space-y-4">
+          {existing && <>
+            <PhotoPicker initials={member.initials} photo={live?.photo} disabled={saving}
+              onChange={(file) => updateUserPhoto(member.id, file)} />
+            <h3 className="text-sm font-semibold text-ink">{t('Account details')}</h3>
+          </>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="block"><span className={labelClass}>{t("Full name")}</span>
-              <input className={inputClass} value={form.name} readOnly={Boolean(existing)} required onChange={(event) => setForm({ ...form, name: event.target.value })} />
-            </label>
-            <label className="block"><span className={labelClass}>{t("Work email")}</span>
-              <input className={inputClass} value={form.email} type="email" readOnly={Boolean(existing)} required onChange={(event) => setForm({ ...form, email: event.target.value })} />
-            </label>
+            <div>
+              <label><span className={labelClass}>{t("Full name")}</span>
+                <input className={inputClass} value={form.name} required maxLength={120} autoComplete="off" aria-describedby="member-name-note" onChange={(event) => setForm({ ...form, name: event.target.value })} />
+              </label>
+              <p id="member-name-note" role="status" className={hintClass}>
+                {renamed && !customer && t('Their clients, tasks, services and notes move to the new name. Past history keeps the old one.')}
+              </p>
+            </div>
+            <div>
+              <label><span className={labelClass}>{existing ? t('Sign-in email') : t("Work email")}</span>
+                <input className={inputClass} value={form.email} type="email" required maxLength={254} autoComplete="off" aria-describedby="member-email-note" onChange={(event) => setForm({ ...form, email: event.target.value })} />
+              </label>
+              <p id="member-email-note" role="status" className={hintClass}>
+                {emailChanged && !ownAccount && t(form.status === 'Invited' ? 'Their current invitation link stops working. You get a new one after saving.'
+                  : 'They sign in with this address from now on. Let them know.')}
+              </p>
+            </div>
+            {existing && <>
+              <label className="block"><span className={labelClass}>{t('Display name')}</span>
+                <input {...detailProps('displayName')} value={displayName} required maxLength={100} autoComplete="off" />
+              </label>
+              {[...CONTACT_FIELDS, ...WORK_FIELDS].map(detailField)}
+            </>}
+          </div>
+          {existing && <>
+            {account.error && <p role="alert" className="text-sm text-danger">{t('The account details could not be loaded.')}{' '}
+              <button type="button" className="font-semibold underline cursor-pointer" onClick={account.reload}>{t('Try again')}</button></p>}
+            {customer && <p className="text-xs text-muted">{t('This changes the portal login. The company’s contact persons are edited in Contacts.')}</p>}
+            <h3 className={sectionClass}>{t('Mailing address')}</h3>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{ADDRESS_FIELDS.map(detailField)}</div>
+            <h3 className={sectionClass}>{t('Preferences')}</h3>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="block"><span className={labelClass}>{t('Language')}</span>
+                <select {...detailProps('language')}>
+                  <option value="">{t('Same as their browser')}</option>
+                  {languages.map(({ code, label }) => <option key={code} value={code} lang={code}>{label}</option>)}
+                </select>
+              </label>
+              <label className="block"><span className={labelClass}>{t('Appearance')}</span>
+                <select {...detailProps('theme')}>
+                  {[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+                </select>
+              </label>
+            </div>
+            <h3 className={sectionClass}>{t('Password')}</h3>
+            {member.status === 'Invited' ? <p className="text-xs text-muted">{t('They choose their password when they accept the invitation.')}</p> : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className={labelClass} htmlFor="member-password">{t('New password')}</label>
+                  <div className="relative">
+                    <input id="member-password" className={`${inputClass} pr-11`} type={password.shown ? 'text' : 'password'} minLength={8} maxLength={256}
+                      autoComplete="new-password" aria-describedby="member-password-note" value={password.next} disabled={saving}
+                      onChange={(event) => setPassword({ ...password, next: event.target.value })} />
+                    <button type="button" className="absolute inset-y-0 right-0 grid w-11 cursor-pointer place-items-center text-muted hover:text-ink"
+                      aria-label={t(password.shown ? 'Hide password' : 'Show password')} onClick={() => setPassword({ ...password, shown: !password.shown })}>
+                      {password.shown ? <EyeOff size={17} /> : <Eye size={17} />}
+                    </button>
+                  </div>
+                  <p id="member-password-note" className={hintClass}>
+                    {t(!password.next ? 'Leave empty to keep the current password.' : ownAccount ? 'Use at least 8 characters.'
+                      : 'Use at least 8 characters. They are signed out and need this password to sign in, so pass it on.')}
+                  </p>
+                </div>
+                {confirming && (
+                  <label className="block"><span className={labelClass}>{t('Current password')}</span>
+                    <input className={inputClass} type="password" required maxLength={256} autoComplete="current-password" value={password.current} disabled={saving}
+                      onChange={(event) => setPassword({ ...password, current: event.target.value })} />
+                    <span className="mt-1.5 block text-xs text-muted">{t('Confirm it is you to change your own email or password.')}</span>
+                  </label>
+                )}
+              </div>
+            )}
+            <h3 className={sectionClass}>{t('Two-step sign-in')}</h3>
+            <MemberTwoStep member={live || member} own={ownAccount} client={customer} onLeave={closeModal} />
+            <h3 className={sectionClass}>{t('Access')}</h3>
+          </>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {!customer && <label className="block"><span className={labelClass}>{t("Department")}</span>
               <select className={inputClass} value={form.department} onChange={(event) => setForm({ ...form, department: event.target.value })}>
                 {[...new Set([form.department, 'Management', 'Tax & Compliance', 'Bookkeeping', 'Corporate Filing', 'Finance & Advisory', 'Operations', 'Client Services'])].map((name) => <option key={name} value={name}>{t(name)}</option>)}
@@ -1009,7 +1122,7 @@ function MemberModal() {
               <SecondaryButton onClick={async () => setInvitation(await renewInvitation(member.id))}>{t("Generate new link")}</SecondaryButton>
             )}
             <SecondaryButton onClick={closeModal}>{t("Cancel")}</SecondaryButton>
-            <PrimaryButton type="submit" disabled={saving}>{existing ? t("Save access") : t("Create invitation")}</PrimaryButton>
+            <PrimaryButton type="submit" disabled={saving}>{existing ? t("Save changes") : t("Create invitation")}</PrimaryButton>
           </div>
         </form>
       )}

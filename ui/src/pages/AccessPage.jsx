@@ -5,20 +5,24 @@ import {
 } from 'lucide-react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useCrm } from '../context/CrmContext';
+import { COMPANY_TYPES } from '../data/companyTypes';
 import { SERVICE_CATALOG } from '../data/serviceCatalog';
 import { PrimaryButton } from '../components/ui/Primitives';
+import { FormError } from '../components/auth/Authenticator';
+import { SecondStep, SetupOffer } from '../components/auth/SecondStep';
 import AuthPreferences from '../components/layout/AuthPreferences';
 import { chooseTheme } from '../lib/theme';
 import { takeSigninPicks } from '../lib/signinPicks';
 import consultationPhoto from '../assets/signin-consultation.webp';
 
-const fields = [
-  ['firstName', 'First name', 'text', 'given-name'],
-  ['lastName', 'Last name', 'text', 'family-name'],
-  ['resEmail', 'Email address', 'email', 'email'],
-  ['phoneNumber', 'Phone number', 'tel', 'tel'],
-  ['companyName', 'Company', 'text', 'organization'],
-  ['profession', 'Type of business', 'text', 'off'],
+// The consultation form's text fields. `hint` shows in the empty field; `optional` ones may stay empty.
+const FIELDS = [
+  { name: 'firstName', label: 'First name', hint: 'e.g. Dara', autoComplete: 'given-name' },
+  { name: 'lastName', label: 'Last name', hint: 'e.g. Sok', autoComplete: 'family-name' },
+  { name: 'resEmail', label: 'Email address', hint: 'name@example.com', type: 'email', autoComplete: 'email', wide: true },
+  { name: 'phoneNumber', label: 'Phone number', hint: 'e.g. 012 345 678', type: 'tel', autoComplete: 'tel' },
+  { name: 'telegramUsername', label: 'Telegram username', hint: '@username', optional: true, autoComplete: 'off', autoCapitalize: 'none', spellCheck: false },
+  { name: 'companyName', label: 'Company name', hint: 'e.g. Khmer Sunrise Co., Ltd.', autoComplete: 'organization' },
 ];
 
 // What the brand panel says the workspace is for.
@@ -40,6 +44,36 @@ function Wordmark({ caption, className = '' }) {
   );
 }
 
+function FieldLabel({ text, optional }) {
+  const { t } = useLanguage();
+  return <span>{t(text)}{optional && <span className="font-normal text-muted"> ({t('optional')})</span>}</span>;
+}
+
+// A ready-made list of company types; "Other" opens a field to type one. Either way it is sent as `profession`.
+function CompanyTypeField() {
+  const { t } = useLanguage();
+  const [type, setType] = useState('');
+  const other = type === 'Other';
+  return (
+    <>
+      <label className="auth-field">
+        <FieldLabel text="Company type" optional />
+        <select name={other ? undefined : 'profession'} value={type} onChange={(event) => setType(event.target.value)}>
+          <option value="">{t('Select a company type')}</option>
+          {COMPANY_TYPES.map((name) => <option key={name} value={name}>{t(name)}</option>)}
+          <option value="Other">{t('Other')}</option>
+        </select>
+      </label>
+      {other && (
+        <label className="auth-field sm:col-span-2">
+          <FieldLabel text="Your company type" />
+          <input name="profession" type="text" autoComplete="off" autoFocus required maxLength={120} placeholder={t('e.g. Cooperative')} />
+        </label>
+      )}
+    </>
+  );
+}
+
 // Sign in (/login), accept an invitation (/login?invite=…) and request a consultation (/registration).
 export default function AccessPage() {
   const { t, language } = useLanguage();
@@ -53,6 +87,13 @@ export default function AccessPage() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState(null);
+  const [step, setStep] = useState(null); // the code this sign-in still needs
+  const [offer, setOffer] = useState(null); // a client who just joined: { user, password }
+  const enter = (user) => {
+    const target = location.state?.from;
+    const home = user.permissions?.portalAccess ? '/portal' : '/overview';
+    navigate(target?.startsWith('/') && !target.startsWith('//') ? target : home, { replace: true });
+  };
   // What was picked on the sign-in page becomes the account's, so the workspace opens the way the page looked.
   // It stays on screen while it saves (chooseLanguage, chooseTheme), so nothing flips back in between.
   const keepPicks = (user) => {
@@ -74,13 +115,16 @@ export default function AccessPage() {
         // The form's language lets staff answer in it.
         setConfirmation(await submitReservation({ ...form, language }));
       } else {
-        const user = token
+        const { user, twoStep } = token
           ? await acceptInvitation(token, form.password)
           : await loginWithCredentials(form.email, form.password);
+        if (twoStep) {
+          setStep(twoStep);
+          return;
+        }
         keepPicks(user);
-        const target = location.state?.from;
-        const home = user.permissions?.portalAccess ? '/portal' : '/overview';
-        navigate(target?.startsWith('/') && !target.startsWith('//') ? target : home, { replace: true });
+        if (token) setOffer({ user, password: form.password });
+        else enter(user);
       }
     } catch (err) {
       setError(err instanceof TypeError ? 'Could not connect to the workspace. Try again shortly.' : err.message);
@@ -115,7 +159,16 @@ export default function AccessPage() {
         </header>
 
         <section className={`auth-form ${reservation ? 'auth-form-wide' : ''}`} aria-labelledby="auth-title">
-          {reservation && confirmation ? (
+          {step ? (
+            <SecondStep step={step} titleId="auth-title" passwordSaved={Boolean(token)} onSignedIn={keepPicks} onDone={enter}
+              onRestart={(message) => {
+                setStep(null);
+                setError(message);
+                if (token) navigate('/login', { replace: true }); // The invitation is used up: their password works now.
+              }} />
+          ) : offer ? (
+            <SetupOffer password={offer.password} titleId="auth-title" onDone={() => enter(offer.user)} />
+          ) : reservation && confirmation ? (
             <div className="grid gap-4">
               <span className="auth-done"><CheckCircle2 size={24} aria-hidden="true" /></span>
               <h1 id="auth-title">{t("Consultation requested")}</h1>
@@ -144,12 +197,13 @@ export default function AccessPage() {
                 {reservation ? (
                   <>
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      {fields.map(([name, label, type, autoComplete], index) => (
-                        <label className="auth-field" key={name}>
-                          {t(label)}
-                          <input name={name} type={type} autoComplete={autoComplete} required={index < 4} maxLength={200} />
+                      {FIELDS.map(({ name, label, hint, optional, wide, type = 'text', ...input }) => (
+                        <label className={`auth-field ${wide ? 'sm:col-span-2' : ''}`} key={name}>
+                          <FieldLabel text={label} optional={optional} />
+                          <input name={name} type={type} placeholder={t(hint)} required={!optional} maxLength={200} {...input} />
                         </label>
                       ))}
+                      <CompanyTypeField />
                     </div>
                     <label className="auth-field">
                       {t("Service")}
@@ -159,8 +213,8 @@ export default function AccessPage() {
                       </select>
                     </label>
                     <label className="auth-field">
-                      {t("How can we help?")}
-                      <textarea name="message" rows={4} maxLength={2000} />
+                      <FieldLabel text="How can we help?" optional />
+                      <textarea name="message" rows={4} maxLength={2000} placeholder={t('For example, what you need help with and any deadline.')} />
                     </label>
                   </>
                 ) : (
@@ -201,7 +255,7 @@ export default function AccessPage() {
                     </div>
                   </>
                 )}
-                {error && <p role="alert" className="rounded-lg bg-danger-soft p-3 text-sm text-danger">{t(error)}</p>}
+                <FormError>{t(error)}</FormError>
                 <PrimaryButton type="submit" disabled={pending} className="auth-submit w-full">
                   {pending ? t("Please wait…") : reservation ? t("Submit request") : token ? t("Activate account") : t("Sign in")}
                   {!pending && <ArrowRight size={16} aria-hidden="true" />}

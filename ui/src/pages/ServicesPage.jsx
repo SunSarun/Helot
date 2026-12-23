@@ -6,6 +6,9 @@ import { BriefcaseBusiness, CalendarClock, Hourglass, Inbox, Pencil, Plus, Repea
 import { useCrm } from '../context/CrmContext';
 import { dateLabel, timestampKey } from '../lib/dates';
 import { ProgressSummary, ServiceProgressModal } from '../components/ui/ServiceProgress';
+import FilterBar from '../components/ui/FilterBar';
+import { useListFilters, withoutParams } from '../lib/useListFilters';
+import { serviceFilters } from '../lib/listFilters';
 import TransferMenu from '../components/transfer/TransferMenu';
 import {
   PageHeader,
@@ -13,14 +16,11 @@ import {
   SecondaryButton,
   KpiCard,
   KpiRow,
-  SearchInput,
-  FilterSelect,
   StatusBadge,
   AvatarMonogram,
   PersonChip,
   Modal,
   Card,
-  Toolbar,
 } from '../components/ui/Primitives';
 
 function ServiceCatalogModal({ services, onClose, onAdd, onEdit }) {
@@ -137,12 +137,10 @@ export default function ServicesPage() {
   useEffect(() => {
     if (canManageContracts && linkedEngagement) {
       openModal('editService', { engagement: linkedEngagement });
-      setParams({}, { replace: true });
+      setParams(withoutParams('record'), { replace: true });
     }
   }, [canManageContracts, linkedEngagement, openModal, setParams]);
 
-  const [search, setSearch] = useState('');
-  const [selectedServiceId, setSelectedServiceId] = useState('ALL');
   const [catalogOpen, setCatalogOpen] = useState(false);
 
   const kpis = useMemo(() => {
@@ -155,22 +153,10 @@ export default function ServicesPage() {
     return { active, recurring, pending, expiring };
   }, [engagements]);
 
-  const filteredEngagements = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return engagements.filter((e) => {
-      const matchesCatalog =
-        selectedServiceId === 'ALL' || e.serviceId === selectedServiceId;
-      const matchesSearch =
-        !q ||
-        e.clientName.toLowerCase().includes(q) ||
-        e.serviceName.toLowerCase().includes(q) ||
-        e.serviceShort.toLowerCase().includes(q) ||
-        t(e.serviceName).toLowerCase().includes(q) ||
-        t(e.serviceShort).toLowerCase().includes(q) ||
-        (e.owners || [e.owner]).some((name) => name.toLowerCase().includes(q));
-      return matchesCatalog && matchesSearch;
-    }).sort((left, right) => left.clientName.localeCompare(right.clientName) || t(left.serviceName).localeCompare(t(right.serviceName)));
-  }, [engagements, search, selectedServiceId, t]);
+  const list = useListFilters(serviceFilters(engagements));
+  const filteredEngagements = engagements
+    .filter((e) => list.matches(e, [e.clientName, e.serviceName, e.serviceShort, t(e.serviceName), t(e.serviceShort), ...(e.owners || [e.owner])]))
+    .sort((left, right) => left.clientName.localeCompare(right.clientName) || t(left.serviceName).localeCompare(t(right.serviceName)));
 
   function closeProgress() {
     setProgressId(null);
@@ -238,21 +224,7 @@ export default function ServicesPage() {
       )}
 
       <Card className="overflow-hidden">
-        <Toolbar summary={t`${filteredEngagements.length} services`}>
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder={t("Search services")}
-            className="sm:w-80"
-          />
-          <FilterSelect
-            label="Filter by service type"
-            value={selectedServiceId}
-            onChange={setSelectedServiceId}
-            options={[{ value: 'ALL', label: 'All service types' }, ...services.map((srv) => ({ value: srv.id, label: srv.name }))]}
-            className="sm:w-56"
-          />
-        </Toolbar>
+        <FilterBar list={list} placeholder="Search services" summary={t`${filteredEngagements.length} services`} />
 
         <SelectableList rows={filteredEngagements} kind="engagements" describe={r => r.clientName + ' · ' + t(r.serviceName)}>
           <div className="overflow-x-auto">

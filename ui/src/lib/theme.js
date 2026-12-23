@@ -22,7 +22,7 @@ try {
   if (THEMES.includes(stored)) remembered = stored;
 } catch { /* Private browsing: the device's setting until the account loads. */ }
 
-export const storedTheme = () => remembered;
+const storedTheme = () => remembered;
 // This browser's theme, kept current for the components that show it.
 export const useStoredTheme = () => useSyncExternalStore(subscribe, storedTheme, () => '');
 

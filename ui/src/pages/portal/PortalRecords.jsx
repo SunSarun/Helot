@@ -1,19 +1,23 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Archive, ArrowLeft, ArrowRight, BriefcaseBusiness, CalendarDays, Check, Circle, CircleCheck, Clock3, CreditCard, FileText, FileUp, Hourglass, MessageSquare, Paperclip, Plus, ReceiptText, Upload } from 'lucide-react';
 import { Link, useLocation, useParams } from 'react-router';
-import { KpiCard, PageHeader, PrimaryButton, SecondaryButton, StatusBadge } from '../../components/ui/Primitives';
+import FilterBar, { MainFilters } from '../../components/ui/FilterBar';
+import { Card, KpiCard, PageHeader, PrimaryButton, SecondaryButton, StatusBadge } from '../../components/ui/Primitives';
 import { RequestServiceModal, ServiceRequestList } from './PortalServiceRequests';
 import { useCrm } from '../../context/CrmContext';
 import { UploadSpot } from '../../components/ui/UploadProgress';
 import { dateKey, dateLabel, todayKey } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
+import { useListFilters } from '../../lib/useListFilters';
 import { useWorkspaceData } from '../../lib/useWorkspaceData';
 import { AgendaPanel, StatTiles } from '../../components/dashboard/DashboardParts';
 import { greeting } from '../../lib/dashboard';
-import { portalServiceLink, upcomingPortalEvents } from '../../lib/portalRecords';
+import { portalDocumentFilters, portalHistoryFilters, requestFilters, serviceFilters, worthFiltering } from '../../lib/listFilters';
+import { isSubmitted, needsUpload, portalServiceLink, upcomingPortalEvents } from '../../lib/portalRecords';
 import { useLanguage } from '../../locales/language';
 
-export function PortalPanel({ id, title, action, children }) {
+// ``filter``: the FilterBar of the panel's list, drawn from edge to edge under the title.
+export function PortalPanel({ id, title, action, filter, children }) {
   const heading = useId();
   const section = useRef(null);
   const { hash } = useLocation();
@@ -27,6 +31,7 @@ export function PortalPanel({ id, title, action, children }) {
         <h2 id={heading} className="text-base font-semibold">{title}</h2>
         {action}
       </div>
+      {filter && <div className="-mx-5 mb-4 border-t border-line">{filter}</div>}
       {children}
     </section>
   );
@@ -91,10 +96,6 @@ function ServiceCards({ services, empty, compact = false }) {
     </ul>
   );
 }
-
-// The API reports an unreviewed portal upload as submitted. Staff rejection clears it.
-const isSubmitted = (document) => document.status !== 'Received' && Boolean(document.submitted);
-const needsUpload = (document) => document.status !== 'Received' && !document.submitted;
 
 // The button keeps one size while it uploads: the progress shows on the row's own line below (UploadSpot).
 function DocumentUpload({ document }) {
@@ -310,11 +311,31 @@ export function PortalOverviewPage() {
   );
 }
 
+const documentTexts = (item, t) => [item.documentName, t(item.documentName), item.serviceName, t(item.serviceName), item.fileName];
+const serviceTexts = (item, t) => [item.serviceName, t(item.serviceName), item.serviceShort, t(item.cycleLabel)];
+
+// A checklist with its own search and filters. `prefix` tells it from other lists on the page.
+function DocumentChecklist({ documents, filtered, prefix, empty, children }) {
+  const { t } = useLanguage();
+  const list = useListFilters(portalDocumentFilters(documents), { prefix });
+  const shown = documents.filter((item) => list.matches(item, documentTexts(item, t)));
+  return (
+    <PortalPanel id="documents" title={t('Document checklist')} action={<PanelLink to="/portal/messages">{t('Send a file securely')}</PanelLink>}
+      filter={filtered && <FilterBar list={list} placeholder="Search documents" searchClassName="sm:w-64" summary={t`${shown.length} documents`} />}>
+      <DocumentList documents={shown} empty={documents.length ? t('No document checklist items match your filter.') : empty} />
+      {children}
+    </PortalPanel>
+  );
+}
+
 export function PortalServicesPage() {
   const { t } = useLanguage();
   const { engagements, documents, services, serviceRequests = [] } = useCrm();
   const [requesting, setRequesting] = useState(false);
   const open = engagements.filter((service) => service.status !== 'Completed');
+  const list = useListFilters(serviceFilters(open, { portal: true }));
+  const shown = open.filter((service) => list.matches(service, serviceTexts(service, t)));
+  const requestList = useListFilters(requestFilters(serviceRequests), { prefix: 'request' });
 
   return (
     <div className="space-y-6">
@@ -322,18 +343,17 @@ export function PortalServicesPage() {
         actions={services.length > 0 && (
           <PrimaryButton onClick={() => setRequesting(true)}><Plus size={16} aria-hidden="true" />{t('Request a service')}</PrimaryButton>
         )} />
-      <PortalPanel title={t('Open services')} action={<PanelLink to="/portal/archive">{t('Completed services')}</PanelLink>}>
-        <ServiceCards services={open} empty={t('You have no open service engagements.')} />
+      <PortalPanel title={t('Open services')} action={<PanelLink to="/portal/archive">{t('Completed services')}</PanelLink>}
+        filter={open.length > 0 && <FilterBar list={list} placeholder="Search services" searchClassName="sm:w-64" summary={t`${shown.length} services`} />}>
+        <ServiceCards services={shown} empty={open.length ? t('No engagements found for this filter.') : t('You have no open service engagements.')} />
       </PortalPanel>
       {serviceRequests.length > 0 && (
-        <PortalPanel id="requests" title={t('Your service requests')}>
-          <ServiceRequestList />
+        <PortalPanel id="requests" title={t('Your service requests')} action={<div className="flex flex-wrap items-center gap-2"><MainFilters list={requestList} /></div>}>
+          <ServiceRequestList requests={serviceRequests.filter((item) => requestList.matches(item, []))} />
         </PortalPanel>
       )}
       {requesting && <RequestServiceModal onClose={() => setRequesting(false)} />}
-      <PortalPanel id="documents" title={t('Document checklist')} action={<PanelLink to="/portal/messages">{t('Send a file securely')}</PanelLink>}>
-        <DocumentList documents={documents} empty={t('There are no document requests.')} />
-      </PortalPanel>
+      <DocumentChecklist documents={documents} filtered={documents.length > 0} prefix="doc" empty={t('There are no document requests.')} />
     </div>
   );
 }
@@ -341,29 +361,33 @@ export function PortalServicesPage() {
 export function PortalDocumentsPage() {
   const { t } = useLanguage();
   const { documents } = useCrm();
-  const outstanding = documents.filter(needsUpload);
-  const submitted = documents.filter(isSubmitted);
-  const received = documents.filter((document) => document.status === 'Received');
+  const list = useListFilters(portalDocumentFilters(documents));
+  const shown = documents.filter((item) => list.matches(item, documentTexts(item, t)));
+  const isReceived = (document) => document.status === 'Received';
+  // One bar for all three groups; while it filters, only the groups with a result show.
+  const groups = [
+    { key: 'upload', title: 'To upload', test: needsUpload, empty: 'There are no documents waiting for you.' },
+    { key: 'review', title: 'Awaiting review', test: isSubmitted },
+    { key: 'received', title: 'Received documents', test: isReceived, empty: 'No received documents yet.' },
+  ].map((group) => ({ ...group, rows: shown.filter(group.test) })).filter(({ rows, empty }) => rows.length || (empty && !list.active));
 
   return (
     <div className="space-y-6">
       <PageHeader title={t('Documents')} subtitle={t('Send us the documents we need for each service. Files can be up to 1 GB, and we check each one.')} />
       <div className="grid grid-cols-3 gap-3 sm:gap-4">
-        <KpiCard icon={FileUp} label={t('To upload')} value={outstanding.length} iconBg="bg-warning-soft" iconText="text-warning" />
-        <KpiCard icon={Hourglass} label={t('Awaiting review')} value={submitted.length} iconBg="bg-teal-soft" iconText="text-teal" />
-        <KpiCard icon={CircleCheck} label={t('Received documents')} value={received.length} iconBg="bg-success-soft" iconText="text-success" />
+        <KpiCard icon={FileUp} label={t('To upload')} value={documents.filter(needsUpload).length} iconBg="bg-warning-soft" iconText="text-warning" />
+        <KpiCard icon={Hourglass} label={t('Awaiting review')} value={documents.filter(isSubmitted).length} iconBg="bg-teal-soft" iconText="text-teal" />
+        <KpiCard icon={CircleCheck} label={t('Received documents')} value={documents.filter(isReceived).length} iconBg="bg-success-soft" iconText="text-success" />
       </div>
-      <PortalPanel title={t('To upload')} action={<PanelLink to="/portal/messages">{t('Send a file securely')}</PanelLink>}>
-        <DocumentList documents={outstanding} empty={t('There are no documents waiting for you.')} />
-      </PortalPanel>
-      {submitted.length > 0 && (
-        <PortalPanel title={t('Awaiting review')}>
-          <DocumentList documents={submitted} />
-        </PortalPanel>
+      {documents.length > 0 && (
+        <Card><FilterBar list={list} bordered={false} placeholder="Search documents" summary={t`${shown.length} documents`} /></Card>
       )}
-      <PortalPanel title={t('Received documents')}>
-        <DocumentList documents={received} empty={t('No received documents yet.')} />
-      </PortalPanel>
+      {groups.map(({ key, title, rows, empty }) => (
+        <PortalPanel key={key} title={t(title)} action={key === 'upload' && <PanelLink to="/portal/messages">{t('Send a file securely')}</PanelLink>}>
+          <DocumentList documents={rows} empty={empty && t(empty)} />
+        </PortalPanel>
+      ))}
+      {!groups.length && <EmptyText>{t('No document checklist items match your filter.')}</EmptyText>}
     </div>
   );
 }
@@ -419,10 +443,9 @@ export function PortalServicePage() {
           </dl>
         </PortalPanel>
       </div>
-      <PortalPanel id="documents" title={t('Document checklist')} action={<PanelLink to="/portal/messages">{t('Send a file securely')}</PanelLink>}>
-        <DocumentList documents={checklist} empty={t('There are no document requests for this engagement.')} />
+      <DocumentChecklist documents={checklist} filtered={worthFiltering(checklist)} empty={t('There are no document requests for this engagement.')}>
         {generalDocuments && <div className="mt-4"><PanelLink to="/portal/services#documents">{t('View the full checklist')}</PanelLink></div>}
-      </PortalPanel>
+      </DocumentChecklist>
     </div>
   );
 }
@@ -430,18 +453,33 @@ export function PortalServicePage() {
 export function PortalArchivePage() {
   const { t } = useLanguage();
   const { engagements, documents } = useCrm();
-  const completed = engagements.filter((service) => service.status === 'Completed');
-  const received = documents.filter((document) => document.status === 'Received');
+  const entries = [
+    ...engagements.filter((service) => service.status === 'Completed')
+      .map((record) => ({ type: 'service', record, serviceName: record.serviceName, date: record.contractEnd, texts: serviceTexts(record, t) })),
+    ...documents.filter((document) => document.status === 'Received')
+      .map((record) => ({ type: 'document', record, serviceName: record.serviceName, date: record.receivedDate, texts: documentTexts(record, t) })),
+  ];
+  const list = useListFilters(portalHistoryFilters(entries, [['service', 'Completed services'], ['document', 'Received documents']]));
+  const shown = entries.filter((entry) => list.matches(entry, entry.texts));
+  const [completed, received] = ['service', 'document'].map((type) => shown.filter((entry) => entry.type === type).map(({ record }) => record));
 
   return (
     <div className="space-y-6">
       <PageHeader title={t('History')} subtitle={t('Finished services, received documents, and old messages.')} />
-      <PortalPanel title={t('Completed services')}>
-        <ServiceCards services={completed} empty={t('No completed services yet.')} />
-      </PortalPanel>
-      <PortalPanel title={t('Received documents')}>
-        <DocumentList documents={received} empty={t('No received documents yet.')} />
-      </PortalPanel>
+      {entries.length > 0 && (
+        <Card><FilterBar list={list} bordered={false} placeholder="Search archived records" summary={t`${shown.length} records`} /></Card>
+      )}
+      {(completed.length > 0 || !list.active) && (
+        <PortalPanel title={t('Completed services')}>
+          <ServiceCards services={completed} empty={t('No completed services yet.')} />
+        </PortalPanel>
+      )}
+      {(received.length > 0 || !list.active) && (
+        <PortalPanel title={t('Received documents')}>
+          <DocumentList documents={received} empty={t('No received documents yet.')} />
+        </PortalPanel>
+      )}
+      {list.active && !shown.length && <EmptyText>{t('No archived records match your filters.')}</EmptyText>}
       <PortalPanel title={t('Archived messages')}>
         <Link to="/portal/messages?tab=archive" className="auth-link text-sm"><Archive size={16} aria-hidden="true" />{t('Open archived messages')}</Link>
       </PortalPanel>

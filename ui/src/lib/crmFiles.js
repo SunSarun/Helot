@@ -1,13 +1,13 @@
 import { assertChangesAllowed } from './workspaceApi';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api';
-export const MAX_UPLOAD_BYTES = 1024 ** 3;
+const MAX_UPLOAD_BYTES = 1024 ** 3;
 // Inline previews fetch the whole file, so very large "images" are only offered as downloads.
 export const MAX_PREVIEW_BYTES = 25 * 1024 * 1024;
 
 // Streams one file to POST /api/uploads (up to 1 GB) and reports progress from 0 to 1.
 // The server returns an upload ID that a document or message request then attaches.
-export function uploadFile(file, onProgress) {
+function uploadFile(file, onProgress) {
   try {
     assertChangesAllowed();
   } catch (error) {

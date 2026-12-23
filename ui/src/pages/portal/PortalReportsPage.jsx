@@ -4,21 +4,25 @@ import { useLanguage } from '../../locales/language';
 import { useWorkspaceData } from '../../lib/useWorkspaceData';
 import { downloadFile } from '../../lib/crmFiles';
 import { timestampKey, dateLabel } from '../../lib/dates';
-import { PageHeader, SearchInput, SecondaryButton, Modal } from '../../components/ui/Primitives';
+import FilterBar from '../../components/ui/FilterBar';
+import { reportFilters } from '../../lib/listFilters';
+import { useListFilters } from '../../lib/useListFilters';
+import { Card, PageHeader, SecondaryButton, Modal } from '../../components/ui/Primitives';
 
 export default function PortalReportsPage() {
   const { t, formatDate } = useLanguage();
   const { data, error, loading, reload } = useWorkspaceData('/portal/reports');
-  const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(null);
-  const reports = (data?.reports ?? []).filter((r) => [r.title, r.taskTitle, r.serviceName, r.authorName].some((v) => v.toLowerCase().includes(search.trim().toLowerCase())));
+  const all = data?.reports ?? [];
+  const list = useListFilters(reportFilters(all));
+  const reports = all.filter((r) => list.matches(r, [r.title, r.taskTitle, r.serviceName, t(r.serviceName), r.authorName, r.summary]));
   const reportDate = (value) => formatDate(timestampKey(value), true, dateLabel(timestampKey(value)));
   return <div className="space-y-6">
     <PageHeader title={t('Reports')} subtitle={t('Completed work, results, and files shared by your agent.')} actions={<SecondaryButton onClick={reload}>{t('Refresh')}</SecondaryButton>} />
-    <SearchInput value={search} onChange={setSearch} placeholder="Search reports" className="sm:max-w-sm" />
+    {all.length > 0 && <Card><FilterBar list={list} bordered={false} placeholder="Search reports" searchClassName="sm:w-60" summary={t`${reports.length} reports`} /></Card>}
     {loading && !data && <p role="status">{t('Loading…')}</p>}
     {error && <div role="alert" className="rounded-xl bg-danger-soft p-4 text-sm text-danger">{t(error.message)} <button type="button" onClick={reload} className="underline">{t('Retry')}</button></div>}
-    {data && !reports.length && <p className="rounded-2xl border border-line bg-surface p-6 text-sm text-muted">{t('No reports yet. Your agent can share a report after completing a task.')}</p>}
+    {data && !reports.length && <p className="rounded-2xl border border-line bg-surface p-6 text-sm text-muted">{t(all.length ? 'No reports match your filters.' : 'No reports yet. Your agent can share a report after completing a task.')}</p>}
     <ul className="grid gap-4 md:grid-cols-2">
       {reports.map((r) => <li key={r.id} className="rounded-2xl border border-line bg-surface p-5">
         <div className="flex items-start gap-3">

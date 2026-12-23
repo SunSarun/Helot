@@ -1,28 +1,34 @@
 import SelectableList, { RowCheck } from '../ui/SelectableList';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlertTriangle, Building2, ChevronRight, Contact, Download, Eye, File, FileArchive, FileImage, FileSpreadsheet, FileText,
-  Folder, FolderLock, FolderPlus, Inbox, Pencil, Share2, Upload, UserRoundX, Users, UsersRound,
+  Folder, FolderLock, FolderPlus, Inbox, Link2, Pencil, ReceiptText, Share2, Upload, UserRoundX, Users, UsersRound,
 } from 'lucide-react';
 import { useCrm } from '../../context/CrmContext';
-import { downloadFile, filePayload, imageBlob, looksLikeImage, MAX_PREVIEW_BYTES } from '../../lib/crmFiles';
+import { downloadFile, filePayload, looksLikeImage, MAX_PREVIEW_BYTES } from '../../lib/crmFiles';
 import { dateKey, dateLabel, timestampKey } from '../../lib/dates';
-import { ACCESS_LABEL, downloadPath, driveApi, drivePath, fileKind, whereFor } from '../../lib/drive';
+import { ACCESS_LABEL, downloadPath, driveApi, drivePath, fileKind, itemPath, whereFor } from '../../lib/drive';
+import { savedDocument } from '../../lib/billingDocuments';
+import { billingFileOptions, fileTypeOptions } from '../../lib/listFilters';
 import { startUpload } from '../../lib/uploadProgress';
+import { useImage } from '../../lib/useImage';
 import { useWorkspaceData } from '../../lib/useWorkspaceData';
 import { useLanguage } from '../../locales/language';
+import DocumentTools from '../billing/DocumentTools';
 import DeleteAction from '../ui/DeleteAction';
-import { Modal, PrimaryButton, SearchInput, SecondaryButton } from '../ui/Primitives';
+import { FilterSelect, Modal, PrimaryButton, SearchInput, SecondaryButton } from '../ui/Primitives';
 import { UploadSpot } from '../ui/UploadProgress';
+import { BillingFileActions, BillingFileChips, BillingFileMeta } from './BillingFile';
+import { LinkButtons, LinkChip } from './FileLink';
 import ShareDialog from './ShareDialog';
 
 const FILE_ICONS = { image: FileImage, sheet: FileSpreadsheet, archive: FileArchive, text: FileText, file: File };
 const ICON_BUTTON = 'grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line bg-surface text-body transition-colors hover:bg-canvas hover:text-ink cursor-pointer';
-const placeIcon = (place) => (place.id === 'mine' ? FolderLock : place.id === 'shared' ? Share2 : place.id === 'clients'
-  ? Contact : place.id === 'team' ? Building2 : place.formerMember ? UserRoundX : UsersRound);
+const placeIcon = (place) => (place.id === 'mine' ? FolderLock : place.id === 'shared' ? Share2 : place.id === 'links' ? Link2 : place.id === 'clients'
+  ? Contact : place.id === 'billing' ? ReceiptText : place.id === 'team' ? Building2 : place.formerMember ? UserRoundX : UsersRound);
 // What a client sent us comes from its checklist and messages, so it downloads from its own address.
 const fileUrl = (item) => item.download || downloadPath(item.id);
-const isClientPlace = (place) => /^(client|sent):/.test(place || '');
+const isClientPlace = (place) => /^(client|sent|billing):/.test(place || '');
 
 function When({ value }) {
   const { formatDate } = useLanguage();
@@ -74,27 +80,8 @@ function NameDialog({ title, initial = '', submitLabel, onClose, onSubmit }) {
 
 function ImagePreview({ item, onClose }) {
   const { t } = useLanguage();
-  const [state, setState] = useState({ url: '', failed: false });
   const source = fileUrl(item);
-  useEffect(() => {
-    let active = true;
-    let url = '';
-    imageBlob(source)
-      .then((blob) => {
-        if (!active) return;
-        if (!blob) {
-          setState({ url: '', failed: true });
-          return;
-        }
-        url = URL.createObjectURL(blob);
-        setState({ url, failed: false });
-      })
-      .catch(() => active && setState({ url: '', failed: true }));
-    return () => {
-      active = false;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [source]);
+  const state = useImage(source);
 
   return (
     <Modal open onClose={onClose} maxWidth="max-w-3xl" title={item.name} subtitle={item.size}>
@@ -111,7 +98,7 @@ function ImagePreview({ item, onClose }) {
 
 function Places({ places, current, onOpen }) {
   const { t } = useLanguage();
-  // A client's folder, and what the client sent, belong under Clients.
+  // A client's folder, what the client sent, and its invoices and receipts belong under Clients.
   const selected = isClientPlace(current) ? 'clients' : current;
   const groups = [
     ['', places.filter((place) => !place.team && !place.formerMember)],
@@ -154,11 +141,14 @@ function Places({ places, current, onOpen }) {
   );
 }
 
-function ShareChips({ shares }) {
+// Who else has an item, and whether it has a share link.
+function FileChips({ item }) {
   const { t } = useLanguage();
-  if (!shares?.length) return null;
+  const { sharedWith: shares, link } = item;
+  if (!shares?.length && !link) return null;
   return (
     <p className="mt-1.5 flex flex-wrap items-center gap-1" aria-label={t('Shared with')}>
+      <LinkChip link={link} />
       {shares.map((share) => (
         <span key={`${share.type}:${share.id}`} className={`inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${share.type === 'client'
           ? 'bg-warning-soft text-warning' : 'bg-brand-soft text-brand-text'}`}>
@@ -178,13 +168,14 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
   const here = folder ? `folder:${folder}` : `place:${place}`;
   // Moving to another place or folder keeps the current one on screen until the new one arrives, so the
   // places and the list never blank out in between.
-  const { data, error, loading, stale, reload } = useWorkspaceData(drivePath({ place, folder }), { keepPrevious: true });
-  const [filter, setFilter] = useState({ at: '', text: '' });
+  const { data, error, loading, stale, reload } = useWorkspaceData(drivePath({ place, folder }), { keepPrevious: true, live: true });
+  const [filter, setFilter] = useState({ at: '', text: '', type: '' });
   const [dialog, setDialog] = useState(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const picker = useRef(null);
-  const search = filter.at === here ? filter.text : '';
+  // The search and type start over in every folder.
+  const { text: search, type } = filter.at === here ? filter : { text: '', type: '' };
   const listing = data;
 
   const fail = (failure) => {
@@ -218,12 +209,12 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
 
   const remove = async (item) => {
     try {
-      await driveApi.remove(item.id);
+      await driveApi.remove(item);
     } catch (failure) {
       if (failure.status === 401) refresh();
       throw failure;
     }
-    notify(item.kind === 'folder' ? 'Folder deleted.' : 'File deleted.');
+    notify(item.billing ? 'Removed from Files.' : item.kind === 'folder' ? 'Folder deleted.' : 'File deleted.');
     reload();
     return true;
   };
@@ -235,11 +226,15 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
     else if (previewable(item)) setDialog({ type: 'preview', item });
     else downloadFile(fileUrl(item));
   };
-  // "Sent by the client" is a name the app gives, so it follows the reader's language.
+  // "Sent by the client" and "Invoices and receipts" are names the app gives, so they follow the reader's language.
   const nameOf = (item) => (item.translate ? t(item.name) : item.name);
 
   const query = search.trim().toLowerCase();
-  const items = (listing?.items ?? []).filter((item) => !query || nameOf(item).toLowerCase().includes(query));
+  const billing = /^billing(:|$)/.test(listing?.place || '');
+  const linkPlace = listing?.place === 'links' && !listing.folderId;
+  const types = (billing ? billingFileOptions : fileTypeOptions)(listing?.items ?? []);
+  const typeFilter = types.find((option) => option.value === type);
+  const items = (listing?.items ?? []).filter((item) => (!query || `${nameOf(item)} ${item.billing?.clientName || ''}`.toLowerCase().includes(query)) && (!typeFilter || typeFilter.test(item)));
   // A place chosen on the side shows as chosen at once, before its files arrive.
   const current = stale && !folder ? place : listing?.place || (folder ? '' : place);
   const atTop = listing && !listing.folderId;
@@ -248,6 +243,8 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
   const hint = !atTop ? '' : portal ? t('Files and folders our team shared with your company. Open or download them any time.')
     : listing.place === 'mine' ? t('Only you can see these until you share them.')
       : listing.place === 'shared' ? t('Files and folders other people shared with you.')
+        : linkPlace ? t('Anyone with the link can open these until the link expires. The newest link is on top.')
+        : billing ? t('Invoices and receipts that were exported or shared. The PDF and its link always show the latest details. Only billing staff see this list.')
         : listing.place === 'clients' ? t('A folder for each client you work with. Each client can open and download what is in its folder.')
           : listing.place.startsWith('client:') ? t`Everyone who works with ${company} can add files here.`
             : listing.place.startsWith('sent:') ? t`What ${company} sent us through the portal. Read only.`
@@ -257,6 +254,8 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
   const empty = query ? t('No files or folders match your search.')
     : portal ? t('Nothing has been shared with your company yet.')
       : listing?.place === 'shared' && atTop ? t('Nothing has been shared with you yet.')
+        : linkPlace ? t('Nothing is shared by link. Choose Share link on a file to make one.')
+        : billing ? t('Download, sign or share an invoice or receipt in Billing and it appears here.')
         : listing?.place === 'clients' ? t('You are not working with any clients yet.')
           : listing?.place?.startsWith('sent:') ? t('Nothing from this client yet.')
             : listing?.canEdit ? t('This folder is empty. Upload files or create a folder.') : t('This folder is empty.');
@@ -288,7 +287,6 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
             {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-            <SearchInput value={search} onChange={(text) => setFilter({ at: here, text })} placeholder={t('Search this folder')} className="w-full sm:w-52" />
             {listing.canEdit && !portal && (
               <>
                 <SecondaryButton onClick={() => setDialog({ type: 'folder' })} disabled={busy}><FolderPlus size={15} aria-hidden="true" />{t('New folder')}</SecondaryButton>
@@ -297,6 +295,14 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
               </>
             )}
           </div>
+        </div>
+      )}
+
+      {listing && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+          <SearchInput value={search} onChange={(text) => setFilter({ at: here, text, type })} placeholder={t('Search this folder')} className="w-full sm:w-52" />
+          {types.length > 0 && <FilterSelect label="Type" value={typeFilter ? type : ''} onChange={(value) => setFilter({ at: here, text: search, type: value })}
+            options={[{ value: '', label: 'All types' }, ...types]} className="w-full sm:w-40" />}
         </div>
       )}
 
@@ -346,13 +352,15 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
           </p>
         )}
         {items.length > 0 && (
-          <SelectableList off={portal} rows={items} kind="drive" reload={reload} describe={r => nameOf(r)}>
+          <SelectableList off={portal} rows={items} kind={linkPlace ? 'file-links' : 'drive'} reload={reload} describe={r => nameOf(r)}
+            tools={billing ? (selected) => <DocumentTools documents={selected.map(savedDocument)} onChange={reload} /> : undefined}>
             <ul className="divide-y divide-line-soft">
               {items.map((item) => {
-                const Icon = item.client ? Building2 : item.sent ? Inbox : item.kind === 'folder' ? Folder : FILE_ICONS[fileKind(item.name)];
+                const Icon = item.client ? Building2 : item.sent ? Inbox : item.place?.startsWith('billing:') ? ReceiptText : item.kind === 'folder' ? Folder : FILE_ICONS[fileKind(item.name)];
                 const count = item.itemCount === 1 ? t('1 item') : t`${item.itemCount} items`;
                 const meta = item.client ? `${item.code} · ${count}` : item.kind === 'folder' ? count : item.size;
-                const when = item.sharedBy ? item.sharedAt : item.updatedAt;
+                const link = item.billing ? item.billing.link : item.link;
+                const when = linkPlace && link ? link.createdAt : item.sharedBy ? item.sharedAt : item.updatedAt;
                 return (
                   <li key={item.id} className="flex flex-col gap-2 px-4 py-3 transition-colors hover:bg-inset sm:flex-row sm:items-center sm:px-5">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -366,16 +374,23 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
                           {nameOf(item)}
                         </button>
                         <p className="text-xs text-muted">
-                          {meta}
+                          {item.billing ? <BillingFileMeta billing={item.billing} client={linkPlace || listing.place === 'billing'} /> : meta}
+                          {linkPlace ? <> · {t('Shared by link')} <When value={when} /></> : item.billing ? <> · {t('Exported or shared')} <When value={when} /></> : <>
                           {item.source && <> · {item.source === 'document' ? t`For ${t(item.title)} · ${t(item.serviceName)}` : t('Sent in Messages')}</>}
                           {item.sharedBy ? <> · {t`Shared by ${item.sharedBy}`}</>
                             : item.addedBy && <> · {item.source ? t`Sent by ${item.addedBy}` : t`Added by ${item.addedBy}`}</>}
                           {when && <> · <When value={when} /></>}
+                          </>}
                         </p>
-                        {!portal && <ShareChips shares={item.sharedWith} />}
+                        {item.billing ? <BillingFileChips billing={item.billing} /> : !portal && <FileChips item={item} />}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5 pl-13 sm:pl-0">
+                    {item.billing ? <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <BillingFileActions item={item} button={ICON_BUTTON} onChange={reload} onRemove={() => remove(item)} />
+                    </div> : <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {item.kind === 'file' && item.canShare && !portal && (
+                        <LinkButtons kind="file" link={item.link} name={item.name} basePath={itemPath(item.id)} button={ICON_BUTTON} onChange={reload} />
+                      )}
                       {previewable(item) && (
                         <button type="button" className={ICON_BUTTON} onClick={() => setDialog({ type: 'preview', item })}
                           aria-label={t`Preview ${item.name}`} title={t('Preview')}><Eye size={15} aria-hidden="true" /></button>
@@ -386,7 +401,7 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
                       )}
                       {item.canShare && !portal && (
                         <button type="button" className={ICON_BUTTON} onClick={() => setDialog({ type: 'share', item })}
-                          aria-label={t`Share ${item.name}`} title={t('Share')}><Share2 size={15} aria-hidden="true" /></button>
+                          aria-label={t`Share ${item.name}`} title={t('Share with people')}><Share2 size={15} aria-hidden="true" /></button>
                       )}
                       {item.canManage && !portal && (
                         <>
@@ -395,10 +410,11 @@ export default function FileBrowser({ place = 'mine', folder = '', onOpen, porta
                           <DeleteAction compact name={item.name} onDelete={() => remove(item)}
                             message={item.kind === 'folder'
                               ? t('The folder and everything in it disappear for everyone it is shared with. The data stays in our records.')
-                              : t('The file disappears for everyone it is shared with. The data stays in our records.')} />
+                              : item.link ? t('The file disappears for everyone it is shared with, and its link stops working. The data stays in our records.')
+                                : t('The file disappears for everyone it is shared with. The data stays in our records.')} />
                         </>
                       )}
-                    </div>
+                    </div>}
                   </li>
                 );
               })}

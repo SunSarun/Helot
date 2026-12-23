@@ -1,5 +1,6 @@
 import { requestWorkspace } from '../../lib/workspaceApi';
-import { driveApi } from '../../lib/drive';
+import { driveApi, itemPath } from '../../lib/drive';
+import { savedDocument } from '../../lib/billingDocuments';
 
 const statuses = {
   clients: ['clientsEdit', 'Active', 'Pending', 'Inactive'],
@@ -81,7 +82,12 @@ export function listActions(kind, permissions, user) {
   }
   if (kind === 'drive') actions.push({
     label: 'Delete', danger: true, eligible: (row) => row.canManage,
-    run: (row) => driveApi.remove(row.id),
+    run: (row) => driveApi.remove(row),
+  });
+  // Files → Shared by link: the files stay, only their links stop.
+  if (kind === 'file-links') actions.push({
+    label: 'Stop sharing', danger: true, eligible: () => true,
+    run: (row) => requestWorkspace(`${row.billing ? savedDocument(row).basePath : itemPath(row.id)}/link/stop`, 'POST'),
   });
   if (kind === 'links') actions.push({
     label: 'Stop sharing', danger: true, eligible: () => true,

@@ -14,7 +14,7 @@ Create the host folder for uploaded files before the first start. The API contai
 mkdir -m 700 -p ~/helot-data
 ```
 
-To use another location, set `HELOT_FILE_DIR_HOST=/absolute/path` in `.env`. This host's `.env` sets it to `/home/helot/helot-data`. Set it explicitly whenever Compose may run with a different `HOME`, for example under `sudo`.
+To use another location, set `HELOT_FILE_DIR_HOST=/absolute/path` in `.env`. Set it explicitly whenever Compose may run with a different `HOME`, for example under `sudo`.
 
 Built Helot images carry both a release tag (`0.1.0` by default) and `latest`. The image-only runtime selects `latest` unless `HELOT_IMAGE_TAG` or a full image override is set. Build first: project images use `pull_policy: never`. See [image versions](build.md#image-versions) for release builds and selecting a specific version. Redis and Stalwart retain their upstream version tags.
 
@@ -42,6 +42,23 @@ docker compose -f compose.run.yml exec core-system \
 
 The command prompts for an 8–256 character password. The optional preview seed includes public test accounts and fictional companies for local use; see the [database guide](../database/README.md).
 
+### Two-step sign-in
+
+Staff sign in with a password and a code from Google Authenticator or another TOTP app; clients may turn it on. Everyone on staff, the first administrator included, sets it up at their next sign-in, so tell them to have their phone ready. Codes depend on the time, so keep the server's clock synchronized (NTP).
+
+The codes are checked with a key that the API creates on first use in the private `crm_secrets` volume (`/app/secrets/two-step-key`). It is not in the database, so a leaked database backup cannot be used to make codes. **Back it up with the database, and store the two apart.** Without it no code can be checked, and every account has to be reset:
+
+```sh
+docker compose -f compose.run.yml cp core-system:/app/secrets/two-step-key ./two-step-key
+```
+
+An administrator resets someone who lost their phone and recovery codes in **User accounts**. If no administrator can sign in, do it on the server:
+
+```sh
+docker compose -f compose.run.yml exec core-system \
+  python -m scripts.reset_two_step --email "crm-admin@example.com"
+```
+
 ## Production deployment gates
 
 The portal's simulated **Pay** action is controlled by `HELOT_PREVIEW_PAYMENTS` (default `0`). The local preview `.env` sets it to `1`. Enabled, it records a full or partial payment against the customer's own issued invoice with `payments.is_preview=1`; it never charges or transfers funds. Partial payments require a durable request ID so retries do not duplicate the payment. Both the confirmation and receipts say this explicitly. Set the flag to `0` when preparing a real deployment; clients will retain invoice and receipt access without the simulated Pay action. A real payment provider must verify settlement on the backend before replacing this flow.
@@ -50,7 +67,7 @@ The application has production-shaped components, but this repository is **not c
 
 1. **Secure edge and network.** Put a maintained reverse proxy or ingress in front of the stack, terminate TLS there, set `HELOT_SECURE_COOKIE=1`, and ensure only the proxy can reach the application. Keep the API, PostgreSQL, and Redis off public interfaces. Configure security headers at the edge, including a tested Content Security Policy, frame protection, MIME sniffing protection, and HSTS when HTTPS is permanent. The bundled nginx template does not set these headers or terminate TLS.
 2. **Secrets and credentials.** Replace preview passwords and local credentials. Use a managed secret store or orchestrator secrets, rotate database and Redis credentials using their supported rotation procedures, and keep the local preview seed out of the deployment database. Provision named staff accounts with the admin command or invitation flow. The Compose files interpolate secrets from environment variables and are intended for a single-host preview, not as a secret-management system.
-3. **Database lifecycle.** Back up PostgreSQL and attachments, encrypt backups, retain them off-host, and test restoration. The application currently reapplies idempotent `CREATE ... IF NOT EXISTS` schema SQL at startup; it does not yet have versioned migrations or an operator-controlled migration/rollback workflow. Review every schema change and take a verified backup before upgrading.
+3. **Database lifecycle.** Back up PostgreSQL, attachments and the `crm_secrets` volume, encrypt backups, retain them off-host, and test restoration. The application currently reapplies idempotent `CREATE ... IF NOT EXISTS` schema SQL at startup; it does not yet have versioned migrations or an operator-controlled migration/rollback workflow. Review every schema change and take a verified backup before upgrading.
 4. **Operations.** Set up monitoring and alerting for API/database health, disk capacity, backups, and error logs. Define log retention and access controls. Test restart, restore, credential rotation, and upgrade procedures in a staging environment before customer traffic.
 5. **Application security review.** Complete a focused security review and fix remaining controls before launch. The current app has no API rate limiting, and bundled nginx has no security headers. Validate authorization with each role, upload handling, invitation lifecycle, session revocation, and recovery paths against the actual deployment proxy and browser origins.
 6. **Privacy and continuity.** Decide retention/deletion periods for client records, messages, uploads, and audit history. Document customer support and incident response procedures. Confirm applicable tax, privacy, and data-location requirements with the organization.
@@ -131,11 +148,13 @@ Start a Telegram campaign and choose **Send to Telegram**. The CRM first applies
 
 If the `telegram-bot` service is not running, the CRM still picks up /start messages when staff choose **Check for new /start** or **Send to Telegram**. Replies to /start are delayed until then. `python -m scripts.telegram_bot --once` applies waiting messages from the command line.
 
+The same service sends the [Telegram notifications](user-guide.md#telegram-notifications) that people connect in Settings. They wait while it is stopped, and are dropped after 12 hours. `--once` does not send them.
+
 ## Telegram Mini App
 
 The Mini App opens the CRM inside Telegram. It uses the same bot token as campaigns. Customers see their client portal and staff see their workspace, with bottom tabs (portal: Dashboard, Services, Documents, Messages; staff: Dashboard, Tasks, Messages, Clients, by role), Telegram's own Back button on other pages, and the CRM's light or dark colours in Telegram's header.
 
-Telegram opens a Mini App with signed launch data (`initData`). `POST /api/telegram/app/session` checks that signature with the bot token as [Telegram specifies](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app), and rejects data older than 24 hours or with repeated fields. The first time, the person signs in once with their CRM email and password, which links that Telegram account to their CRM account in `telegram_app_links` (one Telegram account per CRM account and the reverse). Later launches open a normal 12-hour session without a password. Deactivated accounts cannot sign in. Signing out inside the app unlinks Telegram, so the next person on that phone needs the password. The Mini App loads no Telegram script. It talks to the Telegram app through Telegram's documented web events.
+Telegram opens a Mini App with signed launch data (`initData`). `POST /api/telegram/app/session` checks that signature with the bot token as [Telegram specifies](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app), and rejects data older than 24 hours or with repeated fields. The first time, the person signs in once with their CRM email and password, which links that Telegram account to their CRM account in `telegram_app_links` (one Telegram account per CRM account and the reverse). Later launches open a normal session without a password, which lasts as long as **Settings → Sign-in expiry** says (12 hours by default); accounts with [two-step sign-in](#two-step-sign-in) enter a code for each new session, and are linked only once that code is right. Staff who have no authenticator app yet sign in with their password again to set one up. Deactivated accounts cannot sign in. Signing out inside the app unlinks Telegram, so the next person on that phone needs the password. The Mini App loads no Telegram script. It talks to the Telegram app through Telegram's documented web events.
 
 Telegram loads Mini Apps only from a public HTTPS address on a domain name. Until the CRM is published, `/tg` works only for local testing. To publish it:
 

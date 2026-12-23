@@ -161,6 +161,9 @@ CREATE TABLE IF NOT EXISTS user_settings (
     theme TEXT NOT NULL DEFAULT 'system' CHECK (theme IN ('system', 'light', 'dark'))
 );
 
+-- Whether the person wants to hear about new messages, in the CRM and on Telegram. Other notifications are separate.
+ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS message_alerts BOOLEAN NOT NULL DEFAULT TRUE;
+
 CREATE TABLE IF NOT EXISTS user_profile_details (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     full_name TEXT NOT NULL DEFAULT '',
@@ -177,6 +180,13 @@ CREATE TABLE IF NOT EXISTS user_profile_details (
 CREATE TABLE IF NOT EXISTS user_profile_photos (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     image_data TEXT NOT NULL
+);
+
+-- A signature someone kept to sign exported PDFs (crm/signatures.py): a PNG (base64) and their title.
+CREATE TABLE IF NOT EXISTS user_signatures (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    image_data TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT ''
 );
 
 -- A client company's logo: a 256 x 256 WebP (base64) on a white square.
@@ -205,9 +215,48 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at BIGINT NOT NULL
 );
 
+-- How many hours a sign-in lasts before someone signs in again. Administrators choose it in Settings.
+CREATE TABLE IF NOT EXISTS session_settings (
+    singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+    staff_hours INTEGER NOT NULL DEFAULT 12 CHECK (staff_hours BETWEEN 1 AND 720),
+    client_hours INTEGER NOT NULL DEFAULT 12 CHECK (client_hours BETWEEN 1 AND 720)
+);
+INSERT INTO session_settings (singleton) VALUES (TRUE) ON CONFLICT DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS invitations (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     token_hash TEXT NOT NULL UNIQUE,
+    expires_at BIGINT NOT NULL
+);
+
+-- Two-step sign-in (crm/two_step.py). An authenticator app's secret is made from `seed` and a key kept outside
+-- the database; `key_id` names that key. `last_step` is the time step of the last code used, so each works once.
+CREATE TABLE IF NOT EXISTS user_two_step (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    seed TEXT NOT NULL,
+    key_id TEXT NOT NULL,
+    enabled_at TEXT NOT NULL,
+    last_step BIGINT NOT NULL,
+    failures INTEGER NOT NULL DEFAULT 0,
+    locked_until BIGINT NOT NULL DEFAULT 0
+);
+
+-- Codes for someone without their phone, hashed with the same key. Using one deletes it.
+CREATE TABLE IF NOT EXISTS user_recovery_codes (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    PRIMARY KEY (user_id, code_hash)
+);
+
+-- What waits for a code: a sign-in after its password, or an app being set up (then `seed` is set).
+-- 'telegram' is a linked Telegram account opening the Mini App, 'link' one that will be linked.
+CREATE TABLE IF NOT EXISTS two_step_challenges (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL CHECK (purpose IN ('password', 'telegram', 'link', 'settings')),
+    seed TEXT NOT NULL DEFAULT '',
+    telegram_user_id BIGINT NOT NULL DEFAULT 0,
+    telegram_name TEXT NOT NULL DEFAULT '',
     expires_at BIGINT NOT NULL
 );
 
@@ -250,6 +299,9 @@ CREATE TABLE IF NOT EXISTS reservation_updates (
 );
 -- The language of the booking form, so messages to the person can start in it ('' if unknown).
 ALTER TABLE reservations ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT '';
+-- The Telegram username typed on the booking form, without @ ('' if none). Anyone can type any name there,
+-- so it is shown to staff and never copied to client_contacts, where a username links a chat.
+ALTER TABLE reservations ADD COLUMN IF NOT EXISTS telegram_username TEXT NOT NULL DEFAULT '';
 -- Updates sent to the person who booked a consultation, by email or Telegram. A send is claimed
 -- here as Sending before anything leaves, so a repeated request never sends twice. `destination`
 -- is the email address or Telegram chat ID and never goes to the browser; `recipient` is what
@@ -474,6 +526,40 @@ CREATE TABLE IF NOT EXISTS telegram_app_links (
     user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
     linked_at TEXT NOT NULL
 );
+
+-- Telegram notifications (crm/telegram_alerts.py): the chat that hears about an account's updates,
+-- and whether the person wants them. chat_id is '' while no chat is connected.
+CREATE TABLE IF NOT EXISTS telegram_alerts (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    chat_id TEXT NOT NULL DEFAULT '',
+    telegram_name TEXT NOT NULL DEFAULT '',
+    enabled BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS telegram_alerts_chat_idx ON telegram_alerts (chat_id) WHERE chat_id <> '';
+
+-- The one-time t.me/<bot>?start=<token> link from Settings that connects a chat. Only its hash is kept.
+CREATE TABLE IF NOT EXISTS telegram_alert_links (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at BIGINT NOT NULL
+);
+
+-- Notifications waiting for the bot worker. A row is deleted once it is sent or given up.
+CREATE TABLE IF NOT EXISTS telegram_alert_queue (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    details TEXT NOT NULL,
+    path TEXT NOT NULL,
+    topic TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    send_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS telegram_alert_queue_due_idx ON telegram_alert_queue (send_at);
+-- Updates to one conversation or service that have not been sent yet become one notification.
+CREATE UNIQUE INDEX IF NOT EXISTS telegram_alert_queue_topic_idx
+    ON telegram_alert_queue (user_id, topic) WHERE topic <> '' AND attempts = 0;
 
 -- The CRM's public HTTPS address. The bot's menu button opens <url>/tg.
 CREATE TABLE IF NOT EXISTS telegram_app_settings (
@@ -747,6 +833,54 @@ CREATE TABLE IF NOT EXISTS receipt_links (
     stopped_by TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS receipt_links_payment_idx ON receipt_links (payment_id) WHERE stopped_at IS NULL;
+-- A link opens either a payment's receipt (payment_id) or a whole invoice (invoice_id), never both.
+ALTER TABLE receipt_links ADD COLUMN IF NOT EXISTS invoice_id TEXT REFERENCES invoices(id);
+ALTER TABLE receipt_links ALTER COLUMN payment_id DROP NOT NULL;
+CREATE INDEX IF NOT EXISTS receipt_links_invoice_idx ON receipt_links (invoice_id) WHERE stopped_at IS NULL;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'receipt_links_one_document' AND conrelid = 'receipt_links'::regclass) THEN
+        ALTER TABLE receipt_links ADD CONSTRAINT receipt_links_one_document CHECK (num_nonnulls(payment_id, invoice_id) = 1);
+    END IF;
+END $$;
+
+-- Links to files in Files (crm/receipt_links.py): anyone with the token can open and download one file
+-- without signing in, until expires_at or until someone stops it. The same rules and settings as above.
+CREATE TABLE IF NOT EXISTS drive_links (
+    id TEXT PRIMARY KEY,
+    token TEXT NOT NULL UNIQUE,
+    item_id TEXT NOT NULL REFERENCES drive_items(id),
+    created_by TEXT NOT NULL,
+    created_by_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    stopped_at TEXT,
+    stopped_by TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS drive_links_item_idx ON drive_links (item_id) WHERE stopped_at IS NULL;
+
+-- Invoices and receipts in Files (crm/billing_files.py): the ones someone exported as a PDF or shared by
+-- link. A row names one invoice or one payment and keeps the signature put on it. The PDF itself is never
+-- stored; it is printed from the record each time. signed_digest tells whether the record changed since.
+CREATE TABLE IF NOT EXISTS billing_files (
+    id TEXT PRIMARY KEY,
+    invoice_id TEXT REFERENCES invoices(id),
+    payment_id TEXT REFERENCES payments(id),
+    created_by TEXT NOT NULL,
+    created_by_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    signature_image TEXT NOT NULL DEFAULT '',
+    signed_by TEXT NOT NULL DEFAULT '',
+    signed_by_name TEXT NOT NULL DEFAULT '',
+    signed_title TEXT NOT NULL DEFAULT '',
+    signed_at TEXT NOT NULL DEFAULT '',
+    signed_digest TEXT NOT NULL DEFAULT '',
+    deleted_at TEXT,
+    deleted_by TEXT NOT NULL DEFAULT '',
+    CONSTRAINT billing_files_one_document CHECK (num_nonnulls(payment_id, invoice_id) = 1)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS billing_files_invoice_idx ON billing_files (invoice_id) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS billing_files_payment_idx ON billing_files (payment_id) WHERE deleted_at IS NULL;
 
 -- A saved primary keeps its person ID through later switches. On the first
 -- switch the original contact is saved under its existing primary-<client> ID.
@@ -788,6 +922,19 @@ CREATE TABLE IF NOT EXISTS telegram_chat_messages (
     UNIQUE (bot_id, sender_id, request_id)
 );
 CREATE INDEX IF NOT EXISTS telegram_chat_history_idx ON telegram_chat_messages (bot_id, chat_id, id DESC);
+-- What a row is: 'text' someone typed; 'start', 'stopped' and 'blocked' mark where a conversation began and
+-- ended; the rest are listed in crm/telegram_chat.py.
+ALTER TABLE telegram_chat_messages ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'text';
+-- The newest message each person has seen in a Telegram conversation.
+CREATE TABLE IF NOT EXISTS telegram_chat_reads (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    chat_id TEXT NOT NULL REFERENCES telegram_subscribers(chat_id) ON DELETE CASCADE,
+    message_id BIGINT NOT NULL,
+    PRIMARY KEY (user_id, chat_id)
+);
+-- Messages sent to a chat from Contacts and Consultations are part of its conversation too.
+CREATE INDEX IF NOT EXISTS contact_messages_telegram_idx ON contact_messages (destination) WHERE channel = 'Telegram';
+CREATE INDEX IF NOT EXISTS reservation_messages_telegram_idx ON reservation_messages (destination) WHERE channel = 'Telegram';
 
 -- One-time data changes. The API applies each named step once, at startup, in the same
 -- transaction that records its name here (crm/database.py).

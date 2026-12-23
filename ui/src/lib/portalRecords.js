@@ -1,5 +1,12 @@
 import { dateKey, todayKey } from './dates';
 
+// The API reports an unreviewed portal upload as submitted. Staff rejection clears it.
+export const isSubmitted = (document) => document.status !== 'Received' && Boolean(document.submitted);
+export const needsUpload = (document) => document.status !== 'Received' && !document.submitted;
+
+// What the client reads for each service request status.
+export const REQUEST_LABELS = { Pending: 'Waiting for reply', Approved: 'Approved', Declined: 'Declined', Cancelled: 'Cancelled' };
+
 export const portalServiceLink = (id) => `/portal/services/${encodeURIComponent(id)}`;
 
 export function portalEvents({ engagements, documents, reservations = [] }) {
@@ -12,9 +19,9 @@ export function portalEvents({ engagements, documents, reservations = [] }) {
   for (const service of engagements) {
     const to = portalServiceLink(service.id);
     const title = service.serviceName;
-    add(service.contractStart, { id: `start-${service.id}`, title, type: 'Service start', to, status: service.status });
+    add(service.contractStart, { id: `start-${service.id}`, title, service: title, type: 'Service start', to, status: service.status });
     add(service.contractEnd, {
-      id: `end-${service.id}`, title, type: 'Contract end', to, status: service.status,
+      id: `end-${service.id}`, title, service: title, type: 'Contract end', to, status: service.status,
     });
 
     for (const stage of service.progress?.stages ?? []) {
@@ -25,6 +32,7 @@ export function portalEvents({ engagements, documents, reservations = [] }) {
         title: stage.label,
         type: completedOn ? 'Milestone completed' : 'Milestone due',
         detail: title,
+        service: title,
         to: `${to}#progress`,
         status: stage.status,
       });
@@ -38,6 +46,7 @@ export function portalEvents({ engagements, documents, reservations = [] }) {
       title: document.documentName,
       type: 'Document deadline',
       detail: document.serviceName,
+      service: document.serviceName,
       to,
       status: document.submitted ? 'Submitted' : document.status,
     });
@@ -47,6 +56,7 @@ export function portalEvents({ engagements, documents, reservations = [] }) {
     add(reservation.appointmentDate, {
       id: `consultation-${reservation.id}`,
       title: reservation.serviceInterest,
+      service: reservation.serviceInterest,
       type: 'Consultation',
       to: '/portal#consultations',
       status: reservation.status,

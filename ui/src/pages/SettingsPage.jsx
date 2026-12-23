@@ -1,17 +1,22 @@
-import { Activity, useEffect, useRef, useState } from 'react';
-import { AppWindow, Building2, Link2, KeyRound, Monitor, Moon, Send, Server, SlidersHorizontal, Sun, UserRound, UsersRound } from 'lucide-react';
+import { Activity, useEffect, useState } from 'react';
+import { AppWindow, Bell, Building2, Link2, KeyRound, Monitor, Moon, Send, Server, ShieldCheck, SlidersHorizontal, Sun, Timer, UserRound, UsersRound } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { LanguageSelect } from '../locales/LanguageSelect';
 import { chooseLanguage, useLanguage } from '../locales/language';
 import { chooseTheme, useThemeChoice } from '../lib/theme';
-import ReceiptLinkSettings from './ReceiptLinkSettings';
+import { ADDRESS_FIELDS, CONTACT_FIELDS, WORK_FIELDS } from '../data/profileFields';
+import SharedLinkSettings from './SharedLinkSettings';
+import SignInExpirySettings from './SignInExpirySettings';
 import EmailConnectionSettings from './EmailConnectionSettings';
+import TelegramAlertSettings from './TelegramAlertSettings';
 import TelegramSettings from './TelegramSettings';
 import TelegramMiniAppSettings from './TelegramMiniAppSettings';
+import TwoStepSettings from './TwoStepSettings';
 import PortalCompanyDetails from './portal/PortalCompanyDetails';
 import PortalColleagues from './portal/PortalColleagues';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { AvatarMonogram, PageHeader, PrimaryButton, SecondaryButton } from '../components/ui/Primitives';
+import PhotoPicker from '../components/ui/PhotoPicker';
+import { PageHeader, PrimaryButton } from '../components/ui/Primitives';
 
 const themes = [
   { value: 'light', label: 'Light', icon: Sun },
@@ -19,52 +24,9 @@ const themes = [
   { value: 'system', label: 'System', icon: Monitor },
 ];
 
-const workFields = [
-  { name: 'jobTitle', label: 'Job title', maxLength: 120, autoComplete: 'organization-title' },
-  { name: 'organization', label: 'Organization', maxLength: 160, autoComplete: 'organization' },
-];
-
-const addressFields = [
-  { name: 'streetAddress', label: 'Street address', maxLength: 200, autoComplete: 'address-line1' },
-  { name: 'city', label: 'City', maxLength: 100, autoComplete: 'address-level2' },
-  { name: 'province', label: 'Province or region', maxLength: 100, autoComplete: 'address-level1' },
-  { name: 'postalCode', label: 'Postal code', maxLength: 24, autoComplete: 'postal-code' },
-  { name: 'country', label: 'Country', maxLength: 100, autoComplete: 'country-name' },
-];
-
-function ProfilePicture() {
-  const { t } = useLanguage();
-  const { activeUser, saving, updateOwnPhoto } = useCrm();
-  const input = useRef(null);
-  const photo = activeUser.settings.profilePhoto;
-
-  function upload(event) {
-    const file = event.currentTarget.files[0];
-    event.currentTarget.value = '';
-    if (file) updateOwnPhoto(file);
-  }
-
-  return (
-    <div className="mb-4 flex flex-wrap items-center gap-3 border-b border-line pb-4">
-      <AvatarMonogram initials={activeUser.initials} src={photo} size="lg" />
-      <div className="min-w-0 space-y-2">
-        <p className="text-sm font-semibold">{t('Profile picture')}</p>
-        <p className="text-xs text-muted">{t('JPG, PNG, or WebP, up to 5 MB.')}</p>
-        <div className="flex flex-wrap gap-2">
-          <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={saving} onChange={upload} />
-          <SecondaryButton disabled={saving} onClick={() => input.current?.click()}>
-            {t(photo ? 'Change picture' : 'Upload picture')}
-          </SecondaryButton>
-          {photo && <SecondaryButton disabled={saving} onClick={() => updateOwnPhoto(null)}>{t('Remove picture')}</SecondaryButton>}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function ProfileForm() {
   const { t } = useLanguage();
-  const { activeUser, saving, updateOwnSettings } = useCrm();
+  const { activeUser, saving, updateOwnPhoto, updateOwnSettings } = useCrm();
   const [draft, setDraft] = useState({});
   const [password, setPassword] = useState('');
   const saved = { ...activeUser.settings, email: activeUser.email };
@@ -95,18 +57,16 @@ function ProfileForm() {
 
   return (
     <>
-      <ProfilePicture />
-      <form onSubmit={submit} className="space-y-4">
+      <PhotoPicker initials={activeUser.initials} photo={activeUser.settings.profilePhoto} disabled={saving} onChange={updateOwnPhoto} />
+      <form onSubmit={submit} className="mt-4 space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
           {profileField({ name: 'fullName', label: 'Full name', required: true, maxLength: 160, autoComplete: 'name' })}
           {profileField({ name: 'displayName', label: 'Display name', required: true, maxLength: 100, autoComplete: 'nickname' })}
-          {workFields.map(profileField)}
-          {profileField({ name: 'contactEmail', label: 'Contact email', type: 'email', maxLength: 254, autoComplete: 'email' })}
-          {profileField({ name: 'phone', label: 'Phone number', type: 'tel', maxLength: 40, autoComplete: 'tel' })}
+          {[...WORK_FIELDS, ...CONTACT_FIELDS].map(profileField)}
         </div>
         <fieldset className="grid gap-3 sm:grid-cols-2">
           <legend className="mb-2 text-sm font-semibold">{t('Mailing address')}</legend>
-          {addressFields.map(profileField)}
+          {ADDRESS_FIELDS.map(profileField)}
         </fieldset>
         <label className="auth-field">{t('Sign-in email')}
           <input {...fieldProps('email')} type="email" required maxLength={254} autoComplete="username" />
@@ -203,15 +163,27 @@ export default function SettingsPage() {
   const sections = [
     { id: 'profile', label: 'Personal profile', icon: UserRound, content: <ProfileForm /> },
     { id: 'preferences', label: 'Preferences', icon: SlidersHorizontal, content: <Preferences /> },
+    {
+      id: 'notifications', label: 'Notifications', icon: Bell, content: <TelegramAlertSettings />,
+      description: 'Choose what the CRM and its Telegram bot tell you about.',
+    },
     { id: 'password', label: 'Change password', icon: KeyRound, content: <PasswordForm /> },
+    {
+      id: 'two-step', label: 'Two-step sign-in', icon: ShieldCheck, content: <TwoStepSettings />,
+      description: 'A code from your phone, besides your password, when you sign in.',
+    },
     portalAccess && { id: 'company', label: 'Company details', icon: Building2, content: <PortalCompanyDetails /> },
     portalAccess && {
       id: 'colleagues', label: 'Colleagues', icon: UsersRound, content: <PortalColleagues />,
       description: 'People from your company who can sign in to this portal. The admin manages who can.',
     },
     (billingManage || portalAccess) && {
-      id: 'receipt-links', label: 'Receipt link sharing', icon: Link2,
-      content: <ReceiptLinkSettings canEditPolicy={Boolean(billingManage)} />,
+      id: 'receipt-links', label: 'Invoice and receipt links', icon: Link2,
+      content: <SharedLinkSettings canEditPolicy={Boolean(billingManage)} />,
+    },
+    userAdmin && {
+      id: 'sign-in-expiry', label: 'Sign-in expiry', icon: Timer, content: <SignInExpirySettings />,
+      description: 'How long people stay signed in before they enter their password and code again.',
     },
     userAdmin && {
       id: 'campaign-connections', label: 'Telegram bot', icon: Send, content: <TelegramSettings />,

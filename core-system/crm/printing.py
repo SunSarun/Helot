@@ -49,8 +49,11 @@ def our_logo() -> str:
     return "data:image/png;base64," + base64.b64encode((ASSETS / "shalom-logo.png").read_bytes()).decode("ascii")
 
 
-def print_pdf(html: str) -> bytes:
+def print_pdf(*documents: str) -> bytes:
+    """One PDF of the HTML documents in order. Each starts on a new page and numbers its own pages."""
     from weasyprint import HTML
     from weasyprint.urls import URLFetcher
     with _PRINTING:
-        return HTML(string=html, url_fetcher=URLFetcher(allowed_protocols={"data"})).write_pdf()
+        fetcher = URLFetcher(allowed_protocols={"data"})
+        printed = [HTML(string=html, url_fetcher=fetcher).render() for html in documents]
+        return printed[0].copy([page for document in printed for page in document.pages]).write_pdf()

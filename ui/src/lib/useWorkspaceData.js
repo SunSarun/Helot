@@ -10,7 +10,8 @@ export function clearWorkspaceCache() {
 
 // keepPrevious: while a new address loads for the first time, keep what the old one returned on screen (Files
 // moving between folders keeps its places and list instead of blanking them).
-export function useWorkspaceData(path, { keepPrevious = false } = {}) {
+// live: ask again whenever the person comes back to this browser tab.
+export function useWorkspaceData(path, { keepPrevious = false, live = false } = {}) {
   const [version, setVersion] = useState(0);
   const [result, setResult] = useState({ path: null, version: -1, data: null, error: null });
 
@@ -32,6 +33,13 @@ export function useWorkspaceData(path, { keepPrevious = false } = {}) {
       });
     return () => controller.abort();
   }, [path, version]);
+
+  useEffect(() => {
+    if (!live) return undefined;
+    const back = () => { if (!document.hidden) setVersion((previous) => previous + 1); };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, [live]);
 
   const currentPath = result.path === path;
   const loading = Boolean(path && (!currentPath || result.version !== version));

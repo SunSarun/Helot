@@ -46,7 +46,7 @@ def read_workspace(connection, day: str) -> tuple[str | None, dict | None]:
                pg_current_snapshot()::text AS snapshot
     """).fetchone()
     digest = sha256(json.dumps([version, day], sort_keys=True).encode()).hexdigest()
-    key = f"helot:workspace:v4:{digest}"
+    key = f"helot:workspace:v5:{digest}"
     try:
         data = _client().get(key)
     except (RedisError, ValueError):

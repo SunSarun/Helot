@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from . import files
+from . import files, telegram_alerts
 from .database import get_connection
 from .billing_allocations import decorate_invoice
 
@@ -63,6 +63,7 @@ def publish_report(task_id, payload, user, client_ids, expected_assignee=None):
         """, (report_id, task_id, task["client_id"], task["title"], task["service_name"], *fields,
               user["id"], user["name"], stamp, stored.name if stored else "", stored.key if stored else "", stored.size if stored else 0))
         db._record_activity(conn, user["name"], "shared a completed-task report", task["client_name"], task["client_id"])
+        telegram_alerts.company(conn, task["client_id"], "report_shared", "/portal/reports", report=fields[0])
         return _report(conn.execute("SELECT * FROM task_reports WHERE id = ?", (report_id,)).fetchone())
 
 
@@ -77,22 +78,31 @@ def report_attachment(report_id, client_ids):
         return files.body(row["file_name"], row["file_key"], None)
 
 
-def list_invoices(client_id):
+def list_invoices(client_id, only=None):
+    """The company's issued invoices with their lines and payments, newest first; just the IDs in ``only`` when given."""
     from .repository import parse_date, today
     with get_connection(snapshot=True) as conn:
         result = []
-        for inv in conn.execute("""
+        found = conn.execute("""
             SELECT i.* FROM invoices i JOIN clients c ON c.id = i.client_id
-            WHERE i.client_id = ? AND i.status <> 'Draft' AND i.deleted_at IS NULL AND c.deleted_at IS NULL
+            WHERE i.client_id = ? AND (?::text[] IS NULL OR i.id = ANY(?))
+              AND i.status <> 'Draft' AND i.deleted_at IS NULL AND c.deleted_at IS NULL
             ORDER BY i.created_seq DESC
-        """, (client_id,)).fetchall():
-            lines = [{"id": line["id"], "description": line["description"], "amount": float(line["amount"])} for line in conn.execute(
-                "SELECT id, description, amount FROM invoice_lines WHERE invoice_id = ? ORDER BY position", (inv["id"],))]
+        """, (client_id, only, only)).fetchall()
+        ids = [inv["id"] for inv in found]
+        lines_of, payments_of = {}, {}
+        for line in conn.execute("SELECT id, invoice_id, description, amount FROM invoice_lines WHERE invoice_id = ANY(?) ORDER BY position", (ids,)):
+            lines_of.setdefault(line["invoice_id"], []).append(line)
+        # Position 0 is the payment recorded last.
+        for position, payment in enumerate(conn.execute("SELECT * FROM payments WHERE invoice_id = ANY(?) ORDER BY created_seq DESC", (ids,))):
+            payments_of.setdefault(payment["invoice_id"], []).append({**payment, "position": position})
+        for inv in found:
+            lines = [{"id": line["id"], "description": line["description"], "amount": float(line["amount"])} for line in lines_of.get(inv["id"], ())]
             payments = [{
                 "id": p["id"], "date": p["date"], "amount": float(p["amount"]), "method": p["method"],
                 "reference": p["reference"], "paymentType": p["payment_type"], "isPreview": bool(p["is_preview"]),
-                "receiptNumber": f"RCT-{p['id'].removeprefix('PAY-')}", "batchId": p["batch_id"],
-            } for p in conn.execute("SELECT * FROM payments WHERE invoice_id = ? ORDER BY created_seq DESC", (inv["id"],))]
+                "receiptNumber": f"RCT-{p['id'].removeprefix('PAY-')}", "batchId": p["batch_id"], "position": p["position"],
+            } for p in payments_of.get(inv["id"], ())]
             result.append(decorate_invoice({
                 "id": inv["id"], "clientName": inv["client_name"], "clientId": inv["client_id"],
                 "serviceName": inv["service_name"], "issuedFullDate": inv["issued_full_date"], "dueFullDate": inv["due_full_date"],
@@ -114,16 +124,26 @@ def invoice_client(invoice_id):
         return row["client_id"] if row else None
 
 
-def billing_record(client_id, invoice_id, payment_id=None):
-    """(invoice, payment, company) for one of the company's issued invoices, or None.
+def billing_records(client_id, wanted):
+    """(invoice, payment, company) for each (invoice ID, payment ID or None) in ``wanted``, or None if any is missing.
 
-    The payment is None for the invoice itself; an unknown payment makes the whole record None.
-    Both the portal and billing staff print invoices and receipts from this (crm/billing_documents.py).
+    The payment is None for the invoice itself. Both the portal and billing staff print
+    invoices and receipts from this (crm/billing_documents.py).
     """
     from .billing_documents import company
-    invoice = next((inv for inv in list_invoices(client_id) if inv["id"] == invoice_id), None)
-    payment = next((item for item in invoice["payments"] if item["id"] == payment_id), None) if invoice and payment_id else None
-    if not invoice or (payment_id and not payment):
-        return None
     client = company(client_id)
-    return (invoice, payment, client) if client else None
+    invoices = {inv["id"]: inv for inv in list_invoices(client_id, sorted({pair[0] for pair in wanted}))} if client else {}
+    records = []
+    for invoice_id, payment_id in wanted:
+        invoice = invoices.get(invoice_id)
+        payment = next((item for item in invoice["payments"] if item["id"] == payment_id), None) if invoice and payment_id else None
+        if not invoice or (payment_id and not payment):
+            return None
+        records.append((invoice, payment, client))
+    return records
+
+
+def billing_record(client_id, invoice_id, payment_id=None):
+    """The one record of ``billing_records`` for an invoice, or for one of its payments, or None."""
+    records = billing_records(client_id, [(invoice_id, payment_id)])
+    return records[0] if records else None

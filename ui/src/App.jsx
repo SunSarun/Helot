@@ -35,7 +35,7 @@ const CampaignsPage = page(() => import('./pages/CampaignsPage'), staffPages);
 const ContactsPage = page(() => import('./pages/ContactsPage'), staffPages);
 const ReservationsPage = page(() => import('./pages/ReservationsPage'), staffPages);
 const TelegramMiniApp = lazy(() => import('./pages/TelegramMiniApp'));
-const SharedReceiptPage = lazy(() => import('./pages/SharedReceiptPage'));
+const SharedDocumentPage = lazy(() => import('./pages/SharedDocumentPage'));
 const PortalCalendarPage = page(() => import('./pages/portal/PortalCalendarPage'), portalPages);
 const PortalChatPage = page(() => import('./pages/portal/PortalChatPage'), portalPages);
 const PortalReportsPage = page(() => import('./pages/portal/PortalReportsPage'), portalPages);
@@ -64,7 +64,7 @@ function usePreloadedPages(pages) {
 // and the parameters a page follows by itself: the messenger's tabs and conversations, and Files' places and
 // folders. Starting those pages afresh would blank and redraw the whole page on every tab or folder click.
 const FOLLOWED_PARAMS = {
-  '/communications': ['view', 'thread', 'tab', 'client'],
+  '/communications': ['view', 'thread', 'chat', 'tab', 'client'],
   '/files': ['place', 'folder'],
 };
 function pageQuery({ pathname, search }) {
@@ -137,7 +137,9 @@ export default function App() {
       <Route path="/registration" element={<AccessPage />} />
       <Route path="/login" element={<AccessPage />} />
       <Route path="/tg" element={<Suspense fallback={null}><TelegramMiniApp /></Suspense>} />
-      <Route path="/receipt/:token" element={<Suspense fallback={null}><SharedReceiptPage /></Suspense>} />
+      <Route path="/invoice/:token" element={<Suspense fallback={null}><SharedDocumentPage key="invoice" kind="invoice" /></Suspense>} />
+      <Route path="/receipt/:token" element={<Suspense fallback={null}><SharedDocumentPage key="receipt" kind="receipt" /></Suspense>} />
+      <Route path="/file/:token" element={<Suspense fallback={null}><SharedDocumentPage key="file" kind="file" /></Suspense>} />
       <Route element={<Workspace portal />}>
         <Route path="portal" element={<PortalOverviewPage />} />
         <Route path="portal/services" element={<PortalServicesPage />} />

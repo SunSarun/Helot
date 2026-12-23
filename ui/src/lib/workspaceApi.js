@@ -50,6 +50,7 @@ export async function requestWorkspace(path, method = 'GET', data, { signal, kee
   if (!response.ok || !result) {
     const error = new Error(result?.error || 'The workspace is unavailable. Try again shortly.');
     error.status = response.status;
+    error.answer = result; // Some refusals say more than a message, such as the code a sign-in still needs.
     throw error;
   }
   return result;

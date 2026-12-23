@@ -40,12 +40,13 @@ export function SelectAllCheck() {
 }
 
 // Pass the complete filtered result, even when only one page of rows is rendered.
+// `tools(selected)` adds a list's own buttons to the bar shown while rows are selected.
 // `off` keeps the markup but drops selection, for viewers who would have no bulk action.
 export default function SelectableList({ off = false, ...props }) {
   return off ? <Selection.Provider value={null}>{props.children}</Selection.Provider> : <Selectable {...props} />;
 }
 
-function Selectable({ rows, kind, identify = byId, describe, reload, children }) {
+function Selectable({ rows, kind, identify = byId, describe, reload, tools, children }) {
   const { activeRole, activeUser, refresh, notify } = useCrm();
   const { t } = useLanguage();
   const [checked, setChecked] = useState(() => new Set());
@@ -157,6 +158,7 @@ function Selectable({ rows, kind, identify = byId, describe, reload, children })
       {permissions.reportsExport && (transfers.includes(kind)
         ? <TransferMenu kind={kind} data={selected} note={t('Selected records only')} canExport />
         : <button type="button" className={button} onClick={exportSummary}>{t('Export summary (CSV)')}</button>)}
+      {tools?.(selected)}
       {!!actions.length && <select className={`${button} max-w-full`} aria-label={t('Bulk actions')} value="" disabled={busy}
         onChange={(event) => setPending(actions[event.target.value])}>
         <option disabled value="">{t('Bulk actions')}</option>
@@ -173,6 +175,7 @@ function Selectable({ rows, kind, identify = byId, describe, reload, children })
         ? 'Pending requests will also be cancelled.'
         : 'Deleted records disappear from the workspace. The data stays in the database.')}</p>}
       {kind === 'drive' && pending.targets.some((row) => row.kind === 'folder') && <p className="mt-2 text-sm">{t('The folder and everything in it disappear for everyone it is shared with. The data stays in our records.')}</p>}
+      {kind === 'drive' && pending.targets.some((row) => row.billing) && <p className="mt-2 text-sm">{t('Invoices and receipts leave Files with their signatures, and their share links stop working. They stay in Billing.')}</p>}
       <ul className="my-4 max-h-52 divide-y divide-line overflow-auto text-sm">
         {pending.targets.map((row) => <li key={identify(row)} className="break-words py-2">{describe(row)}</li>)}
       </ul>

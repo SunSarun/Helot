@@ -6,19 +6,21 @@ export function drivePath({ place = 'mine', folder = '' } = {}) {
   return `/drive?${new URLSearchParams(folder ? { folder } : { place })}`;
 }
 
-const item = (id) => `/drive/items/${encodeURIComponent(id)}`;
+// A file's or folder's API path. A file's share link is at `${itemPath(id)}/link`.
+export const itemPath = (id) => `/drive/items/${encodeURIComponent(id)}`;
 
 export const driveApi = {
   createFolder: (name, where) => requestWorkspace('/drive/folders', 'POST', { name, ...where }),
   addFile: (uploadId, where) => requestWorkspace('/drive/files', 'POST', { uploadId, ...where }),
-  rename: (id, name) => requestWorkspace(item(id), 'PATCH', { name }),
-  remove: (id) => requestWorkspace(`${item(id)}/delete`, 'POST'),
-  shares: (id) => requestWorkspace(`${item(id)}/shares`),
-  saveShares: (id, shares) => requestWorkspace(`${item(id)}/shares`, 'PUT', { shares }),
+  rename: (id, name) => requestWorkspace(itemPath(id), 'PATCH', { name }),
+  // An invoice or receipt leaves Files at its own address.
+  remove: (row) => requestWorkspace(`${row.billing ? `/drive/billing/${encodeURIComponent(row.id)}` : itemPath(row.id)}/delete`, 'POST'),
+  shares: (id) => requestWorkspace(`${itemPath(id)}/shares`),
+  saveShares: (id, shares) => requestWorkspace(`${itemPath(id)}/shares`, 'PUT', { shares }),
   targets: () => requestWorkspace('/drive/share-targets'),
 };
 
-export const downloadPath = (id) => `${item(id)}/download`;
+export const downloadPath = (id) => `${itemPath(id)}/download`;
 
 // Where a new file or folder goes: inside the open folder, or at the top of the open place.
 export const whereFor = (listing) => (listing.folderId ? { parentId: listing.folderId } : { place: listing.place });

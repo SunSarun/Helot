@@ -1,13 +1,19 @@
 """Integration coverage for progress, reservations, and customer access."""
 
 import base64
+import hashlib
+import hmac
 import json
 import os
-from contextlib import contextmanager
-from io import BytesIO
+import re
+import struct
+import time
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import zlib
 from unittest.mock import patch
 from urllib.error import HTTPError
 from uuid import uuid4
@@ -16,8 +22,11 @@ from psycopg import connect, sql
 from psycopg.conninfo import make_conninfo
 
 from api.routes import dispatch, upload
-from crm import database, files
+from crm import database, files, two_step
 from crm.config import DatabaseConfig
+from crm.repository import _token_hash, hash_password
+
+TWO_STEP_REQUIRED = two_step.required
 
 
 class WorkspaceFlowsTest(unittest.TestCase):
@@ -45,6 +54,10 @@ class WorkspaceFlowsTest(unittest.TestCase):
         # Uploaded files go to a temporary folder instead of ~/helot-data.
         cls.file_dir = cls.enterClassContext(TemporaryDirectory())
         cls.enterClassContext(patch.dict(os.environ, {"HELOT_FILE_DIR": cls.file_dir}))
+        # Staff sign in with only a password here. The two-step tests ask for the code again (two_step_required).
+        cls.secret_dir = cls.enterClassContext(TemporaryDirectory())
+        cls.enterClassContext(patch.dict(os.environ, {"HELOT_TWO_STEP_KEY_FILE": str(Path(cls.secret_dir) / "two-step-key")}))
+        cls.enterClassContext(patch("crm.two_step.required", return_value=False))
         database.init_db()
         seed = Path(__file__).resolve().parents[2] / "database" / "seeds" / "preview.sql"
         with connect(scoped_dsn, autocommit=True) as connection:
@@ -85,11 +98,11 @@ class WorkspaceFlowsTest(unittest.TestCase):
             self.api("GET", path, cookie=portal, status=403)
             self.api("GET", path, cookie=finance, status=403)
             self.api("GET", thread, cookie=agent, status=404)
-            self.assertEqual([m["text"] for m in self.api("GET", thread, cookie=admin)[0]["messages"]], ["Hello"])
+            self.assertEqual([(m["kind"], m["text"]) for m in self.api("GET", thread, cookie=admin)[0]["messages"]], [("start", ""), ("text", "Hello")])
             with database.get_connection() as conn:
                 telegram_bot._link(conn, chat, "primary-SAMPLE-CL-1")
                 telegram_bot.process_updates(conn, [update(4, "Tax question")])
-            self.assertEqual([m["text"] for m in self.api("GET", thread, cookie=agent)[0]["messages"]], ["Tax question"])
+            self.assertEqual([(m["kind"], m["text"]) for m in self.api("GET", thread, cookie=agent)[0]["messages"]], [("start", ""), ("text", "Tax question")])
             payload = {"requestId": "telegram-chat-test-01", "message": "Reply", "contactId": "primary-SAMPLE-CL-1", "botId": "93322"}
             call.return_value = {"message_id": 42}
             for _ in range(2):
@@ -103,6 +116,304 @@ class WorkspaceFlowsTest(unittest.TestCase):
             with database.get_connection() as conn:
                 conn.execute("DELETE FROM telegram_chat_messages WHERE chat_id = ?", (chat,))
                 conn.execute("DELETE FROM telegram_subscribers WHERE chat_id = ?", (chat,))
+            telegram_bot.forget_bot()
+
+    def test_telegram_conversation_shows_everything_with_its_start_and_end(self):
+        from crm import telegram_alerts, telegram_bot, telegram_chat
+        from crm.telegram import TelegramError
+        _, admin = self.login()
+        _, agent = self.login("agent@email.com", "agent")
+        suffix = uuid4().hex[:8]
+        chat = str(7_000_000_000 + int(suffix, 16))
+        thread = f"/telegram-chat/{chat}"
+        noon = 1_797_000_000
+        contact = "primary-SAMPLE-CL-1"
+        def update(seq, **message):
+            return {"update_id": seq, "message": {"chat": {"id": int(chat), "type": "private"}, "date": noon + seq,
+                    "from": {"id": int(chat), "first_name": "Sok", "username": f"sok_{suffix}"}, **message}}
+        def shown(cookie=admin):
+            return [(item["kind"], item["text"]) for item in self.api("GET", thread, cookie=cookie)[0]["messages"]]
+        def listed():
+            return next(item for item in self.api("GET", "/telegram-chat", cookie=admin)[0]["threads"] if item["id"] == chat)
+
+        with patch("crm.telegram.current_token", return_value="6161:test"), patch("crm.telegram.call") as call:
+            telegram_bot.remember_bot("6161", "history_bot")
+            def arrive(*updates):
+                """The worker reads these updates, and its replies go out."""
+                call.side_effect = lambda token, method, *_, **__: list(updates) if method == "getUpdates" else {"message_id": 1}
+                telegram_bot.sync_once("6161:test")
+                call.side_effect = None
+                call.return_value = {"message_id": 1}
+
+            arrive(update(1, text="/start secret-invite-token"))
+            self.assertEqual(shown(), [("start", ""), ("bot", telegram_bot.WELCOME_UNLINKED)])
+            self.assertEqual((listed()["lastKind"], listed()["endedAt"]), ("start", ""))
+            with database.get_connection() as conn:
+                telegram_bot._link(conn, chat, contact)
+            # Everything the person sends is kept: text, attachments with a caption, a name or nothing, a phone number.
+            arrive(update(2, text="Hello"), update(3, photo=[{"file_id": "a"}], caption="My receipt"), update(4, voice={"file_id": "b"}),
+                   update(5, document={"file_name": "tax.pdf"}), update(6, sticker={"emoji": "🙏"}), update(7, pinned_message={"text": "x"}),
+                   update(8, contact={"user_id": 5, "phone_number": "+85512"}), update(9, text="/start"))
+            said = [("text", "Hello"), ("photo", "My receipt"), ("voice", ""), ("file", "tax.pdf"), ("sticker", "🙏"), ("contact", ""), ("text", "/start")]
+            everything = shown()
+            self.assertEqual([item for item in everything if item[0] not in ("start", "bot")], said)
+            self.assertEqual([text for kind, text in everything if kind == "bot"][1], telegram_bot.PHONE_NOT_OWN)
+            self.assertNotIn("secret-invite-token", json.dumps(everything))
+            # An Agent for that company sees it from when the chat was linked, and when it started.
+            self.assertEqual(shown(agent)[0], ("start", ""))
+            self.assertNotIn(("bot", telegram_bot.WELCOME_UNLINKED), shown(agent))
+            self.assertIn(("photo", "My receipt"), shown(agent))
+
+            # Messages sent from other pages belong to the same chat.
+            self.api("POST", f"/contacts/{contact}/messages", {"requestId": f"history-contact-{suffix}", "channel": "Telegram", "message": "From Contacts"}, admin)
+            with database.get_connection() as conn:
+                telegram_chat.record(conn, chat, "campaign", "New year offer", sender="New year", status="Sent")
+            latest = [m for m in self.api("GET", thread, cookie=admin)[0]["messages"] if m["text"] in ("From Contacts", "New year offer")]
+            self.assertEqual([(m["kind"], m["text"], m["sender"], m["status"]) for m in latest],
+                             [("text", "From Contacts", "Mina Aun", "Sent"), ("campaign", "New year offer", "New year", "Sent")])
+            self.assertEqual((listed()["last"], listed()["lastKind"]), ("From Contacts", "text"))  # not the campaign
+
+            # Notifications to the company's portal account: bills only for people who see invoices, no private names.
+            with database.get_connection() as conn:
+                portal = conn.execute("SELECT id FROM users WHERE email = 'client@email.com'").fetchone()["id"]
+                staff = conn.execute("SELECT id FROM users WHERE email = 'manager@email.com'").fetchone()["id"]
+            def notify(user, kind, **details):
+                with database.get_connection() as conn:
+                    conn.execute("DELETE FROM telegram_alerts WHERE user_id = ? OR chat_id = ?", (user, chat))
+                    telegram_alerts.attach(conn, user, chat, "Sok", turn_on=True)
+                    telegram_alerts.person(conn, user, kind, "/portal", **details)
+                    conn.execute("UPDATE telegram_alert_queue SET send_at = now()")
+                self.assertEqual(telegram_alerts.deliver_due("6161:test"), 1)
+            notify(portal, "invoice_issued", invoice="INV-9", amount="$75.00", due="2027-01-02")
+            notify(portal, "message", name="Private Colleague")
+            notify(staff, "message", name="Another Client")
+            texts = shown()
+            self.assertEqual([kind for kind, _ in texts[-2:]], ["bill", "notification"])
+            self.assertIn("$75.00", texts[-2][1])
+            self.assertEqual(texts[-1][1], "New message from …")
+            self.assertNotIn("bill", [kind for kind, _ in shown(agent)])
+            self.assertIn("notification", [kind for kind, _ in shown(agent)])
+
+            # /stop ends it, once; a new /start begins again; blocking the bot ends it too.
+            arrive(update(3_000_000, text="/stop"), update(3_000_001, text="/stop"))
+            ended = listed()
+            self.assertFalse(ended["active"])
+            self.assertTrue(ended["endedAt"])
+            arrive(update(3_000_010, text="/start"))
+            self.assertEqual(listed()["endedAt"], "")
+            arrive({"update_id": 3_000_020, "my_chat_member": {"chat": {"id": int(chat), "type": "private"}, "date": noon + 3_000_020,
+                                                               "new_chat_member": {"status": "kicked"}}})
+            self.assertEqual([kind for kind, _ in shown() if kind in telegram_chat.MARKS], ["start", "stopped", "start", "blocked"])
+            # A send that Telegram refuses does the same, without a second mark for a chat that has already ended.
+            telegram_bot.mark_stopped(chat)
+            self.assertEqual([kind for kind, _ in shown()].count("blocked"), 1)
+            arrive(update(3_000_030, text="/start"))
+            call.side_effect = TelegramError("blocked")
+            current = self.api("GET", thread, cookie=admin)[0]
+            refused = self.api("POST", thread, {"requestId": f"history-refused-{suffix}", "message": "Still there?", "contactId": contact,
+                                                "botId": current["botId"]}, admin)[0]["message"]
+            self.assertEqual((refused["status"], refused["kind"]), ("Failed", "text"))
+            self.assertIn(refused["id"], [item["id"] for item in self.api("GET", thread, cookie=admin)[0]["messages"]])
+            self.assertFalse(listed()["active"])
+
+            # Long conversations come in pages, without gaps or repeats.
+            with database.get_connection() as conn:
+                conn.execute("""INSERT INTO telegram_chat_messages (bot_id, chat_id, client_id, request_id, body, status, created_at)
+                    SELECT '6161', ?, 'SAMPLE-CL-1', 'old-' || n, 'Old ' || n, 'Received', to_timestamp(? - n / 3) FROM generate_series(1, 450) n""", (chat, noon))
+            from urllib.parse import quote
+            page = self.api("GET", thread, cookie=admin)[0]
+            seen = page["messages"]
+            pages = 1
+            while page["nextBefore"]:
+                page = self.api("GET", f"{thread}?before={quote(page['nextBefore'], safe='')}", cookie=admin)[0]
+                seen = page["messages"] + seen
+                pages += 1
+            self.assertEqual(pages, 3)
+            self.assertEqual(len({item["id"] for item in seen}), len(seen))
+            self.assertEqual(sum(item["text"].startswith("Old ") for item in seen), 450)
+            self.assertEqual([item["at"] for item in seen], sorted(item["at"] for item in seen))
+            for bad in ("x", "2027-01-01|m1", "|m1", "2027-01-01T00:00:00%2B00:00|"):
+                self.api("GET", f"{thread}?before={bad}", cookie=admin, status=400)
+
+            # Chats from before this was recorded: the one-time step marks their start before their first message.
+            with database.get_connection() as conn:
+                conn.execute("DELETE FROM telegram_chat_messages WHERE chat_id = ? AND kind <> 'text'", (chat,))
+                telegram_chat.mark_starts(conn)
+                telegram_chat.mark_starts(conn)
+                rows = conn.execute("SELECT kind FROM telegram_chat_messages WHERE chat_id = ? ORDER BY created_at, id", (chat,)).fetchall()
+                self.assertEqual([row["kind"] for row in rows].count("start"), 1)
+                self.assertEqual(rows[0]["kind"], "start")
+                conn.execute("DELETE FROM telegram_alerts WHERE chat_id = ?", (chat,))
+                conn.execute("DELETE FROM telegram_chat_messages WHERE bot_id = '6161'")
+                conn.execute("DELETE FROM telegram_subscribers WHERE chat_id = ?", (chat,))
+            telegram_bot.forget_bot()
+
+    def test_telegram_list_says_who_each_person_is(self):
+        from crm import telegram_alerts, telegram_bot
+        _, admin = self.login()
+        _, agent = self.login("agent@email.com", "agent")
+        suffix = uuid4().hex[:8]
+        base = 5_000_000_000 + int(suffix, 16)
+        chats = client, boss, visitor, stranger = [str(base + n) for n in range(4)]
+        sequence = iter(range(1, 100))
+        def says(who, text, name="Sok"):
+            with database.get_connection() as conn:
+                telegram_bot.process_updates(conn, [{"update_id": next(sequence), "message": {
+                    "chat": {"id": int(who), "type": "private"}, "from": {"id": int(who), "first_name": name}, "text": text}}])
+        def people(cookie=admin):
+            return {item["id"]: item for item in self.api("GET", "/telegram-chat", cookie=cookie)[0]["threads"] if item["id"] in chats}
+        def user(conn, email):
+            return conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()["id"]
+
+        with patch("crm.telegram.current_token", return_value="8383:test"), patch("crm.telegram.call", return_value={"message_id": 1}):
+            telegram_bot.remember_bot("8383", "people_bot")
+            for chat in chats:
+                says(chat, "/start")
+            self.assertEqual({item["who"] for item in people().values()}, {"unknown"})
+            with database.get_connection() as conn:
+                telegram_bot._link(conn, client, "primary-SAMPLE-CL-1")
+                telegram_alerts.attach(conn, user(conn, "manager@email.com"), boss, "Boss", turn_on=True)
+                # Signed in from the Mini App only, and an account nobody linked to a contact.
+                conn.execute("DELETE FROM telegram_app_links WHERE user_id = ?", (user(conn, "client@email.com"),))
+                conn.execute("INSERT INTO telegram_app_links (telegram_user_id, user_id, linked_at) VALUES (?, ?, '')",
+                             (int(visitor), user(conn, "client@email.com")))
+                contact = conn.execute("SELECT phone, email FROM company_contacts WHERE id = 'primary-SAMPLE-CL-1'").fetchone()
+                manager = conn.execute("SELECT assigned_manager FROM clients WHERE id = 'SAMPLE-CL-1'").fetchone()["assigned_manager"]
+                names = {email: conn.execute("SELECT name FROM users WHERE email = ?", (email,)).fetchone()["name"]
+                         for email in ("manager@email.com", "client@email.com")}
+            says(client, "Hello")
+            says(boss, "Testing the bot")
+            found = people()
+            self.assertEqual({chat: (item["who"], item["role"]) for chat, item in found.items()},
+                             {client: ("client", ""), boss: ("staff", "Manager"), visitor: ("client", ""), stranger: ("unknown", "")})
+            one = found[client]
+            self.assertEqual((one["name"], one["company"], one["clientId"], one["agent"], one["primary"], one["telegramName"]),
+                             ("Malis Heng", "Lantern Supply (Sample)", "SAMPLE-CL-1", manager, True, "Sok"))
+            self.assertEqual((one["phone"], one["email"]), (contact["phone"], contact["email"]))
+            self.assertEqual(found[boss]["name"], names["manager@email.com"])  # the account's name, not the Telegram one
+            self.assertEqual((found[visitor]["name"], found[visitor]["contactId"]), (names["client@email.com"], None))
+            self.assertTrue(found[visitor]["company"])
+            self.assertEqual((found[stranger]["name"], found[stranger]["company"], found[stranger]["agent"]), ("Sok", "", ""))
+            # The bell says the same.
+            bell = {item["id"]: (item["name"], item["who"], item["role"]) for item in self.api("GET", "/bootstrap", cookie=admin)[0]["telegramUnread"]}
+            self.assertEqual(bell, {client: ("Malis Heng", "client", ""), boss: (names["manager@email.com"], "staff", "Manager")})
+            # Who wrote last, for "Waiting for reply". Pressing Start is not a message.
+            self.assertTrue(one["lastIncoming"] and one["lastAt"])
+            self.assertFalse(found[stranger]["lastIncoming"])
+            self.api("POST", f"/telegram-chat/{client}", {"requestId": f"who-answer-{suffix}", "message": "Yes", "contactId": "primary-SAMPLE-CL-1", "botId": "8383"}, agent)
+            self.assertEqual((people()[client]["lastIncoming"], people()[client]["last"]), (False, "Yes"))
+            self.assertTrue(people()[client]["lastSender"])
+            # An Agent still sees only their own clients.
+            self.assertEqual(list(people(agent)), [client])
+
+            with database.get_connection() as conn:
+                conn.execute("DELETE FROM telegram_alert_queue")
+                conn.execute("DELETE FROM telegram_alerts WHERE chat_id = ANY(?)", (chats,))
+                conn.execute("DELETE FROM telegram_app_links WHERE telegram_user_id = ?", (int(visitor),))
+                conn.execute("DELETE FROM telegram_chat_messages WHERE bot_id = '8383'")
+                conn.execute("DELETE FROM telegram_subscribers WHERE chat_id = ANY(?)", (chats,))
+            telegram_bot.forget_bot()
+
+    def test_new_telegram_messages_reach_the_clients_agent_and_administrators(self):
+        from crm import telegram_alerts, telegram_bot
+        _, admin = self.login()
+        _, manager = self.login("manager@email.com", "manager")
+        _, agent = self.login("agent@email.com", "agent")
+        _, finance = self.login("finance@email.com", "finance")
+        _, portal = self.login("client@email.com", "client")
+        suffix = uuid4().hex[:8]
+        base = 6_000_000_000 + int(suffix, 16)
+        chat, stranger, bosses, agents = (str(base + n) for n in range(4))
+        # Another agent, who does not work with this client.
+        invite = self.api("POST", "/users", {"role": "Agent", "name": f"Other Agent {suffix}", "email": f"other-{suffix}@example.com"}, admin, status=201)[0]
+        _, other = self.api("POST", "/auth/accept", {"token": invite["token"], "password": "other-agent-password"})
+        staff = {"admin": admin, "manager": manager, "agent": agent, "other": other, "finance": finance}
+        thread = f"/telegram-chat/{chat}"
+        sequence = iter(range(1, 100))
+        def says(who, text):
+            with database.get_connection() as conn:
+                telegram_bot.process_updates(conn, [{"update_id": next(sequence), "message": {
+                    "chat": {"id": int(who), "type": "private"}, "from": {"id": int(who), "first_name": "Sok"}, "text": text}}])
+        def bells():
+            """Who has something new in the bell: {who: {chat: count}}."""
+            found = {who: {item["id"]: item["count"] for item in self.api("GET", "/bootstrap", cookie=cookie)[0]["telegramUnread"]}
+                     for who, cookie in staff.items()}
+            return {who: items for who, items in found.items() if items}
+        def queued():
+            with database.get_connection() as conn:
+                rows = conn.execute("SELECT u.email, q.kind, q.path FROM telegram_alert_queue q JOIN users u ON u.id = q.user_id").fetchall()
+                conn.execute("DELETE FROM telegram_alert_queue")
+            return {row["email"].partition("@")[0]: (row["kind"], row["path"]) for row in rows}
+
+        with patch("crm.telegram.current_token", return_value="7272:test"), patch("crm.telegram.call", return_value={"message_id": 1}):
+            telegram_bot.remember_bot("7272", "bell_bot")
+            with database.get_connection() as conn:
+                for email, where in (("admin@email.com", bosses), ("agent@email.com", agents)):
+                    person = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()["id"]
+                    telegram_alerts.attach(conn, person, where, "Staff", turn_on=True)
+                conn.execute("DELETE FROM telegram_alert_queue")
+            says(chat, "/start")
+            with database.get_connection() as conn:
+                telegram_bot._link(conn, chat, "primary-SAMPLE-CL-1")
+            self.assertEqual(bells(), {})  # pressing Start is not a message
+            says(chat, "Hello")
+            says(chat, "Are you there?")
+            # The client's agent, Managers and Administrators; not other agents, and not Finance or the portal.
+            self.assertEqual(bells(), {who: {chat: 2} for who in ("admin", "manager", "agent")})
+            self.assertNotIn("telegramUnread", self.api("GET", "/bootstrap", cookie=portal)[0])
+            path = f"/communications?view=telegram&chat={chat}"
+            self.assertEqual(queued(), {who: ("telegram_message", path) for who in ("admin", "agent")})
+            entry = self.api("GET", "/bootstrap", cookie=agent)[0]["telegramUnread"][0]
+            self.assertEqual((entry["name"], entry["company"]), ("Malis Heng", "Lantern Supply (Sample)"))
+            # Someone not linked to a client yet reaches only the people who see everyone.
+            says(stranger, "/start")
+            says(stranger, "Is this the tax office?")
+            self.assertEqual({who: stranger in items for who, items in bells().items()}, {"admin": True, "manager": True, "agent": False})
+            self.assertEqual(list(queued()), ["admin"])
+            self.assertEqual(next(iter(bells()["admin"])), stranger)  # newest first
+
+            # Looking at the list, or a tab in the background, reads nothing. Opening the conversation does, for that person only.
+            self.api("GET", thread, cookie=agent)
+            self.assertEqual(bells()["agent"], {chat: 2})
+            says(chat, "One more")
+            opened = self.api("GET", f"{thread}?reading=1", cookie=agent)[0]
+            self.assertEqual(next(item["unread"] for item in opened["threads"] if item["id"] == chat), 3)
+            self.assertNotIn("agent", bells())
+            self.assertEqual(bells()["admin"][chat], 3)
+            self.assertEqual(list(queued()), ["admin"])  # the agent has seen it, so nothing goes to their Telegram
+            # An answer settles it for everyone.
+            self.api("POST", thread, {"requestId": f"bell-answer-{suffix}", "message": "Yes", "contactId": "primary-SAMPLE-CL-1", "botId": "7272"}, agent)
+            self.assertEqual(bells(), {who: {stranger: 1} for who in ("admin", "manager")})
+
+            # Switched off: no bell and no Telegram for new messages, and the rest still arrives. It works without Telegram too.
+            settings = "/me/telegram"
+            self.api("PUT", settings, {"messages": "no"}, agent, status=400)
+            says(chat, "Before")
+            self.assertFalse(self.api("PUT", settings, {"messages": False}, agent)[0]["messages"])
+            self.assertFalse(self.api("PUT", settings, {"messages": False}, manager)[0]["messages"])
+            self.assertEqual(list(queued()), ["admin"])  # what was still waiting for the agent is dropped
+            says(chat, "Quiet, please")
+            self.assertEqual(list(bells()), ["admin"])
+            self.assertEqual(list(queued()), ["admin"])
+            self.assertTrue(self.api("GET", settings, cookie=agent)[0]["enabled"])
+            self.assertEqual(next(item["unread"] for item in self.api("GET", "/telegram-chat", cookie=agent)[0]["threads"] if item["id"] == chat), 2)
+            with database.get_connection() as conn:
+                person = conn.execute("SELECT id FROM users WHERE email = 'agent@email.com'").fetchone()["id"]
+                telegram_alerts.person(conn, person, "message", "/communications", name="Mina")
+                telegram_alerts.person(conn, person, "file_shared", "/files", file="Plan")
+            self.assertEqual(queued(), {"agent": ("file_shared", "/files")})
+            # Saving other settings keeps the choice. Switching it on again shows what is still waiting.
+            self.api("PATCH", "/me/settings", {"phone": "012 000 111"}, agent)
+            self.assertFalse(self.api("GET", settings, cookie=agent)[0]["messages"])
+            for cookie in (agent, manager):
+                self.assertTrue(self.api("PUT", settings, {"messages": True}, cookie)[0]["messages"])
+            self.assertEqual(bells()["agent"], {chat: 2})
+
+            with database.get_connection() as conn:
+                conn.execute("DELETE FROM telegram_alert_queue")
+                conn.execute("DELETE FROM telegram_alerts WHERE chat_id = ANY(?)", ([bosses, agents],))
+                conn.execute("DELETE FROM telegram_chat_messages WHERE bot_id = '7272'")
+                conn.execute("DELETE FROM telegram_subscribers WHERE chat_id = ANY(?)", ([chat, stranger],))
             telegram_bot.forget_bot()
 
     def test_stored_colours_are_palette_tokens(self):
@@ -1315,7 +1626,8 @@ class WorkspaceFlowsTest(unittest.TestCase):
             settled = next(inv for inv in settled["invoices"] if inv["id"] == invoice_id)
             self.assertEqual((settled["status"], settled["balance"], settled["paidAmount"]), ("Paid", 0, 600))
             self.assertTrue(all(line["status"] == "Paid" for line in settled["lines"]))
-            self.assertEqual(settled["payments"][-1], first_receipt)
+            # Its place in the list moves down; everything the receipt says stays.
+            self.assertEqual({**settled["payments"][-1], "position": 0}, {**first_receipt, "position": 0})
             # Even a retry of the earlier partial payment after settlement is the same payment.
             retried = self.api("POST", path, payload, portal)[0]
             self.assertEqual(len(next(inv for inv in retried["invoices"] if inv["id"] == invoice_id)["payments"]), 3)
@@ -1430,8 +1742,6 @@ class WorkspaceFlowsTest(unittest.TestCase):
         self.api("GET", f"{receipt}/link", cookie=manager, status=403)
         self.api("GET", f"{receipt}/link", cookie=finance, status=404)
         self.api("POST", f"/portal/invoices/{invoice_id}/receipts/PAY-missing/link", {}, portal, status=404)
-        # Invoices have no links: that is no route, and portal accounts reach no staff areas.
-        self.api("POST", f"/portal/invoices/{invoice_id}/document/link", {}, portal, status=403)
         self.assertEqual((latest()["text"].split(" ", 1)[1], latest()["target"]), ("shared a payment receipt link", first["receiptNumber"]))
         managed = self.api("GET", "/bootstrap", cookie=manager)[0]["activities"]
         self.assertFalse([item for item in managed if "receipt link" in item["text"]])
@@ -1460,7 +1770,7 @@ class WorkspaceFlowsTest(unittest.TestCase):
             conn.execute("UPDATE receipt_links SET stopped_at = ?, stopped_by = 'test' WHERE token = ?", (datetime.now().isoformat(), made["token"]))
         user = {"id": "USR-test", "name": "Concurrent Test"}
         with ThreadPoolExecutor(max_workers=2) as pool:
-            tokens = {link["token"] for link in pool.map(lambda _: receipt_links.share(first["id"], client_id, first["receiptNumber"], user), range(2))}
+            tokens = {link["token"] for link in pool.map(lambda _: receipt_links.share("receipt", first["id"], client_id, first["receiptNumber"], user), range(2))}
         self.assertEqual(len(tokens), 1)
         public(made["token"], status=404)
         shared = tokens.pop()
@@ -1550,6 +1860,377 @@ class WorkspaceFlowsTest(unittest.TestCase):
         self.api("POST", f"/clients/{client_id}/delete", {}, admin)
         public(fresh["token"], status=404)
         self.api("GET", receipt, cookie=admin, status=404)
+
+    def test_invoices_open_from_a_share_link(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from crm import receipt_links
+        from crm.database import get_connection
+        _, admin = self.login()
+        _, finance = self.login("finance@email.com", "finance")
+        _, manager = self.login("manager@email.com", "manager")
+        suffix = uuid4().hex[:8]
+        client_id = self.new_company(admin, f"Invoice Link Co {suffix}", "Dara Test", f"invoice-link-{suffix}@example.com")
+        _, portal = self.customer(admin, client_id, f"invoice-links-{suffix}@example.com")
+        _, other = self.customer(admin, "SAMPLE-CL-4", f"invoice-links-other-{suffix}@example.com")
+        latest = lambda: self.api("GET", "/bootstrap", cookie=admin)[0]["activities"][0]
+
+        def public(path, status=200, method="GET", kind="invoices"):
+            actual, data, headers = dispatch(method, f"/api/public/{kind}/{path}", "application/json", b"", "", False)
+            self.assertEqual(actual, status, data)
+            self.assertEqual((headers["X-Robots-Tag"], headers["Referrer-Policy"]), ("noindex, nofollow", "no-referrer"))
+            return data
+
+        created = self.api("POST", "/invoices", {"clientId": client_id, "vat": True, "lines": [
+            {"description": "Annual tax filing", "amount": 300}, {"description": "Bookkeeping", "amount": 100},
+        ]}, admin, status=201)[0]["invoices"]
+        invoice_id = next(item["id"] for item in created if item["clientId"] == client_id)
+        path = f"/invoices/{invoice_id}/document"
+
+        # Only the company and billing staff who see the client reach the link.
+        self.assertEqual(self.api("GET", f"{path}/link", cookie=admin)[0], {"link": None})
+        for cookie, prefix, status in ((manager, "", 403), (finance, "", 404), (portal, "", 403), (other, "/portal", 404), (None, "", 401)):
+            self.api("GET", f"{prefix}{path}/link", cookie=cookie or "", status=status)
+            self.api("POST", f"{prefix}{path}/link", {}, cookie or "", status=status)
+        self.api("POST", "/invoices/INV-missing/document/link", {}, admin, status=404)
+
+        # Two people sharing at once get one link, and everyone allowed sees the same one.
+        user = {"id": "USR-test", "name": "Concurrent Test", "role": "Administrator"}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            tokens = {link["token"] for link in pool.map(lambda _: receipt_links.share("invoice", invoice_id, client_id, invoice_id, user), range(2))}
+        self.assertEqual(len(tokens), 1)
+        made = self.api("POST", f"{path}/link", {}, admin)[0]["link"]
+        self.assertEqual({made["token"]}, tokens)
+        self.assertEqual(self.api("GET", f"/portal{path}/link", cookie=portal)[0]["link"], made)
+        self.assertEqual((latest()["text"].split(" ", 1)[1], latest()["target"]), ("shared an invoice link", invoice_id))
+        self.assertFalse([item for item in self.api("GET", "/bootstrap", cookie=manager)[0]["activities"] if "invoice link" in item["text"]])
+
+        # Without signing in: the invoice as it stands, and nothing internal.
+        shown = public(made["token"])
+        self.assertEqual(set(shown), {"invoice", "company", "expiresAt"})
+        self.assertEqual(set(shown["invoice"]), {"id", "issuedFullDate", "dueFullDate", "status", "isOverdue", "subtotal", "vatRate",
+                                                 "vatAmount", "total", "paidAmount", "balance", "lines", "payments"})
+        self.assertEqual((shown["invoice"]["id"], shown["invoice"]["total"], shown["invoice"]["balance"], shown["invoice"]["payments"]),
+                         (invoice_id, 440, 440, []))
+        self.assertEqual([line["description"] for line in shown["invoice"]["lines"]], ["Annual tax filing", "Bookkeeping"])
+        self.assertEqual(shown["company"]["name"], f"Invoice Link Co {suffix}")
+        with public(made["token"] + "/pdf").open() as pdf:
+            self.assertTrue(pdf.read().startswith(b"%PDF-"))
+        # A later payment shows on the same link.
+        state = self.api("POST", f"/invoices/{invoice_id}/payments", {"paymentType": "Partial", "amount": 140, "method": "Cash"}, admin)[0]
+        payment = next(item for item in state["invoices"] if item["id"] == invoice_id)["payments"][0]
+        shown = public(made["token"])["invoice"]
+        self.assertEqual((shown["status"], shown["paidAmount"], shown["balance"]), ("Partial", 140, 300))
+        self.assertEqual([item["receiptNumber"] for item in shown["payments"]], [payment["receiptNumber"]])
+
+        # Invoice and receipt links are separate and never open each other.
+        receipt = self.api("POST", f"/invoices/{invoice_id}/receipts/{payment['id']}/link", {}, admin)[0]["link"]
+        self.assertNotEqual(receipt["token"], made["token"])
+        public(receipt["token"], kind="receipts")
+        public(receipt["token"], status=404)
+        self.assertIn("receipt link", public(made["token"], status=404, kind="receipts")["error"])
+        self.assertIn("invoice link", public("x" * 32, status=404)["error"])
+        public(made["token"], status=404, method="POST")
+
+        # Both are listed, previewed and stopped in one place; stopping one leaves the other.
+        settings = "/settings/receipt-links"
+        links = {link["kind"]: link for link in self.api("GET", settings, cookie=portal)[0]["links"]}
+        self.assertEqual(set(links), {"invoice", "receipt"})
+        self.assertEqual((links["invoice"]["invoiceId"], links["invoice"]["amount"]), (invoice_id, 440))
+        self.assertFalse({"token", "receipt", "method"} & set(links["invoice"]))
+        self.assertEqual(self.api("GET", f"{settings}/{links['invoice']['id']}/preview", cookie=portal)[0], public(made["token"]))
+        self.api("POST", f"{settings}/{links['invoice']['id']}/stop", {}, other, status=404)
+        self.api("POST", f"{settings}/{links['invoice']['id']}/stop", {}, portal)
+        self.assertEqual((latest()["text"].split(" ", 1)[1], latest()["target"]), ("stopped sharing an invoice link", invoice_id))
+        public(made["token"], status=404)
+        public(receipt["token"], kind="receipts")
+        again = self.api("POST", f"/portal{path}/link", {}, portal)[0]["link"]
+        self.assertNotEqual(again["token"], made["token"])
+        self.assertEqual(self.api("POST", f"{path}/link/stop", {}, admin)[0], {"link": None})
+        public(again["token"], status=404)
+
+        # The sharing policy covers invoices too, and a link always names exactly one document.
+        again = self.api("POST", f"{path}/link", {}, admin)[0]["link"]
+        try:
+            self.api("PUT", settings, {"audience": "staff", "days": 7}, admin)
+            self.api("POST", f"/portal{path}/link", {}, portal, status=403)
+            self.api("PUT", settings, {"audience": "off", "days": 7}, admin)
+            public(again["token"], status=404)
+            public(again["token"] + "/pdf", status=404)
+            self.api("POST", f"{path}/link", {}, admin, status=403)
+        finally:
+            self.api("PUT", settings, {"audience": "everyone", "days": 30}, admin)
+        with self.assertRaises(database.INTEGRITY_ERRORS), get_connection() as conn:
+            conn.execute("UPDATE receipt_links SET payment_id = ? WHERE token = ?", (payment["id"], again["token"]))
+        public(again["token"])
+        self.api("POST", f"/clients/{client_id}/delete", {}, admin)
+        public(again["token"], status=404)
+
+    def test_billing_documents_print_together_and_can_be_signed(self):
+        from PIL import Image, ImageDraw
+        from crm import signatures
+        from crm.database import get_connection
+
+        def picture(draw=True, size=(600, 200), mode="RGBA"):
+            image = Image.new(mode, size, (0, 0, 0, 0) if mode == "RGBA" else (255, 255, 255))
+            if draw:
+                ImageDraw.Draw(image).line([(100, 150), (200, 40), (300, 150), (420, 60)], fill=(20, 20, 20), width=6)
+            output = BytesIO()
+            image.save(output, format="PNG")
+            return base64.b64encode(output.getvalue()).decode("ascii")
+
+        def pages(file):
+            body = base64.b64decode(file["fileData"])
+            self.assertTrue(body.startswith(b"%PDF-"))
+            # Page objects sit in compressed streams.
+            streams = [zlib.decompressobj().decompress(part) for part in re.findall(rb"stream\n(x.+?)endstream", body, re.S)]
+            return sum(len(re.findall(rb"/Type /Page\b", part)) for part in streams)
+
+        _, admin = self.login()
+        _, finance = self.login("finance@email.com", "finance")
+        _, manager = self.login("manager@email.com", "manager")
+        suffix = uuid4().hex[:8]
+        client_id = self.new_company(admin, f"Signed Co {suffix}", "Dara Test", f"signed-{suffix}@example.com")
+        other_id = self.new_company(admin, f"Other Signed Co {suffix}", "Dara Test", f"signed-other-{suffix}@example.com")
+        _, portal = self.customer(admin, client_id, f"signed-portal-{suffix}@example.com")
+        ids = []
+        for owner, amount in ((client_id, 100), (client_id, 50), (other_id, 70)):
+            state = self.api("POST", "/invoices", {"clientId": owner, "lines": [{"description": "Filing", "amount": amount}]}, admin, status=201)[0]
+            ids.append(next(item["id"] for item in state["invoices"] if item["clientId"] == owner and item["id"] not in ids))
+
+        # Paying one of a company's open invoices leaves the others open, and its receipt stands alone.
+        state = self.api("POST", f"/invoices/{ids[1]}/payments", {"paymentType": "Full", "method": "Cash"}, admin)[0]
+        by_id = {item["id"]: item for item in state["invoices"]}
+        self.assertEqual((by_id[ids[0]]["balance"], by_id[ids[1]]["balance"]), (100, 0))
+        payment = by_id[ids[1]]["payments"][0]
+
+        path = "/invoices/documents/pdf"
+        unpaid, receipt, foreign = {"invoiceId": ids[0]}, {"invoiceId": ids[1], "paymentId": payment["id"]}, {"invoiceId": ids[2]}
+        signature = {"image": picture(), "title": "  Finance   Lead ", "save": True}
+
+        # Billing staff only, and only invoices and payments that exist.
+        self.api("POST", path, {"documents": [unpaid]}, status=401)
+        for cookie in (manager, portal):
+            self.api("POST", path, {"documents": [unpaid]}, cookie, status=403)
+        self.api("GET", path, cookie=admin, status=404)
+        for documents in ([{"invoiceId": "INV-missing"}], [unpaid, {"invoiceId": ids[0], "paymentId": payment["id"]}]):
+            self.api("POST", path, {"documents": documents}, admin, status=404)
+        for documents in (None, [], [unpaid] * 31, ["INV"], [{"invoiceId": 5}], [{"invoiceId": ids[0], "paymentId": 5}]):
+            self.api("POST", path, {"documents": documents}, admin, status=400)
+
+        # One PDF for one or several documents, across companies.
+        one = self.api("POST", path, {"documents": [unpaid]}, admin)[0]
+        self.assertPdf(one, f"{ids[0]}.pdf")
+        together = self.api("POST", path, {"documents": [unpaid, receipt, foreign]}, admin)[0]
+        self.assertRegex(together["fileName"], r"^helot-billing-[0-9-]{10}\.pdf$")
+        self.assertEqual((pages(one), pages(together)), (1, 3))
+
+        # Signing needs ink, prints the account's own name, and is noted for billing staff only.
+        self.assertEqual(self.api("GET", "/me/signature", cookie=admin)[0], {"signature": None})
+        for bad in ({"title": ""}, {"image": picture(draw=False)}, {"image": picture(draw=False, mode="RGB")}, {"image": "nope"},
+                    {"image": picture(), "title": "x" * 81}, "signed", {"image": picture(), "title": 5}):
+            self.api("POST", path, {"documents": [unpaid], "signature": bad}, admin, status=400)
+        signed = self.api("POST", path, {"documents": [unpaid, receipt], "signature": signature}, admin)[0]
+        self.assertTrue(signed["fileName"].endswith("-signed.pdf"))
+        self.assertEqual(pages(signed), 2)
+        noted = self.api("GET", "/bootstrap", cookie=admin)[0]["activities"][:2]
+        self.assertEqual({(item["text"].split(" ", 1)[1], item["target"]) for item in noted},
+                         {("signed an invoice PDF", ids[0]), ("signed a payment receipt PDF", payment["receiptNumber"])})
+        self.assertFalse([item for item in self.api("GET", "/bootstrap", cookie=manager)[0]["activities"] if " signed a" in item["text"]])
+
+        # A kept signature belongs to one account, signs again without drawing, and can be removed.
+        kept = self.api("GET", "/me/signature", cookie=admin)[0]["signature"]
+        self.assertEqual(kept["title"], "Finance Lead")
+        self.assertTrue(kept["image"].startswith("data:image/png;base64,"))
+        self.assertEqual(self.api("GET", "/me/signature", cookie=finance)[0], {"signature": None})
+        self.api("GET", "/me/signature", cookie=portal, status=403)
+        self.assertPdf(self.api("POST", path, {"documents": [receipt], "signature": {"title": "Finance Lead"}}, admin)[0],
+                       f"{payment['receiptNumber']}-signed.pdf")
+        table = {"kind": "billing", "language": "km", "title": "Invoices", "subtitle": "",
+                 "sections": [{"title": "Invoices", "columns": [{"header": "Invoice"}], "rows": [[ids[0]]]}]}
+        self.assertTrue(self.api("POST", "/exports/pdf", {**table, "signature": {"title": ""}}, admin)[0]["fileName"].endswith("-signed.pdf"))
+        self.api("POST", "/exports/pdf", {**table, "signature": {"title": ""}}, finance, status=400)
+        self.assertEqual(self.api("POST", "/me/signature/remove", {}, admin)[0], {"signature": None})
+        self.api("POST", path, {"documents": [unpaid], "signature": {"title": ""}}, admin, status=400)
+        with get_connection() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) AS n FROM user_signatures").fetchone()["n"], 0)
+
+        # Names and titles print as text, in the language of the document.
+        for language in ("en", "km", "zh-CN"):
+            block = signatures.printed({**signatures.sign({"id": "USR-x", "name": "<b>Dara</b>"}, {"image": picture(), "title": "Lead"})}, language)
+            self.assertTrue(block["by"] and "{" not in block["on"])
+
+    def test_exported_and_shared_billing_documents_stay_current_in_files(self):
+        from PIL import Image, ImageDraw
+        from crm import billing_files, client_delivery
+        from crm.billing_documents import render_html
+        from crm.database import get_connection
+
+        def picture():
+            image = Image.new("RGB", (600, 200), (255, 255, 255))
+            ImageDraw.Draw(image).line([(100, 150), (200, 40), (300, 150)], fill=(20, 20, 20), width=6)
+            output = BytesIO()
+            image.save(output, format="PNG")
+            return base64.b64encode(output.getvalue()).decode("ascii")
+
+        def public(path, status=200):
+            actual, data, _ = dispatch("GET", f"/api/public/{path}", "application/json", b"", "", False)
+            self.assertEqual(actual, status, data)
+            return data
+
+        _, admin = self.login()
+        _, manager = self.login("manager@email.com", "manager")
+        _, agent = self.login("agent@email.com", "agent")
+        _, finance = self.login("finance@email.com", "finance")
+        suffix = uuid4().hex[:8]
+        name = f"Kept Co {suffix}"
+        client_id = self.new_company(admin, name, "Dara Test", f"kept-{suffix}@example.com")
+        _, portal = self.customer(admin, client_id, f"kept-portal-{suffix}@example.com")
+        ids = []
+        for amount in (100, 50, 70):
+            state = self.api("POST", "/invoices", {"clientId": client_id, "lines": [{"description": "Filing", "amount": amount}]}, admin, status=201)[0]
+            ids.append(next(item["id"] for item in state["invoices"] if item["clientId"] == client_id and item["id"] not in ids))
+        def pay(invoice_id, amount):
+            state = self.api("POST", f"/invoices/{invoice_id}/payments", {"paymentType": "Partial", "amount": amount, "method": "Cash"}, admin)[0]
+            return next(item for item in state["invoices"] if item["id"] == invoice_id)["payments"][0]
+        paid = pay(ids[1], 20)
+
+        place = f"billing:{client_id}"
+        browse = lambda where=place, cookie=admin, status=200: self.api("GET", f"/drive?place={where}", cookie=cookie, status=status)[0]
+        names = lambda listing: [item["name"] for item in listing["items"]]
+        entry = lambda number: next(item for item in browse()["items"] if item["billing"]["number"] == number)
+        folder = lambda cookie=admin: [item["name"] for item in browse(f"client:{client_id}", cookie)["items"]]
+        texts = lambda: [(item["text"].split(" ", 1)[1], item["target"]) for item in self.api("GET", "/bootstrap", cookie=admin)[0]["activities"][:2]]
+        pdf = "/invoices/documents/pdf"
+
+        # Nothing is there until someone exports or shares it, and a client reading its own PDF does not count.
+        self.assertPdf(self.api("GET", f"/portal/invoices/{ids[0]}/document", cookie=portal)[0], f"{ids[0]}.pdf")
+        self.assertEqual((names(browse()), folder()), ([], ["Sent by the client"]))
+
+        # A download, a signed export and a shared link each add their own document, once.
+        for _ in range(2):
+            self.assertPdf(self.api("GET", f"/invoices/{ids[0]}/document", cookie=admin)[0], f"{ids[0]}.pdf")
+        self.api("POST", pdf, {"documents": [{"invoiceId": ids[1]}, {"invoiceId": ids[1], "paymentId": paid["id"]}],
+                               "signature": {"image": picture(), "title": "Finance Lead"}}, admin)
+        link = self.api("POST", f"/portal/invoices/{ids[2]}/document/link", {}, portal)[0]["link"]
+        listing = browse()
+        self.assertEqual(sorted(names(listing)), sorted([f"{ids[0]}.pdf", f"{ids[1]}-signed.pdf", f"{paid['receiptNumber']}-signed.pdf", f"{ids[2]}.pdf"]))
+        self.assertEqual(listing["path"], [{"place": "clients", "label": "Clients"}, {"place": f"client:{client_id}", "label": name, "plain": True},
+                                           {"place": place, "label": "Invoices and receipts"}])
+        self.assertFalse(listing["canEdit"] or listing["sharedWith"])
+        self.assertEqual(folder(), ["Sent by the client", "Invoices and receipts"])
+        # The last one exported or shared comes first, whichever way it got there.
+        self.assertEqual(names(listing)[0], f"{ids[2]}.pdf")
+        self.api("GET", f"/invoices/{ids[0]}/document", cookie=admin)
+        self.assertEqual(names(browse())[:2], [f"{ids[0]}.pdf", f"{ids[2]}.pdf"])
+        self.api("POST", f"/invoices/{ids[2]}/document/link", {}, admin)
+        self.assertEqual(names(browse())[:2], [f"{ids[2]}.pdf", f"{ids[0]}.pdf"])
+        self.assertEqual(entry(ids[2])["billing"]["link"], link)
+        self.assertEqual((entry(ids[2])["addedBy"], entry(ids[0])["billing"]["signature"], entry(ids[0])["billing"]["link"]), (f"kept-portal-{suffix}", None, None))
+        signed = entry(ids[1])
+        self.assertEqual((signed["billing"]["signature"]["title"], signed["billing"]["signature"]["changed"], signed["billing"]["balance"]), ("Finance Lead", False, 30))
+        everything = browse("billing")
+        self.assertLessEqual(set(names(listing)), set(names(everything)))
+        self.assertEqual({item["billing"]["clientName"] for item in everything["items"] if item["billing"]["clientId"] == client_id}, {name})
+        clients = lambda cookie: next(item["itemCount"] for item in browse("clients", cookie)["items"] if item["place"] == f"client:{client_id}")
+        self.assertEqual((clients(admin), clients(manager)), (2, 1))
+
+        # Only billing staff who work with the client reach them, wherever they ask.
+        self.assertEqual(folder(manager), ["Sent by the client"])
+        self.assertNotIn(signed["id"], [item["id"] for item in browse("billing", finance)["items"]])
+        for cookie, status in ((manager, 404), (agent, 404), (finance, 404), (portal, 404)):
+            browse(place, cookie, status)
+        for cookie in (manager, agent, portal):
+            browse("billing", cookie, 404)
+        browse("billing:CL-missing", admin, 404)
+        self.assertEqual(self.api("GET", "/drive?place=shared", cookie=portal)[0]["items"], [])
+        path = f"/drive/billing/{signed['id']}"
+        for cookie, status in ((manager, 403), (agent, 403), (portal, 403), (finance, 404), ("", 401)):
+            self.api("GET", f"{path}/download", cookie=cookie, status=status)
+            self.api("POST", f"{path}/delete", {}, cookie, status=status)
+        self.api("GET", "/drive/billing/BFL-missing/download", cookie=admin, status=404)
+        self.api("POST", f"{path}/download", {}, admin, status=404)
+
+        # The saved file and its link print the same signed document, and exporting it unsigned again keeps the signature.
+        self.api("POST", pdf, {"documents": [{"invoiceId": ids[1]}]}, admin)
+        self.assertPdf(self.api("GET", f"{path}/download", cookie=admin)[0], f"{ids[1]}-signed.pdf")
+        token = self.api("POST", f"/invoices/{ids[1]}/document/link", {}, admin)[0]["link"]["token"]
+        shown = public(f"invoices/{token}")
+        self.assertEqual({key: shown["signature"][key] for key in ("name", "title", "changed")}, {"name": "Mina Aun", "title": "Finance Lead", "changed": False})
+        self.assertTrue(shown["signature"]["image"].startswith("data:image/png;base64,"))
+        self.assertEqual(public(f"invoices/{token}/pdf").name, f"{ids[1]}-signed.pdf")
+        self.assertNotIn("signature", public(f"invoices/{link['token']}"))
+        self.assertEqual(public(f"invoices/{link['token']}/pdf").name, f"{ids[2]}.pdf")
+        def printed(payment_id=None):
+            record = client_delivery.billing_record(client_id, ids[1], payment_id)
+            return render_html(*(record[index] for index in (0, 2, 1)), billing_files.signature(record))
+        self.assertIn("Signed on", printed())
+        self.assertNotIn("Updated after signing", printed())
+
+        # Shared links are listed newest first too.
+        self.assertEqual([item["invoiceId"] for item in self.api("GET", f"/settings/receipt-links?clientId={client_id}", cookie=admin)[0]["links"]], [ids[1], ids[2]])
+
+        # A later payment reaches the file, the list and the link, and the signed copies say they changed.
+        latest = pay(ids[1], 10)
+        # The payment recorded last has position 0, for staff and for the company, whichever invoice it is on.
+        self.assertEqual(latest["position"], 0)
+        older = pay(ids[0], 5)
+        for cookie, path_ in ((admin, "/bootstrap"), (portal, "/portal/invoices")):
+            found = {payment["id"]: payment["position"] for invoice in self.api("GET", path_, cookie=cookie)[0]["invoices"] for payment in invoice["payments"]}
+            self.assertEqual([found[older["id"]], found[latest["id"]], found[paid["id"]]], [0, 1, 2])
+        html = printed()
+        for text in ("$20.00", "Mina Aun", "Finance Lead", "Updated after signing. Details as of "):
+            self.assertIn(text, html)
+        self.assertIn("Updated after signing", printed(paid["id"]))
+        self.assertEqual((entry(ids[1])["billing"]["balance"], entry(ids[1])["billing"]["signature"]["changed"]), (20, True))
+        shown = public(f"invoices/{token}")
+        self.assertEqual((shown["invoice"]["balance"], shown["signature"]["changed"]), (20, True))
+        # Signing again, by someone else or the same person, covers the new figures.
+        self.api("POST", pdf, {"documents": [{"invoiceId": ids[1]}], "signature": {"image": picture(), "title": "Director"}}, admin)
+        again = browse()["items"][0]
+        self.assertEqual((again["id"], again["billing"]["signature"]["title"], again["billing"]["signature"]["changed"]), (signed["id"], "Director", False))
+        # New client details count as a change too.
+        with get_connection() as conn:
+            conn.execute("UPDATE clients SET address = 'New street 5' WHERE id = ?", (client_id,))
+        self.assertIn("New street 5", printed())
+        self.assertTrue(entry(ids[1])["billing"]["signature"]["changed"])
+
+        # Links in the list follow the sharing policy.
+        try:
+            self.api("PUT", "/settings/receipt-links", {"audience": "off", "days": 30}, admin)
+            self.assertIsNone(entry(ids[1])["billing"]["link"])
+        finally:
+            self.api("PUT", "/settings/receipt-links", {"audience": "everyone", "days": 30}, admin)
+        self.assertEqual(entry(ids[1])["billing"]["link"]["token"], token)
+
+        # Stopping a link keeps the file. Taking the file out drops the signature and stops its link; the invoice stays.
+        self.api("POST", f"/invoices/{ids[2]}/document/link/stop", {}, admin)
+        self.assertIsNone(entry(ids[2])["billing"]["link"])
+        self.assertEqual(self.api("POST", f"{path}/delete", {}, admin)[0], {"id": signed["id"], "deleted": True})
+        self.assertEqual(texts(), [("removed an invoice PDF from Files", ids[1]), ("stopped sharing an invoice link", ids[1])])
+        self.assertFalse([item for item in self.api("GET", "/bootstrap", cookie=manager)[0]["activities"] if "from Files" in item["text"]])
+        self.assertNotIn(signed["id"], [item["id"] for item in browse()["items"]])
+        public(f"invoices/{token}", 404)
+        self.api("GET", f"{path}/download", cookie=admin, status=404)
+        self.api("POST", f"{path}/delete", {}, admin, status=404)
+        self.assertPdf(self.api("GET", f"/invoices/{ids[1]}/document", cookie=admin)[0], f"{ids[1]}.pdf")
+        fresh = entry(ids[1])
+        self.assertNotEqual(fresh["id"], signed["id"])
+        self.assertIsNone(fresh["billing"]["signature"])
+        with get_connection() as conn:
+            kept = conn.execute("SELECT deleted_at, signed_title FROM billing_files WHERE id = ?", (signed["id"],)).fetchone()
+            self.assertTrue(kept["deleted_at"] and kept["signed_title"] == "Director")
+
+        # Links made before Files listed them are added once; a deleted client's documents leave Files.
+        self.api("POST", f"/invoices/{ids[2]}/document/link", {}, admin)
+        with get_connection() as conn:
+            conn.execute("DELETE FROM billing_files WHERE invoice_id = ?", (ids[2],))
+            for _ in range(2):
+                billing_files.add_shared(conn)
+        self.assertEqual(entry(ids[2])["addedBy"], "Mina Aun")
+        self.api("POST", f"/clients/{client_id}/delete", {}, admin)
+        browse(place, admin, 404)
+        self.assertNotIn(client_id, {item["billing"]["clientId"] for item in browse("billing")["items"]})
+        self.api("GET", f"/drive/billing/{fresh['id']}/download", cookie=admin, status=404)
 
     def test_exported_tables_print_as_pdf_for_roles_that_export(self):
         from datetime import datetime
@@ -1658,7 +2339,7 @@ class WorkspaceFlowsTest(unittest.TestCase):
         self.assertGreater(widths[4][2], export_documents.LONGEST_WORD)
         shape = export_documents.layout(emails["sections"])
         room = export_documents._room(shape["landscape"], shape["size"], 12)
-        lines, chosen, whole = export_documents._balance(widths, room)
+        _, chosen, whole = export_documents._balance(widths, room)
         self.assertTrue(whole)
         self.assertGreaterEqual(chosen[4], widths[4][2])
 
@@ -1730,9 +2411,9 @@ class WorkspaceFlowsTest(unittest.TestCase):
         shared_names = lambda cookie: [item["name"] for item in browse(cookie, place="shared")["items"]]
 
         # Places: My files, Shared with me, All staff and the role's team folder; Administrators see every role folder.
-        self.assertEqual([place["id"] for place in browse(agent, place="mine")["places"]], ["mine", "shared", "clients", "team", "role:Agent"])
-        self.assertEqual([place["id"] for place in browse(admin, place="mine")["places"]][:8],
-                         ["mine", "shared", "clients", "team", "role:Administrator", "role:Manager", "role:Agent", "role:Finance Employee"])
+        self.assertEqual([place["id"] for place in browse(agent, place="mine")["places"]], ["mine", "shared", "links", "clients", "team", "role:Agent"])
+        self.assertEqual([place["id"] for place in browse(admin, place="mine")["places"]][:10],
+                         ["mine", "shared", "links", "clients", "billing", "team", "role:Administrator", "role:Manager", "role:Agent", "role:Finance Employee"])
 
         # My files are private: only the owner sees them, Administrators included.
         templates = folder_in(agent, "Client templates", place="mine")["id"]
@@ -1744,6 +2425,17 @@ class WorkspaceFlowsTest(unittest.TestCase):
         self.assertTrue(listing["canEdit"] and listing["canShare"])
         self.assertEqual(browse(agent, place="mine")["items"][0]["itemCount"], 2)
         self.assertEqual(listing["items"][1]["addedBy"], "Veasna Pen")
+        # Folders come first, and in each group the newest: a name later in the alphabet does not hold one back.
+        order = folder_in(agent, "Order", place="mine")["id"]
+        for added in ("a.txt", "z.txt", "m.txt"):
+            add_file(agent, b"order", added, parentId=order)
+        for added in ("Alpha", "Zulu"):
+            folder_in(agent, added, parentId=order)
+        ordered = browse(agent, folder=order)["items"]
+        self.assertEqual([item["name"] for item in ordered], ["Zulu", "Alpha", "m.txt", "z.txt", "a.txt"])
+        self.api("PATCH", f"/drive/items/{ordered[-1]['id']}", {"name": "changed.txt"}, agent)
+        self.assertEqual([item["name"] for item in browse(agent, folder=order)["items"]][2:], ["changed.txt", "m.txt", "z.txt"])
+        self.api("POST", f"/drive/items/{order}/delete", {}, agent)
         for cookie in (manager, admin, finance):
             browse(cookie, folder=templates, status=404)
             download(cookie, notes, status=404)
@@ -1884,6 +2576,606 @@ class WorkspaceFlowsTest(unittest.TestCase):
         browse(manager, place=f"user:{leaver_id}", status=404)
         browse(manager, folder=handover, status=404)
 
+    @contextmanager
+    def two_step_required(self):
+        """Two-step sign-in as it runs for real. Yields a clock to move: `clock.time.return_value += 30`."""
+        with patch("crm.two_step.required", TWO_STEP_REQUIRED), patch("crm.two_step.time") as clock:
+            clock.time.return_value = time.time()
+            yield clock
+
+    @staticmethod
+    def app_code(key, moment):
+        """What an authenticator app with this key shows (RFC 6238), worked out here and not by the CRM."""
+        digest = hmac.new(base64.b32decode(key), struct.pack(">Q", int(moment) // 30), hashlib.sha1).digest()
+        start = digest[-1] & 0x0F
+        return str((struct.unpack(">I", digest[start:start + 4])[0] & 0x7FFFFFFF) % 10**6).zfill(6)
+
+    def wrong_code(self, key, moment):
+        near = {self.app_code(key, moment + 30 * offset) for offset in range(-3, 4)}
+        return next(code for code in (str(digit) * 6 for digit in range(10)) if code not in near)
+
+    def second_step(self, step, code, status=200):
+        return self.api("POST", "/auth/two-step", {"challenge": step["challenge"], "code": code}, status=status)
+
+    def staff_invitation(self, admin, role="Agent"):
+        suffix = uuid4().hex[:8]
+        email = f"two-step-{suffix}@example.com"
+        invite = self.api("POST", "/users", {"role": role, "name": f"Two Step {suffix}", "email": email, "department": "Tax"}, admin, status=201)[0]
+        return email, {"token": invite["token"], "password": "two-step-password"}
+
+    def test_authenticator_codes_follow_the_standard(self):
+        secret = b"12345678901234567890"  # The SHA-1 examples in RFC 6238, appendix B.
+        for moment, code in ((59, "287082"), (1111111109, "081804"), (1111111111, "050471"), (1234567890, "005924"), (20000000000, "353130")):
+            self.assertEqual(two_step._code(secret, moment // 30), code)
+            self.assertEqual(self.app_code(base64.b32encode(secret).decode(), moment), code)
+        khmer, wide = "".join(chr(0x17E0 + digit) for digit in range(1, 7)), "".join(chr(0xFF10 + digit) for digit in range(1, 7))
+        for typed, read in (("123 456", "123456"), (" 12-34-56 ", "123456"), (khmer, "123456"), (wide, "123456"), ("abcde-fghjk", "ABCDEFGHJK"),
+                            ("\u4e00" * 6, ""), (None, ""), (123456, ""), ("1" * 41, "")):
+            self.assertEqual(two_step._typed(typed), read)
+
+    def test_staff_sign_in_takes_a_code_from_their_authenticator_app(self):
+        _, admin = self.login()
+        email, invitation = self.staff_invitation(admin)
+        sign_in = lambda password="two-step-password": self.api("POST", "/auth/login", {"email": email, "password": password}, status=401)
+        with self.two_step_required() as clock:
+            now = lambda: clock.time.return_value
+            # The invitation saves their password, and then nothing opens before they set up an app.
+            refused, cookie = self.api("POST", "/auth/accept", invitation, status=401)
+            step = refused["twoStep"]
+            self.assertEqual((cookie, step["step"], step["account"]), ("", "setup", email))
+            self.assertRegex(step["key"], r"^[A-Z2-7]{32}$")
+            self.assertEqual(step["uri"], f"otpauth://totp/Shalom%20CRM:{email.replace('@', '%40')}?secret={step['key']}&issuer=Shalom%20CRM")
+            self.assertRegex(step["qr"]["path"], r"^(M\d+ \d+h\d+v1h-\d+z)+$")
+            with database.get_connection() as conn:
+                user_id = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()["id"]
+                self.assertIsNone(conn.execute("SELECT 1 FROM sessions WHERE user_id = ?", (user_id,)).fetchone())
+            listed = lambda: next(item for item in self.api("GET", "/users", cookie=admin)[0]["users"] if item["id"] == user_id)
+            self.assertEqual((listed()["twoStep"], listed()["lastLogin"]), (False, ""))
+
+            # Another sign-in offers another app. The first one confirmed is the one, and the other is gone.
+            other = sign_in()[0]["twoStep"]
+            self.assertNotEqual(other["key"], step["key"])
+            self.assertIn("not right", self.second_step(step, self.wrong_code(step["key"], now()), 400)[0]["error"])
+            self.second_step(step, self.app_code(other["key"], now()), 400)
+            self.second_step({"challenge": "unknown"}, "123456", 401)
+            self.second_step({"challenge": None}, "123456", 401)
+            state, cookie = self.second_step(step, self.app_code(step["key"], now()))
+            self.assertEqual((state["user"]["email"], state["user"]["twoStep"], len(state["recoveryCodes"])), (email, True, 10))
+            self.assertEqual((listed()["twoStep"], bool(listed()["lastLogin"])), (True, True))
+            self.second_step(step, self.app_code(step["key"], now()), 401)
+            self.second_step(other, self.app_code(other["key"], now()), 401)
+
+            # From then on: the password, then the newest code, which works once.
+            answer, nothing = sign_in()
+            waiting = answer["twoStep"]
+            self.assertEqual((set(waiting), waiting["step"], nothing), ({"step", "challenge"}, "code", ""))
+            self.assertIn("already used", self.second_step(waiting, self.app_code(step["key"], now()), 400)[0]["error"])
+            for off in (-90, -60, 60, 90):
+                self.assertIn("not right", self.second_step(waiting, self.app_code(step["key"], now() + off), 400)[0]["error"])
+            clock.time.return_value += 60
+            again, second = self.second_step(waiting, self.app_code(step["key"], now() - 30))  # A phone half a minute behind.
+            self.assertIsNone(again["recoveryCodes"])
+            self.api("GET", "/bootstrap", cookie=cookie)  # Signing in elsewhere leaves this session alone.
+            self.second_step(waiting, self.app_code(step["key"], now()), 401)
+
+            # The code has to follow within ten minutes. A new password or a closed account ends a sign-in under way.
+            late = sign_in()[0]["twoStep"]
+            clock.time.return_value += 601
+            self.assertIn("Sign in again", self.second_step(late, self.app_code(step["key"], now()), 401)[0]["error"])
+            early = sign_in()[0]["twoStep"]
+            self.api("PATCH", "/me/settings", {"currentPassword": "two-step-password", "newPassword": "two-step-password-2"}, second)
+            self.second_step(early, self.app_code(step["key"], now()), 401)
+            waiting = sign_in("two-step-password-2")[0]["twoStep"]
+            self.api("PATCH", f"/users/{user_id}", {"status": "Inactive"}, admin)
+            self.second_step(waiting, self.app_code(step["key"], now()), 401)
+
+            # Without the key kept outside the database no code can be checked, and nobody gets past that.
+            self.api("PATCH", f"/users/{user_id}", {"status": "Active"}, admin)
+            waiting = sign_in("two-step-password-2")[0]["twoStep"]
+            with patch.dict(os.environ, {"HELOT_TWO_STEP_KEY_FILE": str(Path(self.secret_dir) / "missing")}), self.assertLogs("crm.two_step", "ERROR"):
+                for code in (self.app_code(step["key"], now()), state["recoveryCodes"][0]):
+                    self.assertIn("could not be checked", self.second_step(waiting, code, 400)[0]["error"])
+            self.second_step(waiting, self.app_code(step["key"], now()))
+
+    def test_wrong_codes_have_to_wait_and_recovery_codes_work_once(self):
+        _, admin = self.login()
+        email, invitation = self.staff_invitation(admin)
+        with self.two_step_required() as clock:
+            now = lambda: clock.time.return_value
+            app = self.api("POST", "/auth/accept", invitation, status=401)[0]["twoStep"]
+            codes = self.second_step(app, self.app_code(app["key"], now()))[0]["recoveryCodes"]
+            self.assertEqual(len(set(codes)), 10)
+            for code in codes:
+                self.assertRegex(code, r"^[2-9A-HJKMNP-Z]{5}-[2-9A-HJKMNP-Z]{5}$")
+
+            def attempt(code, status=200):
+                step = self.api("POST", "/auth/login", {"email": email, "password": "two-step-password"}, status=401)[0]["twoStep"]
+                return self.second_step(step, code, status)
+            clock.time.return_value += 30
+            for _ in range(4):
+                attempt(self.wrong_code(app["key"], now()), 400)
+            attempt("12345", 400)  # Not a code at all, so not a guess.
+            blocked = attempt(self.wrong_code(app["key"], now()), 429)[0]
+            self.assertEqual((blocked["minutes"], "recovery code" in blocked["error"]), (1, True))
+            # The wait holds for the right code and for every sign-in, and doubles up to an hour.
+            attempt(self.app_code(app["key"], now()), 429)
+            for minutes in (2, 4, 8, 16, 32, 60, 60):
+                clock.time.return_value += blocked["minutes"] * 60
+                blocked = attempt(self.wrong_code(app["key"], now()), 429)[0]
+                self.assertEqual(blocked["minutes"], minutes)
+            attempt("AAAAA-AAAAA", 400)
+            _, cookie = attempt(f" {codes[3].lower()} ")  # A recovery code works meanwhile, once, and ends the wait.
+            attempt(codes[3], 400)
+            _, second = attempt(self.app_code(app["key"], now()))
+            status = self.api("GET", "/me/two-step", cookie=cookie)[0]
+            self.assertEqual((status["required"], status["enabled"], status["recoveryCodesLeft"], bool(status["since"])), (True, True, 9, True))
+
+            # New recovery codes take a code from the app, and the old ones stop working.
+            path = "/me/two-step/recovery-codes"
+            self.api("POST", path, {}, cookie, status=400)
+            clock.time.return_value += 30
+            renewed = self.api("POST", path, {"code": self.app_code(app["key"], now())}, cookie)[0]
+            self.assertEqual((renewed["recoveryCodesLeft"], len(renewed["recoveryCodes"]), set(renewed["recoveryCodes"]) & set(codes)), (10, 10, set()))
+            attempt(codes[0], 400)
+            attempt(renewed["recoveryCodes"][0])
+            self.api("GET", "/bootstrap", cookie=second)
+
+    def test_clients_choose_two_step_sign_in_in_settings(self):
+        _, admin = self.login()
+        email = f"two-step-client-{uuid4().hex[:8]}@example.com"
+        sign_in = lambda status=200: self.api("POST", "/auth/login", {"email": email, "password": "portal-test-password"}, status=status)
+        path = "/me/two-step"
+        with self.two_step_required() as clock:
+            now = lambda: clock.time.return_value
+            _, phone = self.customer(admin, "SAMPLE-CL-2", email)  # An invited client goes straight in.
+            _, laptop = sign_in()
+            alert = lambda cookie: not self.api("GET", "/bootstrap", cookie=cookie)[0]["user"]["twoStep"]  # The page asks to set it up.
+            self.assertEqual(self.api("GET", path, cookie=laptop)[0], {"required": False, "enabled": False, "since": "", "recoveryCodesLeft": 0})
+            self.assertTrue(alert(laptop))
+            self.api("GET", path, status=401)
+            for wrong in ({}, {"currentPassword": "wrong"}, {"code": "123456"}):
+                self.assertIn("current password", self.api("POST", f"{path}/setup", wrong, laptop, status=400)[0]["error"])
+            app = self.api("POST", f"{path}/setup", {"currentPassword": "portal-test-password"}, laptop)[0]
+            self.assertEqual(app["account"], email)
+            sign_in()  # Not on until a code proves the app works.
+            self.assertTrue(alert(laptop))
+            confirm = lambda step, code, cookie=laptop, status=200: self.api("POST", f"{path}/confirm", {"challenge": step["challenge"], "code": code}, cookie, status)[0]
+            confirm(app, self.wrong_code(app["key"], now()), status=400)
+            _, stranger = self.login("client@email.com", "client")
+            self.assertIn("expired", confirm(app, self.app_code(app["key"], now()), stranger, 400)["error"])
+            self.second_step(app, self.app_code(app["key"], now()), 401)  # Not a way to sign in.
+            on = confirm(app, self.app_code(app["key"], now()))
+            self.assertEqual((on["enabled"], on["recoveryCodesLeft"], len(on["recoveryCodes"])), (True, 10, 10))
+            self.assertNotIn("recoveryCodes", self.api("GET", path, cookie=laptop)[0])
+            self.assertFalse(alert(laptop))
+            self.api("GET", "/bootstrap", cookie=phone, status=401)  # Signed in before, without a code.
+
+            # Another app takes a code from this one: an open session and the password are not enough.
+            self.api("POST", f"{path}/setup", {"currentPassword": "portal-test-password"}, laptop, status=400)
+            clock.time.return_value += 30
+            newer = self.api("POST", f"{path}/setup", {"code": self.app_code(app["key"], now())}, laptop)[0]
+            confirm(newer, self.app_code(newer["key"], now()))
+            clock.time.return_value += 30
+            step = sign_in(401)[0]["twoStep"]
+            self.second_step(step, self.app_code(app["key"], now()), 400)
+            self.second_step(step, on["recoveryCodes"][0], 400)
+            _, phone = self.second_step(step, self.app_code(newer["key"], now()))
+
+            # Clients can turn it off with a code. Staff cannot.
+            self.api("POST", f"{path}/off", {"code": self.app_code(newer["key"], now())}, phone, status=400)
+            clock.time.return_value += 30
+            self.assertFalse(self.api("POST", f"{path}/off", {"code": self.app_code(newer["key"], now())}, phone)[0]["enabled"])
+            self.assertTrue(alert(phone))
+            sign_in()
+            self.api("POST", f"{path}/off", {"code": "123456"}, phone, status=400)
+            self.assertIn("stays on", self.api("POST", f"{path}/off", {"code": "123456"}, admin, status=400)[0]["error"])
+            self.assertTrue(self.api("GET", path, cookie=admin)[0]["required"])
+
+    def test_two_step_sign_in_is_reset_by_an_administrator_or_on_the_server(self):
+        from scripts import reset_two_step
+        state, admin = self.login()
+        _, manager = self.login("manager@email.com", "manager")
+        email, invitation = self.staff_invitation(admin, "Manager")
+        with self.two_step_required() as clock:
+            def set_up(answer):
+                clock.time.return_value += 30
+                return self.second_step(answer["twoStep"], self.app_code(answer["twoStep"]["key"], clock.time.return_value))
+            sign_in = lambda: self.api("POST", "/auth/login", {"email": email, "password": "two-step-password"}, status=401)[0]
+            member, cookie = set_up(self.api("POST", "/auth/accept", invitation, status=401)[0])
+            path = f"/users/{member['user']['id']}/two-step/reset"
+            waiting = sign_in()["twoStep"]
+            for other in (manager, cookie):
+                self.api("POST", path, {}, other, status=403)
+            self.api("GET", path, cookie=admin, status=404)
+            self.assertIn("Settings", self.api("POST", f"/users/{state['user']['id']}/two-step/reset", {}, admin, status=400)[0]["error"])
+            shown = self.api("POST", path, {}, admin)[0]
+            self.assertFalse(next(item for item in shown["users"] if item["id"] == member["user"]["id"])["twoStep"])
+            self.assertEqual((shown["activities"][0]["text"], shown["activities"][0]["target"]), ("Mina reset two-step sign-in for", member["user"]["name"]))
+            self.api("POST", path, {}, admin, status=404)
+            # They are signed out, a sign-in under way ends, and they set up a new app.
+            self.api("GET", "/bootstrap", cookie=cookie, status=401)
+            self.second_step(waiting, member["recoveryCodes"][0], 401)
+            _, cookie = set_up(sign_in())
+
+            def on_the_server(address):
+                with patch("sys.argv", ["reset_two_step", "--email", address]), redirect_stdout(StringIO()) as said, redirect_stderr(StringIO()):
+                    reset_two_step.main()
+                return said.getvalue()
+            self.assertIn(member["user"]["name"], on_the_server(f" {email.upper()} "))
+            self.api("GET", "/bootstrap", cookie=cookie, status=401)
+            self.assertEqual(sign_in()["twoStep"]["step"], "setup")
+            for address in (email, "nobody@example.com"):
+                with self.assertRaises(SystemExit):
+                    on_the_server(address)
+
+    def test_administrators_choose_how_long_sign_ins_last(self):
+        path, hour, default = "/admin/sessions", 3600, {"staffHours": 12, "clientHours": 12}
+        _, admin = self.login()
+        _, manager = self.login("manager@email.com", "manager")
+        save = lambda staff, client, status=200: self.api("PUT", path, {"staffHours": staff, "clientHours": client}, admin, status)[0]
+
+        def sign_in(name):
+            """Their cookie. The browser keeps it exactly as long as the CRM accepts it."""
+            status, _, headers = dispatch("POST", "/api/auth/login", "application/json",
+                                          json.dumps({"email": f"{name}@email.com", "password": name}).encode(), "", False)
+            self.assertEqual(status, 200)
+            cookie, _, rest = headers["Set-Cookie"].partition(";")
+            self.assertEqual(int(re.search(r"Max-Age=(\d+)", rest)[1]) // hour, hours_left(cookie))
+            return cookie
+
+        def hours_left(cookie):
+            with database.get_connection() as conn:
+                ends = conn.execute("SELECT expires_at FROM sessions WHERE token_hash = ?",
+                                    (_token_hash(cookie.partition("=")[2]),)).fetchone()["expires_at"]
+            return round((ends - time.time()) / hour)
+
+        self.assertEqual(self.api("GET", path, cookie=admin)[0], default)
+        self.addCleanup(save, *default.values())
+        for method in ("GET", "PUT"):
+            self.api(method, path, default, manager, 403)
+            self.api(method, path, default, status=401)
+        for wrong in (0, 2, 721, 12.0, "12", True, None):
+            save(wrong, 12, 400)
+            save(12, wrong, 400)
+        self.assertEqual(self.api("GET", path, cookie=admin)[0], default)
+
+        agent, client = sign_in("agent"), sign_in("client")
+        self.assertEqual((hours_left(agent), hours_left(client)), (12, 12))
+        self.assertEqual(save(4, 168), {"staffHours": 4, "clientHours": 168})
+        self.assertEqual(self.api("GET", path, cookie=admin)[0], {"staffHours": 4, "clientHours": 168})
+        # Less time counts at once, also for the Administrator. More time starts at the next sign-in.
+        self.assertEqual((hours_left(agent), hours_left(admin), hours_left(client)), (4, 4, 12))
+        self.assertEqual((hours_left(sign_in("agent")), hours_left(sign_in("client"))), (4, 168))
+        with patch("crm.repository.time") as clock:
+            for after, staff, customer in ((4 * hour - 60, 200, 200), (4 * hour + 60, 401, 200), (12 * hour + 60, 401, 401)):
+                clock.time.return_value = time.time() + after
+                self.api("GET", "/bootstrap", cookie=agent, status=staff)
+                self.api("GET", "/bootstrap", cookie=client, status=customer)
+
+        save(4, 168)  # Nothing changes, so it is not in the history twice.
+        save(1, 24)
+        history = [item["target"] for item in self.api("GET", "/history", cookie=admin)[0]["activities"] if item["text"].endswith(" changed sign-in expiry to")]
+        self.assertEqual(history, ["1 hour for staff, 1 day for clients", "4 hours for staff, 7 days for clients"])
+
+    def test_telegram_mini_app_asks_linked_accounts_for_their_code(self):
+        token = "123456:" + "C" * 35
+        _, admin = self.login()
+        email, invitation = self.staff_invitation(admin)
+        account = {"email": email, "password": "two-step-password"}
+        telegram_id = int(uuid4().hex[:8], 16)
+        launch = lambda person=telegram_id: {"initData": self._telegram_launch(token, user_id=person)}
+        open_app = lambda cookie="", status=200, person=telegram_id: self.api("POST", "/telegram/app/session", launch(person), cookie, status)
+        with patch.dict(os.environ, {"HELOT_TELEGRAM_BOT_TOKEN": token, "HELOT_TELEGRAM_TOKEN_FILE": str(Path(self.secret_dir) / "no-token")}):
+            # Linked with only a password, before staff needed a code.
+            self.api("POST", "/auth/accept", invitation)
+            _, session = self.api("POST", "/telegram/app/link", {**launch(), **account})
+            with self.two_step_required() as clock:
+                now = lambda: clock.time.return_value
+                # The session the app has goes on. Without one, Telegram alone cannot set up an authenticator app.
+                again, same = open_app(session)
+                self.assertEqual((again["linked"], again["user"]["email"], same), (True, email, session))
+                # It keeps its own end: opening the app again is not a new sign-in.
+                with database.get_connection() as conn:
+                    conn.execute("UPDATE sessions SET expires_at = ? WHERE token_hash = ?",
+                                 (int(time.time()) + 600, _token_hash(session.partition("=")[2])))
+                headers = dispatch("POST", "/api/telegram/app/session", "application/json", json.dumps(launch()).encode(), session, True)[2]
+                self.assertIn(int(re.search(r"Max-Age=(\d+)", headers["Set-Cookie"])[1]), range(570, 601))
+                self.assertFalse(open_app()[0]["linked"])
+                self.api("POST", "/telegram/app/link", {**launch(), **account, "password": "wrong"}, status=401)
+                app = self.api("POST", "/telegram/app/link", {**launch(), **account}, status=401)[0]["twoStep"]
+                status, state, headers = dispatch("POST", "/api/auth/two-step", "application/json",
+                                                  json.dumps({"challenge": app["challenge"], "code": self.app_code(app["key"], now())}).encode(), "", True)
+                self.assertEqual((status, len(state["recoveryCodes"])), (200, 10))
+                self.assertIn("SameSite=None; Secure; Partitioned", headers["Set-Cookie"])
+
+                # Now the app asks for a code whenever it has no session of this account.
+                clock.time.return_value += 30
+                step = open_app(status=401)[0]["twoStep"]
+                self.assertEqual((set(step), step["step"]), ({"step", "challenge"}, "code"))
+                self.assertIn("twoStep", open_app(admin, 401)[0])
+                _, cookie = self.second_step(step, self.app_code(app["key"], now()))
+                self.assertEqual(open_app(cookie)[0]["user"]["email"], email)
+                # Unlinked while the code was asked for: that sign-in is over, and does not link it again.
+                step = open_app(status=401)[0]["twoStep"]
+                self.api("POST", "/telegram/app/unlink", {}, cookie)
+                clock.time.return_value += 30
+                self.second_step(step, self.app_code(app["key"], now()), 401)
+
+                # Another Telegram account is linked only once the code is right.
+                other = telegram_id + 1
+                step = self.api("POST", "/telegram/app/link", {**launch(other), **account}, status=401)[0]["twoStep"]
+                self.assertEqual(step["step"], "code")
+                self.assertFalse(open_app(person=other)[0]["linked"])
+                self.second_step(step, self.wrong_code(app["key"], now()), 400)
+                self.assertFalse(open_app(person=other)[0]["linked"])
+                _, cookie = self.second_step(step, self.app_code(app["key"], now()))
+                self.assertTrue(open_app(cookie, person=other)[0]["linked"])
+                self.assertEqual(self.api("GET", "/me/telegram", cookie=cookie)[0]["telegramName"], "Dara")
+
+                # A client without two-step sign-in still opens the app with Telegram alone.
+                client = f"two-step-app-{uuid4().hex[:8]}@example.com"
+                self.customer(admin, "SAMPLE-CL-2", client)
+                self.api("POST", "/telegram/app/link", {**launch(telegram_id + 2), "email": client, "password": "portal-test-password"})
+                self.assertEqual(open_app(person=telegram_id + 2)[0]["user"]["email"], client)
+
+    def test_administrators_edit_account_details_and_a_new_name_keeps_the_work(self):
+        _, admin = self.login()
+        _, manager = self.login("manager@email.com", "manager")
+        suffix = uuid4().hex[:8]
+        old, new = f"Rina Khun {suffix}", f"Rina Chan {suffix}"
+        def staff(name, email):
+            invite = self.api("POST", "/users", {"role": "Agent", "name": name, "email": email, "department": "Tax & Compliance"}, admin, status=201)[0]
+            state, cookie = self.api("POST", "/auth/accept", {"token": invite["token"], "password": "account-edit-password"})
+            return state["user"]["id"], cookie
+        agent_id, agent = staff(old, f"rina-{suffix}@example.com")
+        edit = lambda changes, status=200, user=agent_id, cookie=admin: self.api("PATCH", f"/users/{user}", changes, cookie, status=status)[0]
+        account = lambda user=agent_id: self.api("GET", f"/users/{user}", cookie=admin)[0]["user"]
+        boot = lambda cookie: self.api("GET", "/bootstrap", cookie=cookie)[0]
+
+        # Work under the agent's name: a client they manage, a shared service, a task and a note.
+        before = {item["id"] for item in boot(admin)["clients"]}
+        clients = self.api("POST", "/clients", {
+            "companyName": f"Rename Co {suffix}", "registrationNumber": f"REG-{suffix}", "contactPerson": "Dara Test",
+            "phone": "012 000 333", "email": f"rename-{suffix}@example.com", "assignedManager": old,
+        }, admin, status=201)[0]["clients"]
+        client_id = next(item["id"] for item in clients if item["id"] not in before)
+        self.api("POST", "/engagements", {"clientId": client_id, "serviceId": "srv-ai", "owners": ["Veasna Pen", old]}, admin, status=201)
+        self.api("POST", "/tasks", {"title": f"Rename task {suffix}", "clientId": client_id, "assignee": old, "dueDate": "2027-01-15"}, admin, status=201)
+        self.api("POST", "/communications", {"clientId": client_id, "channel": "Email", "subject": "Hello", "summary": "Note", "statusType": "completed"}, agent, status=201)
+        def work(state):
+            mine = lambda module: [item for item in state[module] if item["clientId"] == client_id]
+            return ([item["assignedManager"] for item in state["clients"] if item["id"] == client_id],
+                    sorted(tuple(item["owners"]) for item in mine("engagements") if "Veasna Pen" in item["owners"]),
+                    [(item["assignee"], item["assigneeInitials"]) for item in mine("tasks") if item["title"] == f"Rename task {suffix}"],
+                    [item["employee"] for item in mine("communications")])
+        self.assertEqual(work(boot(agent)), ([old], [("Veasna Pen", old)], [(old, "RK")], [old]))
+
+        # Name, sign-in email and contact details save together; everything under the old name follows.
+        details = {"phone": "012 345 678", "jobTitle": "Senior agent", "organization": "", "contactEmail": "rina@example.org",
+                   "streetAddress": "12 Norodom", "city": "Phnom Penh", "province": "", "postalCode": "12000", "country": "Cambodia",
+                   "displayName": new, "language": "km", "theme": "dark"}
+        self.assertEqual(set(account()["details"]), set(details))
+        self.assertEqual(account()["details"]["displayName"], old)  # never set: their name, not an empty field
+        saved = edit({"name": f"  Rina   Chan {suffix} ", "email": f"Rina.Chan-{suffix}@Example.com", **details})
+        self.assertEqual(account()["details"], details)
+        entry = next(item for item in saved["users"] if item["id"] == agent_id)
+        self.assertEqual((entry["name"], entry["initials"], entry["email"], entry["role"], entry["department"]),
+                         (new, "RC", f"rina.chan-{suffix}@example.com", "Agent", "Tax & Compliance"))
+        self.assertEqual((saved["activities"][0]["text"], saved["activities"][0]["target"]), ("Mina updated the account of", new))
+        after = ([new], [("Veasna Pen", new)], [(new, "RC")], [new])
+        self.assertEqual(work(boot(admin)), after)
+        # The agent stays signed in, still sees their work, and finds the changes in their own Settings.
+        seen = boot(agent)
+        self.assertEqual(work(seen), after)
+        own = seen["user"]["settings"]
+        self.assertEqual((seen["user"]["name"], own["displayName"], own["fullName"], own["phone"], own["jobTitle"]), (new, new, new, "012 345 678", "Senior agent"))
+        # They sign in with the new address only, and history keeps the name of the time.
+        self.api("POST", "/auth/login", {"email": f"rina-{suffix}@example.com", "password": "account-edit-password"}, status=401)
+        self.api("POST", "/auth/login", {"email": f"rina.chan-{suffix}@example.com", "password": "account-edit-password"})
+        with database.get_connection() as conn:
+            self.assertTrue(conn.execute("SELECT 1 FROM activities WHERE actor = ?", (old,)).fetchone())
+
+        # A display name they chose stays theirs. Saving the same values changes and records nothing.
+        self.api("PATCH", "/me/settings", {"displayName": "Rina"}, agent)
+        latest = boot(admin)["activities"][0]["id"]
+        details["displayName"] = "Rina"
+        edit({"name": new, "email": f"rina.chan-{suffix}@example.com", **details, "status": "Active", "newPassword": ""})
+        self.assertEqual(boot(admin)["activities"][0]["id"], latest)
+        edit({"name": f"Rina Sok {suffix}"})
+        self.assertEqual((boot(agent)["user"]["settings"]["displayName"], boot(agent)["user"]["settings"]["phone"]), ("Rina", "012 345 678"))
+
+        # Refused, with nothing half saved: names and addresses in use, bad values, and other roles.
+        for bad in ({"name": "Veasna Pen"}, {"name": " "}, {"name": "x" * 121}, {"name": 5}, {"email": "agent@email.com"}, {"email": "nobody"},
+                    {"name": f"Half {suffix}", "email": "agent@email.com"}, {"name": f"Half {suffix}", "contactEmail": "nobody"},
+                    {"phone": "1" * 41}, {"jobTitle": "x" * 121}, {"city": "a\nb"},
+                    {"displayName": ""}, {"language": "fr"}, {"theme": "pink"}, {"profilePhoto": "bm90IGEgcGljdHVyZQ=="},
+                    {"newPassword": "short"}, {"jobTitle": "Half saved", "newPassword": "x" * 257}):
+            edit(bad, status=400)
+        self.assertEqual((account()["name"], account()["details"]), (f"Rina Sok {suffix}", details))
+        for cookie, status in ((manager, 403), (agent, 403), ("", 401)):
+            edit({"name": "Someone Else"}, status=status, cookie=cookie)
+            self.api("GET", f"/users/{agent_id}", cookie=cookie, status=status)
+
+        from PIL import Image
+        # A picture, then a new password: it signs them out, only the new one works, and History names both.
+        buffer = BytesIO()
+        Image.new("RGB", (40, 30), "purple").save(buffer, format="PNG")
+        photo = lambda state: next(item for item in state["users"] if item["id"] == agent_id)["photo"]
+        self.assertTrue(photo(edit({"profilePhoto": base64.b64encode(buffer.getvalue()).decode()})))
+        self.assertTrue(boot(agent)["user"]["settings"]["profilePhoto"])
+        self.assertFalse(photo(edit({"profilePhoto": ""})))
+        saved = edit({"newPassword": "given-by-admin"})
+        self.assertEqual((saved["activities"][0]["text"], saved["activities"][0]["target"]), ("Mina set a new password for", f"Rina Sok {suffix}"))
+        self.assertNotIn("given-by-admin", json.dumps(saved))
+        self.api("GET", "/bootstrap", cookie=agent, status=401)
+        self.api("POST", "/auth/login", {"email": f"rina.chan-{suffix}@example.com", "password": "account-edit-password"}, status=401)
+        _, agent = self.api("POST", "/auth/login", {"email": f"rina.chan-{suffix}@example.com", "password": "given-by-admin"})
+
+        # Two staff accounts with one name (from before names had to differ): nobody can tell whose work it is, so it stays.
+        twin_id, _ = staff(f"Twin {suffix}", f"twin-{suffix}@example.com")
+        with database.get_connection() as conn:
+            conn.execute("UPDATE users SET name = ? WHERE id = ?", (f"Rina Sok {suffix}", twin_id))
+        edit({"name": f"Twin {suffix}"}, user=twin_id)
+        self.assertEqual(work(boot(admin))[0], [f"Rina Sok {suffix}"])
+
+        # An invitation sent to a wrong address stops working when the address is corrected.
+        invite = self.api("POST", "/users", {"role": "Customer", "name": "Portal Person", "email": f"typo-{suffix}@example.com",
+                                             "customerClientId": client_id}, admin, status=201)[0]
+        edit({"email": f"right-{suffix}@example.com", "name": "Veasna Pen"}, user=invite["user"]["id"])  # a client may share a name with staff
+        self.api("POST", "/auth/accept", {"token": invite["token"], "password": "account-edit-password"}, status=400)
+        edit({"newPassword": "too-early-for-this"}, status=400, user=invite["user"]["id"])
+        renewed = self.api("POST", f"/users/{invite['user']['id']}/invitation", {}, admin)[0]["token"]
+        state, _ = self.api("POST", "/auth/accept", {"token": renewed, "password": "account-edit-password"})
+        self.assertEqual((state["user"]["name"], state["user"]["email"]), ("Veasna Pen", f"right-{suffix}@example.com"))
+        self.assertIn(("Veasna Pen", f"Rina Sok {suffix}"), work(boot(admin))[1])
+
+        # Administrators edit themselves too. Their own email or password needs the current one and ends other sessions.
+        me = boot(admin)["user"]
+        for secret in ({"email": f"mina-{suffix}@example.com"}, {"newPassword": "another-password"}):
+            for proof in ({}, {"currentPassword": "wrong"}):
+                edit({**secret, **proof}, status=400, user=me["id"])
+        _, other = self.login()
+        try:
+            answer = edit({"email": f"mina-{suffix}@example.com", "newPassword": "another-password", "currentPassword": "admin"}, user=me["id"])
+            self.assertEqual(answer["user"]["email"], f"mina-{suffix}@example.com")
+            self.api("GET", "/bootstrap", cookie=other, status=401)
+            self.api("POST", "/auth/login", {"email": f"mina-{suffix}@example.com", "password": "another-password"})
+        finally:
+            edit({"email": me["email"], "newPassword": "admin-again", "currentPassword": "another-password"}, user=me["id"])
+            with database.get_connection() as conn:
+                conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password("admin"), me["id"]))
+        try:
+            answer = edit({"name": f"Mina {suffix}", "email": me["email"]}, user=me["id"])
+            self.assertEqual(answer["user"]["name"], f"Mina {suffix}")
+        finally:
+            edit({"name": me["name"]}, user=me["id"])
+        self.assertEqual(boot(admin)["user"]["name"], me["name"])
+
+    def test_files_open_from_a_share_link(self):
+        from datetime import datetime
+        from urllib.parse import urlencode
+        _, admin = self.login()
+        _, manager = self.login("manager@email.com", "manager")
+        _, agent = self.login("agent@email.com", "agent")
+        _, finance = self.login("finance@email.com", "finance")
+        _, portal = self.customer(admin, "SAMPLE-CL-1", "file-links@example.com")
+        browse = lambda cookie, **query: self.api("GET", "/drive?" + urlencode(query), cookie=cookie)[0]
+        latest = lambda: self.api("GET", "/bootstrap", cookie=admin)[0]["activities"][0]
+        def add_file(cookie, content, name, **where):
+            uploaded = self.upload(content, name, cookie)
+            return self.api("POST", "/drive/files", {"uploadId": uploaded["uploadId"], **where}, cookie, status=201)[0]["id"]
+        def link(cookie, item, method="GET", stop=False, status=200):
+            return self.api(method, f"/drive/items/{item}/link{'/stop' if stop else ''}", cookie=cookie, status=status)[0].get("link")
+        def public(token, status=200, method="GET"):
+            actual, data, headers = dispatch(method, f"/api/public/files/{token}", "application/json", b"", "", False)
+            self.assertEqual(actual, status, data)
+            self.assertEqual((headers["X-Robots-Tag"], headers["Referrer-Policy"]), ("noindex, nofollow", "no-referrer"))
+            return data
+        def content(token):
+            data = public(f"{token}/download")
+            with data.open() as source:
+                return data.name, source.read()
+        linked = lambda cookie: [item["name"] for item in browse(cookie, place="links")["items"] if not item.get("billing")]
+
+        # The owner of a file in My files makes one link; anyone opens it, without signing in.
+        guide = add_file(agent, b"filing guide", "Guide.pdf", place="mine")
+        self.assertIsNone(link(agent, guide))
+        made = link(agent, guide, "POST")
+        self.assertEqual((link(agent, guide, "POST"), link(agent, guide)), (made, made))
+        view = public(made["token"])
+        self.assertEqual((set(view), set(view["file"])), ({"file", "expiresAt"}, {"name", "size", "bytes", "createdAt"}))
+        self.assertEqual((view["file"]["name"], view["file"]["bytes"], view["expiresAt"]), ("Guide.pdf", 12, made["expiresAt"]))
+        self.assertEqual(content(made["token"]), ("Guide.pdf", b"filing guide"))
+        # The link always opens the file as it is named now.
+        self.api("PATCH", f"/drive/items/{guide}", {"name": "Filing guide 2027.pdf"}, agent)
+        self.assertEqual((public(made["token"])["file"]["name"], content(made["token"])[0]), ("Filing guide 2027.pdf",) * 2)
+        # A token opens its own kind only, and nothing else is a link.
+        for wrong in ("x" * 32, made["token"][:-1], guide):
+            public(wrong, 404)
+        public(made["token"], 404, "POST")
+        for kind in ("invoices", "receipts"):
+            self.assertEqual(dispatch("GET", f"/api/public/{kind}/{made['token']}", "application/json", b"", "", False)[0], 404)
+
+        # Only people who may share the file reach its link. Folders have none.
+        for cookie, status in ((admin, 404), (manager, 404), (finance, 404), (portal, 403), ("", 401)):
+            for method, stop in (("GET", False), ("POST", False), ("POST", True)):
+                link(cookie, guide, method, stop, status)
+        self.api("PUT", f"/drive/items/{guide}/shares", {"shares": [{"type": "role", "id": "Manager", "access": "edit"},
+                                                                    {"type": "client", "id": "SAMPLE-CL-1", "access": "view"}]}, agent)
+        link(manager, guide, status=403)
+        link(manager, guide, "POST", status=403)
+        for cookie in (manager, portal):
+            seen = next(item for item in browse(cookie, place="shared")["items"] if item["id"] == guide)
+            self.assertNotIn("link", seen)
+        folder = self.api("POST", "/drive/folders", {"name": "Public", "place": "mine"}, agent, status=201)[0]["id"]
+        link(agent, folder, "POST", status=400)
+
+        # Shared by link lists what each person may stop, newest link first, and Files marks it.
+        inside = add_file(agent, b"inside", "Inside.txt", parentId=folder)
+        second = link(agent, inside, "POST")
+        with database.get_connection() as conn:
+            conn.execute("UPDATE drive_links SET created_at = ? WHERE token = ?", ("2026-01-01T00:00:00+00:00", made["token"]))
+        self.assertEqual(linked(agent)[:2], ["Inside.txt", "Filing guide 2027.pdf"])
+        self.assertEqual(browse(agent, folder=folder)["items"][0]["link"]["token"], second["token"])
+        for cookie in (admin, manager, finance):
+            self.assertFalse({"Inside.txt", "Filing guide 2027.pdf"} & set(linked(cookie)))
+        self.assertEqual(self.api("GET", "/drive?place=links", cookie=portal, status=404)[0]["error"], "File or folder not found.")
+
+        # In a client folder the person who added the file and Administrators share it, and the client's History says so.
+        letter = add_file(agent, b"letter", "Letter.pdf", place="client:SAMPLE-CL-1")
+        link(manager, letter, "POST", status=403)
+        public_letter = link(agent, letter, "POST")
+        self.assertEqual((latest()["text"], latest()["target"], latest()["clientId"]),
+                         ("Veasna shared a file link", "Lantern Supply (Sample) · Letter.pdf", "SAMPLE-CL-1"))
+        self.assertIn("Letter.pdf", linked(admin))
+        self.assertEqual(link(admin, letter), public_letter)
+        self.assertIsNone(link(admin, letter, "POST", stop=True))
+        self.assertEqual(latest()["text"], "Mina stopped sharing a file link")
+        public(public_letter["token"], 404)
+        public(f"{public_letter['token']}/download", 404)
+        self.assertNotEqual(link(agent, letter, "POST")["token"], public_letter["token"])
+
+        # Billing staff also find the invoices they shared by link.
+        invoice = next(item for item in self.api("GET", "/bootstrap", cookie=admin)[0]["invoices"] if item["status"] != "Draft" and item["clientId"] == "SAMPLE-CL-1")
+        self.api("POST", f"/invoices/{invoice['id']}/document/link", {}, admin)
+        self.assertEqual([item["billing"]["number"] for item in browse(admin, place="links")["items"] if item.get("billing")][:1], [invoice["id"]])
+        self.assertFalse([item for item in browse(agent, place="links")["items"] if item.get("billing")])
+        self.api("POST", f"/invoices/{invoice['id']}/document/link/stop", {}, admin)
+
+        # The sharing settings cover file links: turning sharing off pauses them, and new ones last as long as set.
+        self.api("PUT", "/settings/receipt-links", {"audience": "off", "days": 7}, admin)
+        try:
+            public(made["token"], 404)
+            self.assertEqual(linked(agent), [])
+            link(agent, guide, "POST", status=403)
+        finally:
+            self.api("PUT", "/settings/receipt-links", {"audience": "staff", "days": 7}, admin)
+        try:
+            public(made["token"])
+            week = link(agent, add_file(agent, b"week", "Week.txt", place="mine"), "POST")
+            self.assertEqual((datetime.fromisoformat(week["expiresAt"]) - datetime.fromisoformat(week["createdAt"])).days, 7)
+        finally:
+            self.api("PUT", "/settings/receipt-links", {"audience": "everyone", "days": 30}, admin)
+
+        # Expiry, deleting the file or the folder around it, and switching off the owner's account all end a link.
+        with database.get_connection() as conn:
+            conn.execute("UPDATE drive_links SET expires_at = ? WHERE token = ?", ("2000-01-01T00:00:00+00:00", week["token"]))
+        public(week["token"], 404)
+        self.api("POST", f"/drive/items/{folder}/delete", {}, agent)
+        public(second["token"], 404)
+        self.assertNotIn("Inside.txt", linked(agent))
+        with database.get_connection() as conn:
+            conn.execute("UPDATE users SET status = 'Inactive' WHERE email = 'agent@email.com'")
+        try:
+            public(made["token"], 404)
+            self.assertIn("Letter.pdf", linked(admin))
+        finally:
+            with database.get_connection() as conn:
+                conn.execute("UPDATE users SET status = 'Active' WHERE email = 'agent@email.com'")
+        public(made["token"])
+        self.api("POST", f"/drive/items/{guide}/delete", {}, agent)
+        public(made["token"], 404)
+
     def test_client_folders_reach_staff_who_work_with_the_client_and_the_company(self):
         from urllib.parse import urlencode
         _, admin = self.login()
@@ -1914,7 +3206,7 @@ class WorkspaceFlowsTest(unittest.TestCase):
         place = f"client:{client_id}"
 
         # Every staff role has Clients, listing the companies each person works with elsewhere.
-        self.assertEqual([item["id"] for item in browse(finance, place="mine")["places"]][:3], ["mine", "shared", "clients"])
+        self.assertEqual([item["id"] for item in browse(finance, place="mine")["places"]][:4], ["mine", "shared", "links", "clients"])
         for cookie in (admin, manager, agent):
             self.assertIn(place, listed(cookie))
         self.assertNotIn(place, listed(finance))
@@ -2661,6 +3953,204 @@ class WorkspaceFlowsTest(unittest.TestCase):
             fields.update(tamper)
         return urlencode(fields)
 
+    def test_telegram_notifications_reach_the_right_people_and_can_be_turned_off(self):
+        import time
+        from crm import telegram_alerts, telegram_bot
+        from crm.telegram import TelegramError
+        _, admin = self.login()
+        _, agent = self.login("agent@email.com", "agent")
+        _, finance = self.login("finance@email.com", "finance")
+        suffix = uuid4().hex[:8]
+        client_id = self.new_company(admin, f"Alert Co {suffix}", "Sophal Lead", f"alert-lead-{suffix}@example.com")
+        state, portal = self.customer(admin, client_id, f"alert-one-{suffix}@example.com")
+        _, outsider = self.customer(admin, "SAMPLE-CL-4", f"alert-other-{suffix}@example.com")
+        base = int(suffix, 16)
+        chats = {name: str(base * 10 + n) for n, name in enumerate(("admin", "agent", "finance", "portal", "outsider"))}
+        cookies = {"admin": admin, "agent": agent, "finance": finance, "portal": portal, "outsider": outsider}
+        path = "/me/telegram"
+
+        def say(who, text):
+            chat = int(chats[who])
+            with database.get_connection() as conn:
+                return telegram_bot.process_updates(conn, [{"update_id": 1, "message": {
+                    "chat": {"id": chat, "type": "private"}, "from": {"id": chat, "first_name": who.title()}, "text": text}}])
+
+        def queued():
+            """What waits, as {who: [kinds]}; clears it."""
+            with database.get_connection() as conn:
+                rows = conn.execute("""SELECT a.chat_id, q.kind FROM telegram_alert_queue q
+                    JOIN telegram_alerts a ON a.user_id = q.user_id ORDER BY q.id""").fetchall()
+                conn.execute("DELETE FROM telegram_alert_queue")
+            names = {chat: who for who, chat in chats.items()}
+            result = {}
+            for row in rows:
+                result.setdefault(names[row["chat_id"]], []).append(row["kind"])
+            return result
+
+        with patch("crm.telegram.current_token", return_value=""):
+            self.assertFalse(self.api("GET", path, cookie=portal)[0]["available"])
+            self.api("POST", f"{path}/connect", {}, portal, status=400)
+        with patch("crm.telegram.current_token", return_value="5151:test"), patch("crm.telegram.call") as call:
+            telegram_bot.remember_bot("5151", "alert_bot")
+            self.api("GET", path, status=401)
+            self.assertEqual(self.api("GET", path, cookie=portal)[0],
+                             {"available": True, "connected": False, "enabled": False, "telegramName": "", "messages": True})
+            self.api("PUT", path, {"enabled": True}, portal, status=400)
+            links = {}
+            for who, cookie in cookies.items():
+                link = self.api("POST", f"{path}/connect", {}, cookie)[0]["link"]
+                self.assertTrue(link.startswith("https://t.me/alert_bot?start="))
+                links[who] = link.partition("start=")[2]
+                self.assertEqual(len(say(who, f"/start {links[who]}")), 1)
+            self.assertEqual(self.api("GET", path, cookie=portal)[0],
+                             {"available": True, "connected": True, "enabled": True, "telegramName": "Portal", "messages": True})
+            with database.get_connection() as conn:
+                # The link works once, staff do not become campaign subscribers, and only a hash was stored.
+                self.assertIsNone(telegram_alerts.accept_link(conn, links["portal"], chats["outsider"], "X"))
+                self.assertFalse(conn.execute("SELECT 1 FROM telegram_subscribers WHERE chat_id = ANY(?)", (list(chats.values()),)).fetchone())
+            # Opening the used link again changes nothing for staff: they stay connected, and are no subscriber.
+            self.assertEqual(say("admin", f"/start {links['admin']}")[0]["text"], telegram_alerts.text("turned_on", ""))
+            with database.get_connection() as conn:
+                self.assertFalse(conn.execute("SELECT 1 FROM telegram_subscribers WHERE chat_id = ANY(?)", (list(chats.values()),)).fetchone())
+                conn.execute("INSERT INTO telegram_alert_links (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
+                             (state["user"]["id"], telegram_alerts._hash("expired-link"), int(time.time()) - 1))
+                self.assertIsNone(telegram_alerts.accept_link(conn, "expired-link", chats["portal"], "X"))
+                conn.execute("DELETE FROM telegram_alert_links")
+            queued()
+
+            # Tasks reach the person they are assigned to, never the person assigning them.
+            task = {"title": "File the return", "clientId": client_id, "assignee": "Veasna Pen", "dueDate": "2030-01-15"}
+            self.api("POST", "/tasks", task, admin, status=201)
+            self.assertEqual(queued(), {"agent": ["task_assigned"]})
+            me = self.api("GET", "/bootstrap", cookie=admin)[0]["user"]["name"]
+            self.api("POST", "/tasks", {**task, "assignee": me}, admin, status=201)
+            self.assertEqual(queued(), {})
+
+            # Billing: the company hears about its invoice and payment, other companies and roles do not.
+            invoices = self.api("POST", "/invoices", {"clientId": client_id, "lines": [{"description": "Setup", "amount": 50}]}, admin, status=201)[0]["invoices"]
+            invoice_id = next(item["id"] for item in invoices if item["clientId"] == client_id)
+            self.assertEqual(queued(), {"portal": ["invoice_issued"]})
+            self.api("POST", f"/invoices/{invoice_id}/payments", {"paymentType": "Full", "method": "Cash"}, admin)
+            self.assertEqual(queued(), {"portal": ["payment_received"]})
+
+            # Requests go to staff who can answer them and see the client; the answer goes back.
+            service = self.api("GET", "/bootstrap", cookie=portal)[0]["services"][0]
+            request = self.api("POST", "/portal/service-requests", {"serviceId": service["id"]}, portal, status=201)[0]["serviceRequests"][0]
+            self.assertEqual(queued(), {"admin": ["service_requested"]})
+            self.api("POST", f"/service-requests/{request['id']}/decline", {"response": "Later"}, admin)
+            self.assertEqual(queued(), {"portal": ["service_declined"]})
+
+            # Messages: one notification for a burst, none once the conversation is open, and no message text in it.
+            thread = self.api("POST", "/chat", {"clientId": client_id}, portal)[0]["thread"]["id"]
+            for body in ("SECRET one", "SECRET two"):
+                self.api("POST", f"/chat/{thread}/messages", {"body": body}, portal)
+            with database.get_connection() as conn:
+                rows = conn.execute("SELECT * FROM telegram_alert_queue").fetchall()
+                self.assertEqual([row["kind"] for row in rows], ["client_message"])
+                self.assertNotIn("SECRET", rows[0]["details"])
+                self.assertGreater(rows[0]["send_at"], rows[0]["created_at"])
+            self.api("GET", f"/chat/{thread}", cookie=admin)
+            self.assertEqual(queued(), {})
+            self.api("POST", f"/chat/{thread}/messages", {"body": "Hello"}, admin)
+            self.assertEqual(queued(), {"portal": ["message"]})
+            # An agent hears from clients once they are assigned to them.
+            self.api("PATCH", f"/clients/{client_id}", {"assignedManager": "Veasna Pen"}, admin)
+            queued()
+            self.api("POST", f"/chat/{thread}/messages", {"body": "Hello again"}, portal)
+            self.assertEqual({who: kinds for who, kinds in queued().items()}, {"admin": ["client_message"], "agent": ["client_message"]})
+
+            # The public form reaches the people who manage consultations.
+            self.api("POST", "/reservations", {"fullName": "Alert Visitor", "email": f"visitor-{suffix}@example.com",
+                                               "phoneNumber": "012 000 000", "companyName": f"Visitor {suffix}"}, status=201)
+            self.assertEqual(queued(), {"admin": ["consultation"]})
+
+            # Sending: the person's language, a button when the CRM has a public address, and the row is gone.
+            def invoice():
+                self.api("POST", "/invoices", {"clientId": client_id, "dueDate": "2030-02-03",
+                                               "lines": [{"description": "More", "amount": 1200}]}, admin, status=201)
+            self.api("PATCH", "/me/settings", {"language": "zh-CN"}, portal)
+            invoice()
+            call.reset_mock()
+            self.assertEqual(telegram_alerts.deliver_due("5151:test"), 1)
+            sent = call.call_args.args[2]
+            self.assertEqual(sent["chat_id"], chats["portal"])
+            self.assertIn("$1,200.00 · 截止 2030年2月3日", sent["text"])
+            self.assertNotIn("reply_markup", sent)
+            self.assertEqual(telegram_alerts.deliver_due("5151:test"), 0)
+            with database.get_connection() as conn:
+                before = conn.execute("SELECT url FROM telegram_app_settings").fetchone()
+                conn.execute("INSERT INTO telegram_app_settings (singleton, url) VALUES (TRUE, 'https://crm.example.com') "
+                             "ON CONFLICT (singleton) DO UPDATE SET url = excluded.url")
+            invoice()
+            telegram_alerts.deliver_due("5151:test")
+            self.assertEqual(call.call_args.args[2]["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"],
+                             "https://crm.example.com/tg?to=%2Fportal%2Finvoices")
+            # A refused button is left out; an outage keeps the notification for later.
+            invoice()
+            call.side_effect = [TelegramError("invalid"), {"message_id": 1}]
+            self.assertEqual(telegram_alerts.deliver_due("5151:test"), 1)
+            self.assertNotIn("reply_markup", call.call_args.args[2])
+            invoice()
+            call.side_effect = TelegramError("unavailable")
+            with self.assertRaises(TelegramError):
+                telegram_alerts.deliver_due("5151:test")
+            call.side_effect = None
+            self.assertEqual(telegram_alerts.deliver_due("5151:test"), 0)
+            with database.get_connection() as conn:
+                conn.execute("UPDATE telegram_alert_queue SET send_at = now()")
+            self.assertEqual(telegram_alerts.deliver_due("5151:test"), 1)
+            with database.get_connection() as conn:
+                conn.execute("DELETE FROM telegram_app_settings")
+                if before:
+                    conn.execute("INSERT INTO telegram_app_settings (singleton, url) VALUES (TRUE, ?)", (before["url"],))
+
+            # Off in Settings: nothing is queued, and what waited is dropped. Turning on sends a test message.
+            invoice()
+            self.assertFalse(self.api("PUT", path, {"enabled": False}, portal)[0]["enabled"])
+            invoice()
+            self.assertEqual(queued(), {})
+            self.api("PUT", path, {"enabled": "yes"}, portal, status=400)
+            call.side_effect = TelegramError("blocked")
+            self.api("PUT", path, {"enabled": True}, portal, status=400)
+            call.side_effect = None
+            self.assertTrue(self.api("PUT", path, {"enabled": True}, portal)[0]["enabled"])
+            # /stop and /start in the bot work the same switch, for clients and staff.
+            for who in ("portal", "admin"):
+                say(who, "/stop")
+                self.assertFalse(self.api("GET", path, cookie=cookies[who])[0]["enabled"])
+                say(who, "/start")
+                self.assertTrue(self.api("GET", path, cookie=cookies[who])[0]["enabled"])
+            # Blocking the bot turns them off.
+            invoice()
+            call.side_effect = TelegramError("blocked")
+            self.assertEqual(telegram_alerts.deliver_due("5151:test"), 0)
+            call.side_effect = None
+            self.assertEqual(self.api("GET", path, cookie=portal)[0]["enabled"], False)
+            self.api("PUT", path, {"enabled": True}, portal)
+            # A deactivated account hears nothing more, even what was already waiting.
+            invoice()
+            self.api("PATCH", f"/users/{state['user']['id']}", {"status": "Inactive"}, admin)
+            call.reset_mock()
+            self.assertEqual(telegram_alerts.deliver_due("5151:test"), 0)
+            call.assert_not_called()
+            self.assertFalse(self.api("POST", f"{path}/disconnect", {}, admin)[0]["connected"])
+            with database.get_connection() as conn:
+                conn.execute("DELETE FROM telegram_alert_queue")
+                conn.execute("DELETE FROM telegram_alerts")
+                conn.execute("DELETE FROM telegram_chat_messages WHERE chat_id = ANY(?)", (list(chats.values()),))
+                conn.execute("DELETE FROM telegram_subscribers WHERE chat_id = ANY(?)", (list(chats.values()),))
+            telegram_bot.forget_bot()
+
+    def test_telegram_notification_texts_are_complete(self):
+        from string import Formatter
+        from crm import telegram_alerts
+        fields = lambda text: sorted(name for _, name, _, _ in Formatter().parse(text) if name)
+        for kind, texts in telegram_alerts.TEXT.items():
+            self.assertEqual(len(texts), 3, kind)
+            self.assertEqual(len({tuple(fields(text)) for text in texts}), 1, kind)
+            for language in telegram_alerts.LANGUAGES:
+                telegram_alerts.text(kind, language, **{name: "15 Jan 2030" for name in fields(texts[0])})
+
     def test_telegram_mini_app_verifies_launch_data_links_accounts_and_signs_in(self):
         import time
         token = "123456:" + "A" * 35
@@ -2720,6 +4210,8 @@ class WorkspaceFlowsTest(unittest.TestCase):
 
             # Signing out of the app unlinks Telegram and ends the session.
             _, second_cookie = self.api("POST", "/telegram/app/session", {"initData": self._telegram_launch(token, user_id=888000999)})
+            alerts = self.api("GET", "/me/telegram", cookie=second_cookie)[0]
+            self.assertEqual((alerts["connected"], alerts["enabled"], alerts["telegramName"]), (True, True, "Sok"))
             self.api("POST", "/telegram/app/unlink", {}, second_cookie)
             self.api("GET", "/bootstrap", cookie=second_cookie, status=401)
             gone, _ = self.api("POST", "/telegram/app/session", {"initData": self._telegram_launch(token, user_id=888000999)})
@@ -3164,11 +4656,16 @@ class WorkspaceFlowsTest(unittest.TestCase):
 
     def test_consultation_converts_existing_lead_and_records_history(self):
         _, admin = self.login()
+        for company in ({}, {"companyName": "  "}):
+            data, _ = self.api("POST", "/reservations", {"fullName": "Som Smith", "email": "som@example.com",
+                                                         "phoneNumber": "012 555 123", **company}, status=400)
+            self.assertIn("company name", data["error"])
         data, _ = self.api("POST", "/reservations", {
             "fullName": "Som Smith", "companyName": "Consultation Example", "email": "som@example.com", "phoneNumber": "012 555 123",
         }, status=201)
         reservation = data["reservation"]
         self.assertEqual(reservation["status"], "New")
+        self.assertEqual(reservation["telegramUsername"], "")
         path = f"/reservations/{reservation['id']}"
         self.api("PATCH", path, {"status": "Scheduled"}, admin, status=400)
         self.api("PATCH", path, {"status": "Scheduled", "appointmentDate": "2027-01-12"}, admin)
@@ -3178,6 +4675,27 @@ class WorkspaceFlowsTest(unittest.TestCase):
         self.assertEqual(next(client["status"] for client in bootstrap["clients"] if client["id"] == reservation["clientId"]), "Active")
         history, _ = self.api("GET", "/history", cookie=admin)
         self.assertTrue(any("Converted" in entry["text"] for entry in history["activities"]))
+
+    def test_consultation_takes_an_optional_telegram_username(self):
+        from crm import telegram_bot
+
+        _, admin = self.login()
+        booking = {"fullName": "Bopha Kim", "companyName": "Telegram Booking Co", "email": "bopha@example.test",
+                   "phoneNumber": "012 700 800", "profession": "Sole proprietorship"}
+        for bad in ("two words", "https://t.me/bopha", "a" * 33, "bopha!"):
+            data, _ = self.api("POST", "/reservations", {**booking, "telegramUsername": bad}, status=400)
+            self.assertEqual(data["error"], "Enter a valid Telegram username.")
+        self.assertFalse(any(item["companyName"] == "Telegram Booking Co"
+                             for item in self.api("GET", "/reservations", cookie=admin)[0]["reservations"]))
+        saved = self.api("POST", "/reservations", {**booking, "telegramUsername": " @Bopha_Kim "}, status=201)[0]["reservation"]
+        self.assertEqual(saved["telegramUsername"], "Bopha_Kim")
+        listed = next(item for item in self.api("GET", "/reservations", cookie=admin)[0]["reservations"] if item["id"] == saved["id"])
+        self.assertEqual((listed["telegramUsername"], listed["profession"]), ("Bopha_Kim", "Sole proprietorship"))
+        client = next(item for item in self.api("GET", "/bootstrap", cookie=admin)[0]["clients"] if item["id"] == saved["clientId"])
+        self.assertEqual(client["businessType"], "Sole proprietorship")
+        # Anyone can type any username on the public form, so it must not link that person's chat to this client.
+        with database.get_connection() as conn:
+            self.assertIsNone(telegram_bot._contact_by_username(conn, "Bopha_Kim"))
 
     def new_company(self, admin, name, contact, email):
         staff, _ = self.api("GET", "/bootstrap", cookie=admin)

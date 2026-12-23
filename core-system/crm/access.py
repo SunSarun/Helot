@@ -36,6 +36,17 @@ def allows(role, permission):
     return permission in ROLE_PERMISSIONS.get(normalize_role(role), ())
 
 
+def agent_name(role, name, unique):
+    """An Agent also works for the clients they manage. Those name the manager, so only a unique name counts."""
+    return name if normalize_role(role) == AGENT and unique else None
+
+
+def sees_client(assigned_clients, agent, client_id, code, company_name, manager):
+    """Whether someone without ``clientsAll`` works with this client. ``agent`` comes from ``agent_name``."""
+    assigned = {value.strip().casefold() for value in assigned_clients.split(",") if value.strip()}
+    return bool({client_id.casefold(), code.casefold(), company_name.casefold()} & assigned) or (agent is not None and manager == agent)
+
+
 def migrate_roles(connection):
     for legacy, current in LEGACY_ROLES.items():
         connection.execute("UPDATE users SET role = ? WHERE role = ?", (current, legacy))

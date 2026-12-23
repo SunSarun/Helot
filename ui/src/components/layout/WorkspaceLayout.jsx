@@ -1,6 +1,6 @@
 import QuickPreferences from './QuickPreferences';
 import { useLanguage } from '../../locales/language';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import {
   Bell, BriefcaseBusiness, CalendarCheck, CalendarDays, ChartColumnIncreasing, CheckCircle2,
@@ -15,6 +15,7 @@ import { AvatarMonogram } from '../ui/Primitives';
 import { CrmModals } from '../modals/CrmModals';
 import { TelegramTabBar } from './TelegramTabBar';
 import { ConnectionNotice } from './ConnectionNotice';
+import { TwoStepAlert } from './TwoStepAlert';
 
 // Three plain groups, most used first. Each role sees only the pages it can open;
 // Settings and Sign out are in the account menu at the top right.
@@ -100,7 +101,8 @@ export function WorkspaceLayout({ children }) {
   }, {}));
   const items = navigation
     .filter(({ access }) => !access || activeRole?.permissions[access])
-    .map((item) => (item.to === '/billing' ? { ...item, badge: readyToBill.length + crm.draftInvoices.length } : item));
+    .map((item) => (item.to === '/billing' ? { ...item, badge: readyToBill.length + crm.draftInvoices.length }
+      : item.to === '/communications' ? { ...item, badge: crm.telegramUnread.length } : item));
 
   useEffect(() => {
     const closeOutside = (event) => {
@@ -144,6 +146,24 @@ export function WorkspaceLayout({ children }) {
     ...crm.invoices.map((item) => result('Invoice', item.id, item.clientName, recordLink('/billing', item.id))),
   ].filter((item) => `${item.title} ${item.detail} ${item.original}`.toLowerCase().includes(query)).slice(0, 8) : [];
 
+  // New messages to the Telegram bot. The server leaves them out for people who switched these off in Settings.
+  const messageAlerts = crm.telegramUnread
+    .map((item) => result('Telegram', item.name, [t`${item.count} new messages`, item.company || t(item.who === 'staff' ? item.role : 'Not linked')].filter(Boolean).join(' · '),
+      `/communications?view=telegram&chat=${item.id}`));
+  const newestMessage = crm.telegramUnread[0];
+  const announceMessage = useEffectEvent(() => {
+    if (newestMessage && !(location.pathname === '/communications' && new URLSearchParams(location.search).get('chat') === newestMessage.id)) {
+      crm.notify(t`New Telegram message from ${newestMessage.name}`, 'info');
+    }
+  });
+  // A pop-up for one that arrives while the CRM is open. What was already waiting is only in the bell.
+  const lastAnnounced = useRef(null);
+  useEffect(() => {
+    const at = newestMessage?.at || '';
+    if (lastAnnounced.current !== null && at > lastAnnounced.current) announceMessage();
+    if (lastAnnounced.current === null || at > lastAnnounced.current) lastAnnounced.current = at;
+  }, [newestMessage?.at]);
+
   const taskAlerts = crm.tasks
     .filter((task) => task.assignee === activeUser.name && task.status !== 'Completed' && (
       task.reminderSentAt || (dateKey(task.dueFullDate) && dateKey(task.dueFullDate) <= todayKey(3))
@@ -162,7 +182,7 @@ export function WorkspaceLayout({ children }) {
     .map((item) => result('Draft bill', item.clientName, item.taskTitle ? t`Task completed: ${item.taskTitle}` : t(item.serviceName), `/billing?draft=${encodeURIComponent(item.id)}`));
   const billAlerts = readyToBill.map((group) => result('Ready to bill', group.clientName,
     t`${group.count} finished services · ${formatMoney(group.cents / 100)}`, `/billing?bill=${encodeURIComponent(group.clientId)}`));
-  const reminders = [...billAlerts, ...draftAlerts, ...requestAlerts, ...profileAlerts, ...taskAlerts, ...followUpAlerts];
+  const reminders = [...messageAlerts, ...billAlerts, ...draftAlerts, ...requestAlerts, ...profileAlerts, ...taskAlerts, ...followUpAlerts];
 
   const openResult = (item) => {
     setPanel('');
@@ -257,6 +277,7 @@ export function WorkspaceLayout({ children }) {
           </div>
         </header>
         <ConnectionNotice />
+        <TwoStepAlert />
 
         <main id="workspace-main" className="workspace-main" tabIndex={-1}>
           {children}

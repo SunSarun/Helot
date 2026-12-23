@@ -1,7 +1,7 @@
 import SelectableList, { RowCheck, SelectAllCheck } from '../components/ui/SelectableList';
 import { useLanguage } from '../locales/language';
 import { useState, useMemo } from 'react';
-import { Link, useParams, useNavigate, useSearchParams } from 'react-router';
+import { Link, useLocation, useParams, useNavigate, useSearchParams } from 'react-router';
 import { ArrowLeft, BriefcaseBusiness, FileStack, Link2, ListTodo, Lock, Plus, Users, Wallet } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import {
@@ -14,9 +14,15 @@ import {
   AvatarMonogram,
   PersonChip,
 } from '../components/ui/Primitives';
+import FilterBar from '../components/ui/FilterBar';
+import { documentFilters, invoiceFilters, noteFilters, serviceFilters, taskFilters } from '../lib/listFilters';
+import { useListFilters } from '../lib/useListFilters';
 import { ProgressSummary } from '../components/ui/ServiceProgress';
 import { formatMoney } from '../lib/money';
-import ReceiptLinkSettings from './ReceiptLinkSettings';
+import SharedLinkSettings from './SharedLinkSettings';
+import { ShareLinkButton } from '../components/billing/DocumentActions';
+import DocumentTools from '../components/billing/DocumentTools';
+import { invoiceDocument } from '../lib/billingDocuments';
 import ClientUsersTab from './ClientUsersTab';
 import ClientProfileRequest from './ClientProfileRequest';
 
@@ -29,6 +35,31 @@ const TABS = [
   { id: 'billing', access: 'billingManage', label: 'Billing' },
   { id: 'users', label: 'Users' },
 ];
+
+// The list on each tab: its filters, the texts its search reads, and its words.
+const LISTS = {
+  services: {
+    rows: 'engagements', filters: (rows) => serviceFilters(rows), placeholder: 'Search services', count: '{0} services', none: 'No services assigned yet.',
+    texts: (e, t) => [e.serviceName, e.serviceShort, t(e.serviceName), t(e.serviceShort), ...(e.owners || [e.owner])],
+  },
+  documents: {
+    rows: 'documents', filters: (rows) => documentFilters(rows), placeholder: 'Search documents', count: '{0} documents', none: 'No documents on this checklist.',
+    texts: (d, t) => [d.documentName, d.serviceName, t(d.serviceName), d.fileName],
+  },
+  tasks: {
+    rows: 'tasks', placeholder: 'Search tasks', count: '{0} tasks', none: 'No tasks assigned to this client.',
+    filters: (rows, canAssign) => taskFilters(rows, { canAssign, statuses: ['Not Started', 'In Progress', 'Review', 'Completed'] }),
+    texts: (task, t) => [task.title, task.assignee, task.serviceName, t(task.serviceName)],
+  },
+  communication: {
+    rows: 'communications', filters: (rows) => noteFilters(rows), placeholder: 'Search interactions', count: '{0} notes', none: 'No notes yet.',
+    texts: (c) => [c.summary, c.meetingNotes, c.pendingRequest, c.employee],
+  },
+  billing: {
+    rows: 'invoices', filters: (rows) => invoiceFilters(rows), placeholder: 'Search invoices', count: '{0} invoices', none: 'No invoices to show.',
+    texts: (inv, t) => [inv.id, inv.serviceName, t(inv.serviceName)],
+  },
+};
 
 export default function ClientDetailPage() {
   const { t, formatDate } = useLanguage();
@@ -52,9 +83,15 @@ export default function ClientDetailPage() {
   } = useCrm();
 
   const [params] = useSearchParams();
+  // Back to the Clients list as it was left, with its search and filters.
+  const { state } = useLocation();
+  const listState = state?.clientList ?? '';
+  const backToList = () => navigate(`/clients${listState}`);
   const tabs = TABS.filter((tab) => !tab.access || activeRole.permissions[tab.access]);
   const [showLinks, setShowLinks] = useState(false);
-  const [activeTab, setActiveTab] = useState(tabs.find((tab) => tab.id === params.get('tab'))?.id || 'overview');
+  // The tab is in the address with its list's filters, so both are there after opening a record and coming back.
+  const visibleTab = tabs.find((tab) => tab.id === params.get('tab'))?.id || 'overview';
+  const setActiveTab = (tab) => navigate({ search: tab === 'overview' ? '' : `?tab=${tab}` }, { replace: true, state });
 
   const client = clients.find((c) => c.id === id);
 
@@ -103,11 +140,22 @@ export default function ClientDetailPage() {
     };
   }, [client, engagements, documents, tasks, communications, invoices]);
 
+  const shown = LISTS[visibleTab];
+  const allRows = (shown && clientData?.[shown.rows]) || [];
+  const list = useListFilters(shown ? shown.filters(allRows, activeRole.permissions.tasksAssign) : []);
+  const rows = shown ? allRows.filter((row) => list.matches(row, shown.texts(row, t))) : [];
+  const filterBar = allRows.length > 0 && (
+    <FilterBar key={visibleTab} list={list} placeholder={shown.placeholder} searchClassName="sm:w-60" summary={t(shown.count).replace('{0}', rows.length)} />
+  );
+  const nothing = shown && !rows.length && (
+    <p className="px-5 py-10 text-center text-sm text-muted">{t(allRows.length ? 'No matching records.' : shown.none)}</p>
+  );
+
   if (!client || !clientData) {
     return (
       <div className="bg-surface rounded-2xl border border-line p-10 text-center">
         <p className="text-sm text-muted">{t("Client record not found.")}</p>
-        <SecondaryButton className="mt-4" onClick={() => navigate('/clients')}>
+        <SecondaryButton className="mt-4" onClick={backToList}>
           {t("Back to Clients")}
         </SecondaryButton>
       </div>
@@ -120,14 +168,13 @@ export default function ClientDetailPage() {
   const canViewConfidential = activeRole?.permissions?.confidentialDocs ?? true;
   const recent = activities.filter((activity) => activity.clientId === client.id).slice(0, 6);
   const canManageContracts = activeRole.permissions.contractsManage;
-  const visibleTab = tabs.some(({ id: tabId }) => tabId === activeTab) ? activeTab : 'overview';
 
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-2">
         <button
           type="button"
-          onClick={() => navigate('/clients')}
+          onClick={backToList}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-brand-text cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
@@ -149,7 +196,7 @@ export default function ClientDetailPage() {
           <div>
             <h1 className="text-xl font-semibold text-ink">{client.companyName}</h1>
             <p className="text-xs text-muted mt-0.5">
-              {t("Client ID")} {client.code} • {client.businessType}
+              {t("Client ID")} {client.code} • {t(client.businessType)}
             </p>
             <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <StatusBadge label={client.status} />
@@ -289,7 +336,7 @@ export default function ClientDetailPage() {
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   <dt className="text-muted">{t("Business type")}</dt>
-                  <dd className="col-span-2 font-medium text-ink">{client.businessType}</dd>
+                  <dd className="col-span-2 font-medium text-ink">{t(client.businessType)}</dd>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   <dt className="text-muted">{t("Address")}</dt>
@@ -376,7 +423,8 @@ export default function ClientDetailPage() {
               <Plus className="w-4 h-4" /> {t("Add service")}
             </PrimaryButton>}
           </div>
-          <SelectableList rows={clientData.engagements} kind="engagements" describe={r => r.clientName + ' · ' + t(r.serviceName)}>
+          {filterBar}
+          <SelectableList rows={rows} kind="engagements" describe={r => r.clientName + ' · ' + t(r.serviceName)}>
             <div className="overflow-x-auto">
               <table className="data-table">
                 <thead>
@@ -393,7 +441,7 @@ export default function ClientDetailPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {clientData.engagements.map((eng) => (
+                  {rows.map((eng) => (
                     <tr key={eng.id}>
                       <td className="cell-check"><RowCheck row={eng} /></td>
                       <td>
@@ -433,6 +481,7 @@ export default function ClientDetailPage() {
                   ))}
                 </tbody>
               </table>
+              {nothing}
             </div>
           </SelectableList>
         </div>
@@ -452,7 +501,8 @@ export default function ClientDetailPage() {
               <Plus className="w-4 h-4" /> {t("Add document")}
             </PrimaryButton>
           </div>
-          <SelectableList rows={clientData.documents} kind="documents" describe={r => r.clientName + ' · ' + t(r.documentName)}>
+          {filterBar}
+          <SelectableList rows={rows} kind="documents" describe={r => r.clientName + ' · ' + t(r.documentName)}>
             <div className="overflow-x-auto">
               <table className="data-table">
                 <thead>
@@ -467,7 +517,7 @@ export default function ClientDetailPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {clientData.documents.map((doc) => (
+                  {rows.map((doc) => (
                     <tr key={doc.id}>
                       <td className="cell-check"><RowCheck row={doc} /></td>
                       <td>
@@ -503,6 +553,7 @@ export default function ClientDetailPage() {
                   ))}
                 </tbody>
               </table>
+              {nothing}
             </div>
           </SelectableList>
         </div>
@@ -520,12 +571,11 @@ export default function ClientDetailPage() {
               <Plus className="w-4 h-4" /> {t("New task")}
             </PrimaryButton>}
           </div>
-          <SelectableList rows={clientData.tasks} kind="tasks" describe={r => [r.title, r.clientName, t(r.status)].filter(Boolean).join(' · ')}>
+          {filterBar}
+          <SelectableList rows={rows} kind="tasks" describe={r => [r.title, r.clientName, t(r.status)].filter(Boolean).join(' · ')}>
             <div className="divide-y divide-line-soft">
-              {clientData.tasks.length === 0 ? (
-                <p className="px-5 py-10 text-center text-sm text-muted">{t("No tasks assigned to this client.")}</p>
-              ) : (
-                clientData.tasks.map((task) => (
+              {nothing || (
+                rows.map((task) => (
                   <div key={task.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
                     <div className="flex min-w-0 flex-1 basis-64 items-center gap-3">
                       <RowCheck row={task} />
@@ -575,19 +625,18 @@ export default function ClientDetailPage() {
               </PrimaryButton>
             </div>
           </div>
-          <SelectableList rows={clientData.communications} kind="communications" describe={r => r.clientName + ' · ' + r.summary}>
+          {filterBar}
+          <SelectableList rows={rows} kind="communications" describe={r => r.clientName + ' · ' + r.summary}>
             <div className="divide-y divide-line-soft">
-              {clientData.communications.length === 0 ? (
-                <p className="px-5 py-10 text-center text-sm text-muted">{t("No notes yet.")}</p>
-              ) : (
-                clientData.communications.map((c) => (
+              {nothing || (
+                rows.map((c) => (
                   <div key={c.id} className="flex flex-col justify-between gap-3 px-5 py-4 sm:flex-row sm:items-center">
                     <div className="flex min-w-0 flex-1 items-start gap-3">
                     <RowCheck row={c} />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-semibold text-ink">{c.summary}</span>
-                        <span className="text-[11px] font-medium text-muted">({c.channel})</span>
+                        <span className="text-[11px] font-medium text-muted">({t(c.channel)})</span>
                       </div>
                       <p className="text-xs text-body mt-1">{c.meetingNotes}</p>
                       {c.pendingRequest && (
@@ -624,17 +673,22 @@ export default function ClientDetailPage() {
             </div>
             <div className="flex flex-wrap gap-2">
               <SecondaryButton onClick={() => setShowLinks(true)}>
-                <Link2 size={16} aria-hidden="true" />{t('Manage receipt links')}
+                <Link2 size={16} aria-hidden="true" />{t('Manage shared links')}
               </SecondaryButton>
               <PrimaryButton onClick={() => openModal('createInvoice', { clientId: client.id })}>
                 <Plus className="w-4 h-4" /> {t("Create bill")}
               </PrimaryButton>
             </div>
-            {showLinks && <Modal open title={t('Manage receipt links')} subtitle={client.companyName} onClose={() => setShowLinks(false)}>
-              <ReceiptLinkSettings key={client.id} clientId={client.id} />
+            {showLinks && <Modal open title={t('Manage shared links')} subtitle={client.companyName} onClose={() => setShowLinks(false)}>
+              <SharedLinkSettings key={client.id} clientId={client.id} />
             </Modal>}
           </div>
-          <SelectableList rows={clientData.invoices} kind="billing" describe={r => r.id + ' · ' + r.clientName + ' · ' + t(r.status)}>
+          {filterBar}
+          <SelectableList rows={rows} kind="billing" describe={r => r.id + ' · ' + r.clientName + ' · ' + t(r.status)}
+            tools={(selected) => {
+              const issued = selected.filter((inv) => inv.status !== 'Draft');
+              return issued.length > 0 && <DocumentTools documents={issued.map(invoiceDocument)} />;
+            }}>
             <div className="overflow-x-auto">
               <table className="data-table">
                 <thead>
@@ -650,7 +704,7 @@ export default function ClientDetailPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {clientData.invoices.map((inv) => (
+                  {rows.map((inv) => (
                     <tr key={inv.id}>
                       <td className="cell-check"><RowCheck row={inv} /></td>
                       <td>
@@ -671,11 +725,13 @@ export default function ClientDetailPage() {
                         >
                           {inv.balance > 0 ? t("Record payment") : t("View receipt")}
                         </button>
+                        {inv.status !== 'Draft' && <ShareLinkButton iconOnly kind="invoice" basePath={`/invoices/${inv.id}/document`} number={inv.id} />}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              {nothing}
             </div>
           </SelectableList>
         </div>

@@ -44,7 +44,7 @@ def path_for(key: str) -> Path:
 def clean_name(value) -> str:
     name = str(value or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
     if not name or len(name) > 255 or any(ord(char) < 32 or char == "\x7f" for char in name):
-        raise ValueError("Choose a file with a valid filename.")
+        raise ValueError("Choose a file with a valid name.")
     return name
 
 

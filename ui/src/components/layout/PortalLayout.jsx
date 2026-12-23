@@ -9,6 +9,7 @@ import { AvatarMonogram } from '../ui/Primitives';
 import { initialsOf } from '../../lib/avatars';
 import { TelegramTabBar } from './TelegramTabBar';
 import { ConnectionNotice } from './ConnectionNotice';
+import { TwoStepAlert } from './TwoStepAlert';
 
 const telegramTabs = [
   { to: '/portal', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -133,6 +134,7 @@ export function PortalLayout({ children }) {
           </div>
         </header>
         <ConnectionNotice />
+        <TwoStepAlert />
         <main id="workspace-main" className="workspace-main" tabIndex={-1}>{children}</main>
       </div>
       <TelegramTabBar items={telegramTabs} />
